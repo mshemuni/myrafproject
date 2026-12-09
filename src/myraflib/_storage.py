@@ -5,7 +5,9 @@ Rules (see the v4 plan, Core design):
 - Pixels keep the file's own type in memory.
 - The header is kept whole. The WCS object is the source of truth for the WCS
   keywords; :func:`full_header` writes them back so they are never lost.
-- ``MASK`` and ``UNCERT`` extensions are read and written when present.
+- ``MASK`` and ``UNCERT`` extensions are read and written when present, and so
+  are lookup-table distortions (``CPDIS``/``D2IM`` keywords with their
+  ``WCSDVARR``/``D2IMARR`` table extensions).
 - On save, whole-number pixels use the smallest integer type that fits;
   pixels with fractions use float32; ``dtype=`` overrides.
 """
@@ -57,6 +59,10 @@ _WCS_KEYWORD = re.compile(
     r"|A_ORDER|B_ORDER|AP_ORDER|BP_ORDER|A_DMAX|B_DMAX|A_\d+_\d+|B_\d+_\d+|AP_\d+_\d+|BP_\d+_\d+)[A-Z]?$"
 )
 
+# Lookup-table distortion keywords; their tables live in WCSDVARR / D2IMARR extensions.
+_LOOKUP_KEYWORD = re.compile(r"^(CPDIS\d|CPERR\d|DP\d\..+|D2IMDIS\d|D2IMERR\d|D2IM\d\..+|D2IMEXT)$")
+LOOKUP_TABLES = ("cpdis1", "cpdis2", "det2im1", "det2im2")  # WCS attributes; (x, y) pairs by the axis they correct
+
 # Digitized Sky Survey plate-solution keywords (astropy builds the WCS from them when present).
 _DSS_KEYWORD = re.compile(r"^(AMDX\d+|AMDY\d+|PLTRA[HMS]|PLTDEC(SN|D|M|S)|PLTSCALE|[XY]PIXELSZ|PPO\d+|CNPIX\d)$")
 _DSS_REQUIRED = (
@@ -102,15 +108,42 @@ def _safe_wcs_header(header: fits.Header) -> fits.Header:
     return safe
 
 
-def _wcs_from_header(header: fits.Header) -> WCS | None:
-    """Return the celestial WCS described by ``header``, or ``None``."""
+def has_lookup_tables(wcs: WCS | None) -> bool:
+    """Return True if ``wcs`` has lookup-table distortions (``CPDIS`` / ``D2IM``)."""
+    return wcs is not None and any(getattr(wcs, name) is not None for name in LOOKUP_TABLES)
+
+
+def _lookup_keywords(header: fits.Header) -> list[str]:
+    return [key for key in header if _LOOKUP_KEYWORD.match(key)]
+
+
+def _without_lookup(header: fits.Header) -> fits.Header:
+    stripped = header.copy()
+    for keyword in _lookup_keywords(header):
+        stripped.remove(keyword, ignore_missing=True, remove_all=True)
+    return stripped
+
+
+def _wcs_from_header(header: fits.Header, hdul: fits.HDUList | None = None, warn: bool = True) -> WCS | None:
+    """Return the celestial WCS described by ``header``, or ``None``.
+
+    Lookup-table distortions are read from ``hdul``, the open file the header
+    came from. Without it (a header on its own) the WCS is built without them,
+    with a warning unless ``warn`` is False.
+    """
     import warnings
 
+    safe = _safe_wcs_header(header)
+    if _lookup_keywords(safe) and hdul is None:
+        if warn:
+            logger.warning("header names lookup-table distortions (CPDIS/D2IM) but not their tables; "
+                           "using the WCS without them")
+        safe = _without_lookup(safe)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", FITSFixedWarning)
         try:
-            wcs = WCS(_safe_wcs_header(header))
-        except (ValueError, MemoryError) as exc:  # wcslib errors subclass ValueError
+            wcs = WCS(safe, hdul) if hdul is not None else WCS(safe)
+        except (ValueError, MemoryError, KeyError) as exc:  # wcslib errors subclass ValueError
             logger.warning("WCS in header cannot be used (%s); continuing without WCS", exc)
             return None
     return wcs if wcs.has_celestial else None
@@ -129,6 +162,7 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
         data = np.asarray(image.data)
         data = data.astype(data.dtype.newbyteorder("="), copy=False)
         header = image.header.copy()
+        wcs = _wcs_from_header(header, hdul if _lookup_keywords(header) else None)
         mask = None
         if MASK_EXTENSION in hdul:
             mask = np.asarray(hdul[MASK_EXTENSION].data).astype(bool)
@@ -141,7 +175,7 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
         header.remove(keyword, ignore_missing=True)
     unit = _unit_from_header(header)
     logger.debug("loaded %s (HDU %d, dtype %s, unit %s)", path, index, data.dtype, unit)
-    return CCDData(data, unit=unit, meta=header, wcs=_wcs_from_header(header), mask=mask, uncertainty=uncertainty)
+    return CCDData(data, unit=unit, meta=header, wcs=wcs, mask=mask, uncertainty=uncertainty)
 
 
 def _unit_from_header(header: fits.Header) -> u.UnitBase:
@@ -159,13 +193,20 @@ def _unit_from_header(header: fits.Header) -> u.UnitBase:
 def full_header(ccd: CCDData) -> fits.Header:
     """Return the image header with the current WCS and unit written back into it."""
     header = fits.Header(ccd.meta).copy() if ccd.meta else fits.Header()
-    if ccd.wcs is not None and not _same_wcs(ccd.wcs, _wcs_from_header(header)):
+    if ccd.wcs is not None and not _same_wcs(ccd.wcs, _wcs_from_header(header, warn=False)):
         # The WCS was changed by a transform: replace every old WCS keyword
         # (CD and PC forms, SIP terms, DSS plate solution, ...). Leaving old
         # keywords next to new ones crashes astropy's wcslib on reading.
         for keyword in [key for key in header if _WCS_KEYWORD.match(key) or _DSS_KEYWORD.match(key)]:
             header.remove(keyword, ignore_missing=True, remove_all=True)
         header.update(ccd.wcs.to_header(relax=True))
+    # Lookup-table keywords always follow the WCS object (to_header leaves them out).
+    for keyword in _lookup_keywords(header):
+        header.remove(keyword, ignore_missing=True, remove_all=True)
+    if has_lookup_tables(ccd.wcs):
+        for card in ccd.wcs.to_fits(relax=True)[0].header.cards:
+            if _LOOKUP_KEYWORD.match(card.keyword):
+                header.append(card)
     header["BUNIT"] = ccd.unit.to_string("fits")
     return header
 
@@ -215,6 +256,8 @@ def save(ccd: CCDData, path: Path, overwrite: bool = False, dtype: npt.DTypeLike
         unc = fits.ImageHDU(data=np.asarray(ccd.uncertainty.array).astype(unc_dtype), name=UNCERTAINTY_EXTENSION)
         unc.header["UTYPE"] = type(ccd.uncertainty).__name__
         hdus.append(unc)
+    if has_lookup_tables(ccd.wcs):
+        hdus.extend(hdu for hdu in ccd.wcs.to_fits(relax=True)[1:] if isinstance(hdu, fits.ImageHDU))
     path.parent.mkdir(parents=True, exist_ok=True)
     fits.HDUList(hdus).writeto(path, overwrite=overwrite)
     logger.debug("saved %s as %s", path, target)

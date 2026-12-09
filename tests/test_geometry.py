@@ -1,6 +1,7 @@
 """Geometry: crop, bin, shift, rotate, and the WCS carried through them."""
 
 from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
@@ -119,12 +120,45 @@ def test_wcs_chain_and_save(tmp_path: pytest.TempPathFactory, sip_image: Fits) -
     assert "A_2_0" in result.pure_header() and "AP_2_0" in result.pure_header()
 
 
-def test_lookup_table_distortion_is_refused() -> None:
-    wcs = WCS(naxis=2)
-    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
-    wcs.cpdis1 = DistortionLookupTable(np.zeros((3, 3), np.float32), (1.0, 1.0), (1.0, 1.0), (1.0, 1.0))
-    with pytest.raises(MYRafError):
-        _geometry.transform_wcs(wcs, np.eye(2), (0, 0), (5, 5))
+def _assert_same_sky_with_tables(before: Fits, after: Fits, forward: Forward) -> None:
+    """Like ``_assert_same_sky``, through the WCS objects (headers alone cannot hold lookup tables)."""
+    old, new = before.ccd().wcs, after.ccd().wcs
+    assert new.cpdis1 is not None and new.cpdis2 is not None and new.det2im1 is not None
+    x, y = _grid(before.data().shape)
+    x2, y2 = forward(x, y)
+    assert np.allclose(old.all_pix2world(x, y, 0), new.all_pix2world(x2, y2, 0), rtol=0, atol=1e-11)
+
+
+@pytest.mark.parametrize(("operation", "forward"), [
+    (lambda image: image.crop(5, 7, 45, 30), lambda x, y: (x - 5, y - 7)),
+    (lambda image: image.shift(3.5, -2.25), lambda x, y: (x + 3.5, y - 2.25)),
+    (lambda image: image.bin(2), lambda x, y: ((x - 0.5) / 2, (y - 0.5) / 2)),
+    (lambda image: image.bin(3).crop(1, 2, 15, 10), lambda x, y: ((x - 1) / 3 - 1, (y - 1) / 3 - 2)),
+])
+def test_lookup_tables_move_with_crop_shift_and_bin(lookup_file: Path, operation: Callable[[Fits], Fits],
+                                                    forward: Forward) -> None:
+    image = Fits.from_path(lookup_file)
+    _assert_same_sky_with_tables(image, operation(image), forward)
+
+
+def test_lookup_tables_refuse_rotation(lookup_file: Path) -> None:
+    image = Fits.from_path(lookup_file)
+    for angle in (10, 180):
+        with pytest.raises(MYRafError, match="not with rotation"):
+            image.rotate(angle)
+    with pytest.raises(MYRafError, match="not with rotation"):
+        image.rotate(10, match_iraf=True)
+    assert image.rotate(0).ccd().wcs.cpdis1 is not None
+
+
+def test_same_celestial_compares_lookup_tables(lookup_wcs: WCS) -> None:
+    wcs = lookup_wcs
+    other = wcs.deepcopy()
+    assert _geometry._same_celestial(wcs, other)
+    other.cpdis1 = DistortionLookupTable(np.zeros((3, 3), np.float32), (1.0, 1.0), (1.0, 1.0), (1.0, 1.0))
+    assert not _geometry._same_celestial(wcs, other)
+    other.cpdis1 = None
+    assert not _geometry._same_celestial(wcs, other)
 
 
 def test_image_without_wcs() -> None:

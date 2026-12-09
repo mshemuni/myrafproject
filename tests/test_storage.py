@@ -183,3 +183,53 @@ def test_broken_wcs_is_ignored(tmp_path: Path) -> None:
     header = fits.Header({"AMDX1": 1.0})  # a lone DSS plate keyword: wcslib finds the matrix singular
     fits.PrimaryHDU(np.zeros((3, 3)), header).writeto(path)
     assert _storage.load(path).wcs is None
+
+
+def _same_tables(a: WCS, b: WCS) -> bool:
+    return all(
+        (getattr(a, name) is None and getattr(b, name) is None)
+        or (np.array_equal(getattr(a, name).data, getattr(b, name).data)
+            and np.allclose(getattr(a, name).crval, getattr(b, name).crval)
+            and np.allclose(getattr(a, name).cdelt, getattr(b, name).cdelt))
+        for name in _storage.LOOKUP_TABLES
+    )
+
+
+def test_lookup_tables_are_loaded_with_the_file(lookup_file: Path) -> None:
+    ccd = _storage.load(lookup_file)
+    assert ccd.wcs is not None and _storage.has_lookup_tables(ccd.wcs)
+    with fits.open(lookup_file) as hdul:
+        reference = WCS(hdul[0].header, hdul)
+    xs, ys = np.meshgrid(np.linspace(0, 59, 9), np.linspace(0, 39, 7))
+    assert np.allclose(ccd.wcs.all_pix2world(xs, ys, 0), reference.all_pix2world(xs, ys, 0), rtol=0, atol=1e-12)
+    assert ccd.wcs.cpdis2 is not None and ccd.wcs.det2im1 is not None and ccd.wcs.det2im2 is None
+
+
+def test_lookup_tables_survive_save_and_reload(tmp_path: Path, lookup_file: Path) -> None:
+    image = Fits.from_path(lookup_file)
+    saved = image.save(tmp_path / "again.fits")
+    assert _same_tables(saved.ccd().wcs, image.ccd().wcs)
+    header = saved.pure_header()
+    assert header["CPDIS1"] == "LOOKUP" and header["D2IMDIS1"] == "LOOKUP" and header["OBJECT"] == "lookup"
+    with fits.open(tmp_path / "again.fits") as hdul:
+        assert sorted(hdu.name for hdu in hdul[1:]) == ["D2IMARR", "WCSDVARR", "WCSDVARR"]
+
+
+def test_lookup_tables_next_to_mask_and_uncertainty(tmp_path: Path, lookup_file: Path) -> None:
+    ccd = _storage.load(lookup_file)
+    ccd.mask = np.zeros(ccd.shape, bool)
+    ccd.uncertainty = StdDevUncertainty(np.ones(ccd.shape))
+    _storage.save(ccd, tmp_path / "all.fits")
+    again = _storage.load(tmp_path / "all.fits")
+    assert again.mask is not None and again.uncertainty is not None
+    assert _same_tables(again.wcs, ccd.wcs)
+
+
+def test_header_alone_keeps_the_wcs_without_its_tables(lookup_file: Path, caplog: pytest.LogCaptureFixture) -> None:
+    header = fits.getheader(lookup_file)
+    with caplog.at_level("WARNING", logger="myraflib._storage"):
+        image = Fits.from_data_header(np.zeros((40, 60)), header)
+    assert "lookup-table distortions" in caplog.text
+    wcs = image.ccd().wcs
+    assert wcs is not None and wcs.has_celestial and not _storage.has_lookup_tables(wcs)
+    assert not any(key.startswith(("CPDIS", "DP1", "D2IM")) for key in image.pure_header())

@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from astropy.io import fits
-from astropy.wcs import FITSFixedWarning
+from astropy.wcs import WCS, DistortionLookupTable, FITSFixedWarning
 
 from myraflib.fits import Fits
 
@@ -51,4 +51,36 @@ def small(small_header: fits.Header) -> Fits:
 def small_file(tmp_path: Path, small_header: fits.Header) -> Path:
     path = tmp_path / "small.fits"
     fits.PrimaryHDU(np.arange(100, dtype=np.int16).reshape(10, 10), small_header).writeto(path)
+    return path
+
+
+def _lookup_wcs() -> WCS:
+    """A 60 x 40 image WCS with all three lookup-table distortions (CPDIS1, CPDIS2, D2IM1), on ramps."""
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crpix = [30.5, 20.5]
+    wcs.wcs.crval = [150.0, 2.0]
+    wcs.wcs.cd = [[-2.8e-4, 1.1e-5], [9.0e-6, 2.8e-4]]
+    rows, cols = np.mgrid[0:9, 0:12].astype(np.float32)
+    # Table pixels every 6 x 5 image pixels, starting at image pixel (1, 1).
+    wcs.cpdis1 = DistortionLookupTable(0.02 * cols - 0.01 * rows, (1.0, 1.0), (1.0, 1.0), (6.0, 5.0))
+    wcs.cpdis2 = DistortionLookupTable(0.015 * rows + 0.005 * cols * rows / 8, (1.0, 1.0), (1.0, 1.0), (6.0, 5.0))
+    wcs.det2im1 = DistortionLookupTable(0.03 * np.sin(cols), (1.0, 1.0), (1.0, 1.0), (6.0, 5.0))
+    wcs.wcs.set()
+    return wcs
+
+
+@pytest.fixture
+def lookup_wcs() -> WCS:
+    return _lookup_wcs()
+
+
+@pytest.fixture
+def lookup_file(tmp_path: Path) -> Path:
+    """A FITS file whose WCS has lookup-table distortions, with their WCSDVARR / D2IMARR extensions."""
+    hdul = _lookup_wcs().to_fits()
+    hdul[0].data = np.random.default_rng(5).integers(0, 1000, size=(40, 60)).astype(np.uint16)
+    hdul[0].header["OBJECT"] = "lookup"
+    path = tmp_path / "lookup.fits"
+    hdul.writeto(path)
     return path

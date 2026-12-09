@@ -25,12 +25,13 @@ import numpy as np
 import numpy.typing as npt
 from astropy.nddata import CCDData, StdDevUncertainty
 from astropy.table import QTable
-from astropy.wcs import WCS, Sip
+from astropy.wcs import WCS, DistortionLookupTable, Sip
 from astropy.wcs.utils import wcs_to_celestial_frame
 from scipy import ndimage
 from scipy.signal import convolve2d
 
 from myraflib import _detection, _interp, _matching
+from myraflib._storage import LOOKUP_TABLES
 from myraflib.errors import MatchError, MYRafError
 from myraflib.utils import Checker, Fixer
 
@@ -79,6 +80,20 @@ def _transform_distortion(a: Matrix, b: Matrix, matrix: Matrix, inverse: Matrix)
     return matrix[0, 0] * a_in + matrix[0, 1] * b_in, matrix[1, 0] * a_in + matrix[1, 1] * b_in
 
 
+def _move_table(table: DistortionLookupTable, scale: Matrix, shift: Matrix, axis: int) -> DistortionLookupTable:
+    """Return ``table`` for an image whose 1-based pixels moved by ``P' = scale P + shift`` (per axis).
+
+    A table pixel is ``(P - CRVAL) / CDELT + CRPIX`` of the image pixel ``P``,
+    so ``CRVAL' = scale CRVAL + shift`` and ``CDELT' = scale CDELT``; its values
+    are offsets along ``axis`` and scale with that axis.
+    """
+    crval = np.asarray(table.crval, dtype=np.float64)
+    cdelt = np.asarray(table.cdelt, dtype=np.float64)
+    data = (np.asarray(table.data, dtype=np.float64) * scale[axis]).astype(np.float32)
+    return DistortionLookupTable(data, tuple(map(float, table.crpix)), tuple(map(float, scale * crval + shift)),
+                                 tuple(map(float, scale * cdelt)))
+
+
 def transform_wcs(wcs: WCS, matrix: Matrix, offset: npt.ArrayLike, shape: tuple[int, int]) -> WCS:
     """Return the WCS of an image whose pixels moved by ``p' = M p + t``.
 
@@ -86,12 +101,21 @@ def transform_wcs(wcs: WCS, matrix: Matrix, offset: npt.ArrayLike, shape: tuple[
     SIP terms are recomputed exactly: ``f'(u') = M · f(M⁻¹ u')`` for both the
     forward (``A``, ``B``) and inverse (``AP``, ``BP``) polynomials. TPV-style
     distortion (``PV`` keywords) acts after ``CD`` and needs no change.
+    Lookup-table distortions (``CPDIS`` / ``D2IM``) move exactly with crop,
+    shift and bin (a positive scale per axis, see :func:`_move_table`); any
+    other map would mix and resample the tables, and raises ``MYRafError``.
     """
-    if wcs.cpdis1 is not None or wcs.cpdis2 is not None or wcs.det2im1 is not None or wcs.det2im2 is not None:
-        raise MYRafError("lookup-table distortions (CPDIS/D2IM) cannot be carried through a transform yet")
     inverse = np.linalg.inv(matrix)
     shift = np.asarray(offset, dtype=np.float64)
+    tables = {name: getattr(wcs, name) for name in LOOKUP_TABLES if getattr(wcs, name) is not None}
+    scale = np.diag(matrix).astype(np.float64)
+    if tables and (matrix[0, 1] != 0 or matrix[1, 0] != 0 or np.any(scale <= 0)):
+        raise MYRafError("lookup-table distortions (CPDIS/D2IM) move with crop, shift and bin, not with rotation; "
+                         "align by WCS onto a reference instead, or remove the tables from the WCS first")
     new = wcs.deepcopy()
+    for name, table in tables.items():
+        # 0-based p' = M p + t is 1-based P' = M P + (t + 1 - M) on the diagonal.
+        setattr(new, name, _move_table(table, scale, shift + 1 - scale, 0 if name.endswith("1") else 1))
     crpix = matrix @ (np.asarray(wcs.wcs.crpix, dtype=np.float64) - 1) + shift + 1
     new.wcs.crpix = crpix
     if wcs.wcs.has_cd():
@@ -371,8 +395,16 @@ def star_transform(ccd: CCDData, reference: CCDData) -> tuple[Matrix, Matrix]:
     return matrix, offset
 
 
+def _same_table(a: DistortionLookupTable | None, b: DistortionLookupTable | None) -> bool:
+    if a is None or b is None:
+        return a is b
+    return bool(np.array_equal(a.data, b.data) and np.array_equal(a.crpix, b.crpix)
+                and np.array_equal(a.crval, b.crval) and np.array_equal(a.cdelt, b.cdelt))
+
+
 def _same_celestial(wcs: WCS, reference_wcs: WCS) -> bool:
-    return bool(wcs.to_header_string(relax=True) == reference_wcs.to_header_string(relax=True))
+    return bool(wcs.to_header_string(relax=True) == reference_wcs.to_header_string(relax=True)
+                and all(_same_table(getattr(wcs, name), getattr(reference_wcs, name)) for name in LOOKUP_TABLES))
 
 
 def _wcs_lookup(wcs: WCS, reference_wcs: WCS,
