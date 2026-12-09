@@ -19,7 +19,7 @@ import pandas as pd
 from astropy.io import fits
 from astropy.nddata import CCDData
 
-from myraflib import _arith, _header, _storage
+from myraflib import _arith, _geometry, _header, _storage
 from myraflib.errors import FileFormatError
 
 logger = logging.getLogger(__name__)
@@ -235,3 +235,50 @@ class Fits:
 
     def __pow__(self, other: Any) -> Fits:
         return self.imarith(other, "**")
+
+    # ----- geometry -----------------------------------------------------
+
+    def crop(self, x: int, y: int, width: int, height: int) -> Fits:
+        """Return the ``width`` x ``height`` part whose first pixel is column ``x``, row ``y`` (0-based).
+
+        Pixels are copied exactly; the WCS moves with them.
+        """
+        result = _geometry.crop(self._loaded(), x, y, width, height)
+        return self._derived(result, "crop", {"x": x, "y": y, "width": width, "height": height})
+
+    def bin(self, factor: int | tuple[int, int], method: str = "average") -> Fits:
+        """Return the image binned by ``factor`` (one number, or ``(x, y)``), like IRAF ``blkavg``.
+
+        ``method`` is ``"average"`` or ``"sum"``. The result is float32; the WCS
+        (including SIP terms) is rescaled exactly.
+        """
+        factor_x, factor_y = (factor, factor) if isinstance(factor, int) else factor
+        result = _geometry.bin_image(self._loaded(), factor_x, factor_y, method)
+        return self._derived(result, "bin", {"factor": factor, "method": method})
+
+    def shift(self, x_shift: float, y_shift: float, interpolant: str = "linear", boundary: str = "nearest",
+              constant: float = 0.0, match_iraf: bool = False) -> Fits:
+        """Return the image moved by ``(x_shift, y_shift)`` pixels, like IRAF ``imshift``.
+
+        Whole-pixel shifts copy pixels exactly; others interpolate (float32).
+        ``boundary`` is ``nearest``, ``constant`` (filled with ``constant``),
+        ``reflect`` or ``wrap``. The WCS moves with the pixels.
+        """
+        result = _geometry.shift(self._loaded(), x_shift, y_shift, interpolant, boundary, constant, match_iraf)
+        return self._derived(result, "shift", {
+            "x_shift": x_shift, "y_shift": y_shift, "interpolant": interpolant, "boundary": boundary,
+            "constant": constant, "match_iraf": match_iraf,
+        })
+
+    def rotate(self, angle: float, interpolant: str = "linear", boundary: str = "nearest",
+               constant: float = 0.0, match_iraf: bool = False) -> Fits:
+        """Return the image turned ``angle`` degrees counter-clockwise about its centre, like IRAF ``rotate``.
+
+        The size stays the same. Options are as for :meth:`shift`. The WCS
+        (including SIP terms) turns with the pixels.
+        """
+        result = _geometry.rotate(self._loaded(), angle, interpolant, boundary, constant, match_iraf)
+        return self._derived(result, "rotate", {
+            "angle": angle, "interpolant": interpolant, "boundary": boundary,
+            "constant": constant, "match_iraf": match_iraf,
+        })

@@ -1,0 +1,290 @@
+"""Geometry: crop, bin, shift, rotate, and the WCS carried through them."""
+
+from collections.abc import Callable
+
+import numpy as np
+import numpy.typing as npt
+import pytest
+from astropy.io import fits
+from astropy.nddata import CCDData, StdDevUncertainty
+from astropy.wcs import WCS, DistortionLookupTable
+from scipy import ndimage
+
+from myraflib import _geometry
+from myraflib.errors import MYRafError
+from myraflib.fits import Fits
+
+Array = npt.NDArray[np.float64]
+Forward = Callable[[Array, Array], tuple[Array, Array]]
+
+
+def _sip_header(width: int = 60, height: int = 40) -> fits.Header:
+    header = fits.Header()
+    header["CTYPE1"], header["CTYPE2"] = "RA---TAN-SIP", "DEC--TAN-SIP"
+    header["CRPIX1"], header["CRPIX2"] = 25.5, 18.0
+    header["CRVAL1"], header["CRVAL2"] = 150.0, 2.0
+    header["CD1_1"], header["CD1_2"], header["CD2_1"], header["CD2_2"] = -2.8e-4, 1.1e-5, 9.0e-6, 2.8e-4
+    header["A_ORDER"] = header["B_ORDER"] = 3
+    header["A_2_0"], header["A_1_1"], header["A_0_2"], header["A_3_0"] = 2e-5, -1e-5, 3e-6, 1e-8
+    header["B_2_0"], header["B_1_1"], header["B_0_2"], header["B_0_3"] = -4e-6, 2e-5, 1e-5, -2e-8
+    header["AP_ORDER"] = header["BP_ORDER"] = 3
+    header["AP_2_0"], header["AP_0_2"], header["AP_1_2"] = -2e-5, -3e-6, 4e-9
+    header["BP_1_1"], header["BP_0_2"], header["BP_2_1"] = -2e-5, -1e-5, 3e-9
+    return header
+
+
+@pytest.fixture
+def sip_image() -> Fits:
+    data = np.random.default_rng(1).integers(0, 1000, size=(40, 60)).astype(np.uint16)
+    return Fits.from_data_header(data, _sip_header())
+
+
+def _grid(shape: tuple[int, ...]) -> tuple[Array, Array]:
+    """Corners, centre and points in between (0-based x, y)."""
+    height, width = shape
+    xs = np.linspace(0, width - 1, 7)
+    ys = np.linspace(0, height - 1, 5)
+    x, y = np.meshgrid(xs, ys)
+    return x.ravel(), y.ravel()
+
+
+def _assert_same_sky(before: Fits, after: Fits, forward: Forward) -> None:
+    """Every grid position must have the same RA/Dec, with the old and new WCS."""
+    old, new = WCS(before.pure_header()), WCS(after.pure_header())
+    x, y = _grid(before.data().shape)
+    x2, y2 = forward(x, y)
+    sky_old = np.array(old.pixel_to_world_values(x, y))
+    sky_new = np.array(new.pixel_to_world_values(x2, y2))
+    assert np.allclose(sky_old, sky_new, rtol=0, atol=1e-11)
+    # The inverse polynomials (AP, BP; used by wcs_world2pix) must move with the pixels too.
+    if old.sip is not None and old.sip.ap is not None:
+        old_x, old_y = old.wcs_world2pix(*sky_old, 0)
+        new_x, new_y = new.wcs_world2pix(*sky_old, 0)
+        moved_x, moved_y = forward(old_x, old_y)
+        assert np.allclose([new_x, new_y], [moved_x, moved_y], rtol=0, atol=1e-8)
+
+
+def _rotation_forward(shape: tuple[int, ...], angle: float) -> Forward:
+    height, width = shape
+    centre = np.array([(width - 1) / 2, (height - 1) / 2])
+    matrix = _geometry.rotation_matrix(angle)
+
+    def forward(x: Array, y: Array) -> tuple[Array, Array]:
+        moved = matrix @ (np.array([x, y]) - centre[:, None]) + centre[:, None]
+        return moved[0], moved[1]
+
+    return forward
+
+
+# ----- WCS through every transform ----------------------------------------------
+
+
+@pytest.mark.parametrize("image_name", ["sample", "sip_image"])
+def test_wcs_crop(image_name: str, request: pytest.FixtureRequest) -> None:
+    image: Fits = request.getfixturevalue(image_name)
+    _assert_same_sky(image, image.crop(7, 4, 30, 20), lambda x, y: (x - 7, y - 4))
+
+
+@pytest.mark.parametrize("image_name", ["sample", "sip_image"])
+@pytest.mark.parametrize("factor", [2, 3, (2, 5)])
+def test_wcs_bin(image_name: str, factor: int | tuple[int, int], request: pytest.FixtureRequest) -> None:
+    image: Fits = request.getfixturevalue(image_name)
+    fx, fy = (factor, factor) if isinstance(factor, int) else factor
+    _assert_same_sky(image, image.bin(factor), lambda x, y: ((x - (fx - 1) / 2) / fx, (y - (fy - 1) / 2) / fy))
+
+
+@pytest.mark.parametrize("image_name", ["sample", "sip_image"])
+@pytest.mark.parametrize(("dx", "dy"), [(3, -2), (2.25, -7.5)])
+def test_wcs_shift(image_name: str, dx: float, dy: float, request: pytest.FixtureRequest) -> None:
+    image: Fits = request.getfixturevalue(image_name)
+    _assert_same_sky(image, image.shift(dx, dy), lambda x, y: (x + dx, y + dy))
+
+
+@pytest.mark.parametrize("image_name", ["sample", "sip_image"])
+@pytest.mark.parametrize("angle", [90, 180, -90, 30, 123.4])
+def test_wcs_rotate(image_name: str, angle: float, request: pytest.FixtureRequest) -> None:
+    image: Fits = request.getfixturevalue(image_name)
+    _assert_same_sky(image, image.rotate(angle), _rotation_forward(image.data().shape, angle))
+
+
+def test_wcs_chain_and_save(tmp_path: pytest.TempPathFactory, sip_image: Fits) -> None:
+    result = sip_image.rotate(17).bin(2).crop(1, 2, 20, 15).save(tmp_path / "chain.fits")  # type: ignore[operator]
+    rotate = _rotation_forward(sip_image.data().shape, 17)
+
+    def forward(x: Array, y: Array) -> tuple[Array, Array]:
+        rx, ry = rotate(x, y)
+        return (rx - 0.5) / 2 - 1, (ry - 0.5) / 2 - 2
+
+    _assert_same_sky(sip_image, result, forward)
+    assert "A_2_0" in result.pure_header() and "AP_2_0" in result.pure_header()
+
+
+def test_lookup_table_distortion_is_refused() -> None:
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.cpdis1 = DistortionLookupTable(np.zeros((3, 3), np.float32), (1.0, 1.0), (1.0, 1.0), (1.0, 1.0))
+    with pytest.raises(MYRafError):
+        _geometry.transform_wcs(wcs, np.eye(2), (0, 0), (5, 5))
+
+
+def test_image_without_wcs() -> None:
+    image = Fits.from_data_header(np.arange(16.0).reshape(4, 4))
+    assert image.rotate(90).ccd().wcs is None
+    assert image.bin(2).ccd().wcs is None
+
+
+# ----- crop ---------------------------------------------------------------------
+
+
+def test_crop_copies_pixels_exactly(small: Fits) -> None:
+    out = small.crop(2, 3, 4, 5)
+    assert out.data().dtype == small.data().dtype
+    assert np.array_equal(out.data(), small.data()[3:8, 2:6])
+    assert out.history()[0].startswith("crop(x=2, y=3, width=4, height=5)")
+
+
+@pytest.mark.parametrize("box", [(-1, 0, 3, 3), (0, 0, 11, 3), (8, 8, 3, 3), (0, 0, 0, 3)])
+def test_crop_outside(small: Fits, box: tuple[int, int, int, int]) -> None:
+    with pytest.raises(ValueError):
+        small.crop(*box)
+
+
+# ----- bin ----------------------------------------------------------------------
+
+
+def test_bin_average_and_sum_with_partial_blocks() -> None:
+    data = np.arange(15, dtype=np.uint8).reshape(3, 5)
+    image = Fits.from_data_header(data)
+    average = image.bin(2).data()
+    assert average.shape == (2, 3) and average.dtype == np.float32
+    assert average[0, 0] == pytest.approx((0 + 1 + 5 + 6) / 4)
+    assert average[0, 2] == pytest.approx((4 + 9) / 2)
+    assert average[1, 2] == pytest.approx(14)
+    total = image.bin((2, 3), method="sum").data()
+    assert total.shape == (1, 3)
+    assert total[0, 0] == data[:, :2].sum()
+
+
+def test_bin_errors(small: Fits) -> None:
+    with pytest.raises(ValueError):
+        small.bin(0)
+    with pytest.raises(ValueError):
+        small.bin(2, method="median")
+
+
+def test_bin_mask_and_uncertainty() -> None:
+    mask = np.zeros((2, 4), bool)
+    mask[0, 0] = True
+    ccd = CCDData(np.ones((2, 4)), unit="adu", mask=mask, uncertainty=StdDevUncertainty(np.full((2, 4), 2.0)))
+    average = _geometry.bin_image(ccd, 2, 2, "average")
+    assert average.mask.tolist() == [[True, False]]
+    assert np.allclose(average.uncertainty.array, 2.0 * 2 / 4)
+    assert np.allclose(_geometry.bin_image(ccd, 2, 2, "sum").uncertainty.array, 4.0)
+
+
+# ----- shift --------------------------------------------------------------------
+
+
+def test_integer_shift_is_exact(small: Fits) -> None:
+    out = small.shift(2, -1)
+    data = small.data()
+    assert out.data().dtype == data.dtype
+    assert np.array_equal(out.data()[0:9, 2:], data[1:10, :8])
+    assert np.array_equal(out.data()[:, 0], out.data()[:, 2])  # nearest boundary repeats the edge
+
+
+@pytest.mark.parametrize(
+    ("boundary", "expected_left"),
+    [("nearest", [0, 0]), ("reflect", [2, 1]), ("wrap", [8, 9]), ("constant", [-5, -5])],
+)
+def test_integer_shift_boundaries(boundary: str, expected_left: list[int]) -> None:
+    image = Fits.from_data_header(np.arange(10, dtype=np.int16).reshape(1, 10))
+    out = image.shift(2, 0, boundary=boundary, constant=-5)
+    assert out.data()[0, :2].tolist() == expected_left
+    assert out.data()[0, 2:].tolist() == list(range(8))
+
+
+def test_constant_boundary_changes_type_when_needed() -> None:
+    image = Fits.from_data_header(np.arange(4, dtype=np.uint8).reshape(1, 4))
+    assert image.shift(1, 0, boundary="constant", constant=np.nan).data().dtype == np.float32
+    assert image.shift(1, 0, boundary="constant", constant=0.5).data()[0, 0] == 0.5
+    assert image.shift(1, 0, boundary="constant", constant=7).data().dtype == np.uint8
+
+
+def test_reflect_on_single_pixel_axis() -> None:
+    image = Fits.from_data_header(np.array([[5]], dtype=np.int16))
+    assert image.shift(0, 1, boundary="reflect").data()[0, 0] == 5
+
+
+@pytest.mark.parametrize(("interpolant", "order"), [("nearest", 0), ("linear", 1), ("spline3", 3)])
+def test_fractional_shift_matches_scipy(sample: Fits, interpolant: str, order: int) -> None:
+    out = sample.shift(1.25, -0.5, interpolant=interpolant)
+    expected = ndimage.shift(sample.data().astype(np.float64), (-0.5, 1.25), order=order, mode="nearest")
+    assert out.data().dtype == np.float32
+    assert np.allclose(out.data()[5:-5, 5:-5], expected[5:-5, 5:-5], rtol=1e-6)
+
+
+def test_shift_history(small: Fits) -> None:
+    entry = small.shift(1.5, 0, boundary="wrap").history()[0]
+    assert entry.startswith(
+        "shift(x_shift=1.5, y_shift=0, interpolant='linear', boundary='wrap', constant=0.0, match_iraf=False)"
+    )
+
+
+def test_resampling_options_are_checked(small: Fits) -> None:
+    with pytest.raises(ValueError, match="no fast equivalent"):
+        small.shift(0.5, 0, interpolant="poly5")
+    with pytest.raises(ValueError):
+        small.shift(0.5, 0, interpolant="cubic")
+    with pytest.raises(ValueError):
+        small.rotate(10, boundary="edge")
+    with pytest.raises(NotImplementedError):
+        small.rotate(10, match_iraf=True)
+
+
+def test_shift_mask_and_uncertainty() -> None:
+    mask = np.zeros((3, 3), bool)
+    mask[1, 1] = True
+    ccd = CCDData(np.ones((3, 3)), unit="adu", mask=mask, uncertainty=StdDevUncertainty(np.full((3, 3), 0.5)))
+    whole = _geometry.shift(ccd, 1, 0, boundary="constant")
+    assert whole.mask[1, 2] and not whole.mask[1, 1]
+    assert whole.uncertainty.array[1, 0] == 0.0 and whole.uncertainty.array[1, 2] == 0.5
+    part = _geometry.shift(ccd, 0.5, 0)
+    assert np.allclose(part.uncertainty.array, 0.5)
+    assert part.mask.dtype == bool
+
+
+# ----- rotate -------------------------------------------------------------------
+
+
+def test_rotate_counter_clockwise() -> None:
+    data = np.zeros((5, 5), np.int32)
+    data[2, 4] = 1  # right of centre (x=4, y=2)
+    out = Fits.from_data_header(data).rotate(90)
+    assert out.data().dtype == np.int32  # 90° on a square image copies pixels
+    assert out.data()[4, 2] == 1  # now above the centre (y up)
+    assert np.array_equal(Fits.from_data_header(data).rotate(360).data(), data)
+
+
+def test_rotate_180_is_flip(small: Fits) -> None:
+    assert np.array_equal(small.rotate(180).data(), small.data()[::-1, ::-1])
+
+
+def test_rotate_keeps_size_and_interpolates(sample: Fits) -> None:
+    out = sample.rotate(30)
+    assert out.data().shape == sample.data().shape
+    assert out.data().dtype == np.float32
+    assert out.history()[0].startswith("rotate(angle=30, interpolant='linear'")
+
+
+def test_rotation_matrix_exact_quarters() -> None:
+    assert _geometry.rotation_matrix(90).tolist() == [[0, -1], [1, 0]]
+    assert _geometry.rotation_matrix(-90).tolist() == [[0, 1], [-1, 0]]
+    assert _geometry.rotation_matrix(540).tolist() == [[-1, 0], [0, -1]]
+
+
+def test_original_unchanged(small: Fits) -> None:
+    before = small.data().copy()
+    small.rotate(45).shift(1.5, 2).bin(2).crop(0, 0, 2, 2)
+    assert np.array_equal(small.data(), before)
+    assert small.history() == []
