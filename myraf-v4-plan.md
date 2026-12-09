@@ -418,9 +418,12 @@ Decide these before writing code. Each one names the place in this plan it affec
 61. **IRAF boundary and binning details** (Phase 3, `_geometry`; check in Phase 0). Assumed for now: `reflect` mirrors about the edge pixel (scipy `mirror`), and `bin` keeps partial edge blocks, averaging the pixels they have (as `blkavg` is believed to). Confirm both against IRAF `imshift`/`rotate` and `blkavg` outputs.
 62. **IRAF combine details** (Phase 3, `_calibration`; check in Phase 0). IRAF `flatcombine` uses `reject=avsigclip` and `scale=mode`; ccdproc has neither, so for now the flat preset uses sigma clipping (about the median) and median scaling. Also assumed: IRAF's scale factors are relative to the first image. Implement `avsigclip` and IRAF's `mode` exactly, or keep the approximations? Confirm scaling and every preset against IRAF `imcombine`/`zerocombine`/`darkcombine`/`flatcombine` outputs.
 63. **`extract()` speed at SExtractor's defaults** (Phase 3, `_detection`). On `sample.fits`, threshold 1.5×RMS finds 1725 sources and takes ~3.5 s: ~2 s deblending, ~1 s for the full default columns (kron), ~0.3 s background (#20 estimated ~190 ms with fewer sources and columns). Internal callers (`clean_sources`) already compute only a few columns. Keep SExtractor's defaults, raise the default threshold (5σ: ~0.5 s), or speed up deblending?
+64. **Longitude sign in headers** (Phase 3, `_timing`). The place is read east-positive from `OBSGEO-L`, `SITELONG` and `LONG-OBS`. But `sample.fits` (DSS) has `SITELONG = 210.934`, which is Siding Spring (149.07° E) written west-positive, so it is placed wrong. IRAF's observatory database is west-positive; FITS `OBSGEO-L` is east-positive. Add a `west_longitude=` switch, use a per-keyword rule, or decide after checking against IRAF in Phase 0?
+65. **Effective airmass** (Phase 3, `_timing`). `timing` gives sec z at mid-exposure. IRAF `setairmass` can instead weight the start, middle and end of the exposure 1:4:1. Match IRAF, offer both, or keep sec z at mid-exposure?
+66. **Header keys for timing** (Phase 3, `_timing`). `shift_time` and `set_timing` write v3's keys `MY-DATE`, `MY_HJD`, `MY_BJD`, `MY_ARMSS`, plus the new `MY_JD`. v3 wrote HJD under `MY_BJD` and BJD under `MY_HJD`; v4 fixes that. Keep v3's names for compatibility, or use IRAF's `JD`/`HJD`/`AIRMASS` (`setjd`, `setairmass`)?
 
 ## Version
-The document is at **v0.0.61**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.62**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -485,3 +488,4 @@ The document is at **v0.0.61**. This is the version of this design document, not
 | v0.0.59 | 2026-12-09 | Added open questions 60 (lookup-table distortions in transforms) and 61 (IRAF `reflect` boundary and `blkavg` edge blocks, to confirm in Phase 0). |
 | v0.0.60 | 2026-12-09 | Added open question 62 (IRAF `avsigclip`, `mode` scaling and combine presets, to confirm in Phase 0). |
 | v0.0.61 | 2026-12-09 | Added open question 63 (`extract()` speed at SExtractor's defaults). |
+| v0.0.62 | 2026-12-09 | Added open questions 64 (longitude sign in headers), 65 (effective airmass) and 66 (header keys for timing). |
