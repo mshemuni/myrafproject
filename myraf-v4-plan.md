@@ -80,7 +80,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
 - Saturation (used for "clean" sources): `SATURATE` from the header when present; otherwise, for integer data, the type's maximum (e.g. 65535 for 16-bit); for float or calibrated data without `SATURATE`, nothing is flagged and MYRaf logs this once. `saturation=` (parameter or setting) overrides.
 - Resampling (`shift`, `rotate`, `align`) takes `interpolant=`, `boundary=` (`nearest`, `constant` with `constant=`, `reflect`, `wrap`) and `match_iraf=False`:
   - `match_iraf=False` (default, fast): scipy / scikit-image; `nearest` → order 0, `linear` → 1, `spline3` → 3; interpolants with no equivalent (`poly3`, `poly5`, `sinc`, `lsinc`, `drizzle`) raise a clear error.
-  - `match_iraf=True`: `_interp.py` gives pixel values identical to IRAF's `imshift` / `rotate`, with IRAF's defaults (`linear`, `boundary="nearest"`). `sinc`, `lsinc` and `drizzle` are vectorised in row blocks for speed.
+  - `match_iraf=True`: `_interp.py` gives pixel values identical to IRAF's `imshift` / `rotate`, with IRAF's defaults (`linear`, `boundary="nearest"`). `sinc`, `lsinc` and `drizzle` are vectorised in row blocks for speed. `align` with `match_iraf=True` interpolates as IRAF `geotran` does, on the transformation MYRaf finds (IRAF would take it from `geomap`); the mask follows the nearest input pixels.
   - CLI: `--match-iraf` / `--no-match-iraf`; GUI: a "Match IRAF" checkbox, unchecked by default. The `MYRaf:` history entry records which path was used.
   - Crop, bin, integer shifts and 90° rotations copy pixels exactly and are not affected.
 - WCS is never lost. It is always written back into the header, and every transform updates it:
@@ -423,7 +423,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 66. **Header keys for timing** (Phase 3, `_timing`). `shift_time` and `set_timing` write v3's keys `MY-DATE`, `MY_HJD`, `MY_BJD`, `MY_ARMSS`, plus the new `MY_JD`. v3 wrote HJD under `MY_BJD` and BJD under `MY_HJD`; v4 fixes that. Keep v3's names for compatibility, or use IRAF's `JD`/`HJD`/`AIRMASS` (`setjd`, `setairmass`)?
 
 ## Version
-The document is at **v0.0.63**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.64**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -490,3 +490,4 @@ The document is at **v0.0.63**. This is the version of this design document, not
 | v0.0.61 | 2026-12-09 | Added open question 63 (`extract()` speed at SExtractor's defaults). |
 | v0.0.62 | 2026-12-09 | Added open questions 64 (longitude sign in headers), 65 (effective airmass) and 66 (header keys for timing). |
 | v0.0.63 | 2026-12-09 | `align`: `method="wcs"` looks up every pixel through RA/Dec with MYRaf's own resampler instead of reproject (not a dependency; keeps `interpolant`, `boundary`, masks and uncertainties the same as `shift`/`rotate`); `method="stars"` uses the same resampler instead of a scikit-image warp. |
+| v0.0.64 | 2026-12-09 | `match_iraf=True` for `align`: IRAF `geotran` interpolation on MYRaf's own transformation (stars or WCS). |

@@ -303,8 +303,9 @@ class Fits:
                constant: float = 0.0, match_iraf: bool = False) -> Fits:
         """Return the image turned ``angle`` degrees counter-clockwise about its centre, like IRAF ``rotate``.
 
-        The size stays the same. Options are as for :meth:`shift`. The WCS
-        (including SIP terms) turns with the pixels.
+        The size stays the same. Options are as for :meth:`shift`; with
+        ``match_iraf=True`` the pixels are computed exactly as IRAF ``rotate``
+        (``geotran``) does. The WCS (including SIP terms) turns with the pixels.
         """
         result = _geometry.rotate(self._loaded(), angle, interpolant, boundary, constant, match_iraf)
         return self._derived(result, "rotate", {
@@ -320,7 +321,8 @@ class Fits:
         rotation and scale; the images need not be plate solved).
         ``method="wcs"`` maps every pixel through RA/Dec and needs both images
         plate solved. The result has the reference's size and WCS. Other
-        options are as for :meth:`shift`.
+        options are as for :meth:`shift`; ``match_iraf=True`` interpolates as
+        IRAF ``geotran`` does, on the transformation found here.
         """
         result = _geometry.align(self._loaded(), reference._loaded(), method, interpolant, boundary, constant,
                                  match_iraf)

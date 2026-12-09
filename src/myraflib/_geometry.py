@@ -18,6 +18,7 @@ interpolated and the result is float32.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Literal
 
 import numpy as np
@@ -293,16 +294,53 @@ def rotate(ccd: CCDData, angle: float, interpolant: str = "linear", boundary: st
            constant: float = 0.0, match_iraf: bool = False) -> CCDData:
     """Return ``ccd`` turned ``angle`` degrees counter-clockwise about its centre (like IRAF ``rotate``).
 
-    The output has the same size as the input.
+    The output has the same size as the input. With ``match_iraf=True`` the
+    pixels are computed as IRAF ``rotate`` (``geotran``) does, in float32 with
+    IRAF's interpolants (see :func:`_interp.geotran`).
     """
     Checker.resampling(interpolant, boundary, match_iraf)
-    if match_iraf:  # until the geotran path (step 3 of match_iraf) is written
-        raise NotImplementedError("match_iraf=True for rotate needs IRAF's geotran path, not written yet")
     matrix = rotation_matrix(angle)
     height, width = ccd.shape
     centre = np.array([(width - 1) / 2, (height - 1) / 2])
     offset = centre - matrix @ centre
+    if match_iraf:
+        shape = (int(height), int(width))
+        wcs = transform_wcs(ccd.wcs, matrix, offset, shape) if ccd.wcs is not None else None
+        return _iraf_sample(ccd, _interp.rotation_mapping(shape, angle), shape, wcs, interpolant, boundary,
+                            constant)
     return _resample(ccd, matrix, offset, ccd.shape, interpolant, boundary, constant)
+
+
+def _iraf_sample(ccd: CCDData, mapping: _interp.Mapping, shape: tuple[int, int], wcs: WCS | None,
+                 interpolant: str, boundary: str, constant: float) -> CCDData:
+    """``_sample`` with IRAF ``geotran``'s pixel values; the mask follows the nearest pixels."""
+    data = _interp.geotran(np.asarray(ccd.data), mapping, shape, interpolant, boundary, constant)
+    std = None
+    if ccd.uncertainty is not None:
+        std = _interp.geotran(_std_array(ccd), mapping, shape, interpolant, boundary, 0.0)
+    mask = None
+    if ccd.mask is not None:
+        rows, cols = np.indices(shape)
+        in_x, in_y = mapping((cols + 1).astype(np.float32), (rows + 1).astype(np.float32))
+        near_rows = np.rint(in_y.astype(np.float64) - 1).astype(np.int64)
+        near_cols = np.rint(in_x.astype(np.float64) - 1).astype(np.int64)
+        mask = np.asarray(_gather(np.asarray(ccd.mask, bool), near_rows, near_cols, boundary, False), dtype=bool)
+    return _new_ccd(ccd, data, wcs, mask, std)
+
+
+Lookup = Callable[[npt.NDArray[np.float64], npt.NDArray[np.float64]],
+                  tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]]
+"""Takes 0-based output pixel positions and returns the 0-based input positions (float64)."""
+
+Pixels32 = npt.NDArray[np.float32]
+
+
+def _zero_based(lookup: Lookup) -> _interp.Mapping:
+    """Wrap a 0-based float64 output-to-input lookup as a 1-based float32 IRAF mapping."""
+    def mapping(x: Pixels32, y: Pixels32) -> tuple[Pixels32, Pixels32]:
+        in_x, in_y = lookup(x.astype(np.float64) - 1, y.astype(np.float64) - 1)
+        return (in_x + 1).astype(np.float32), (in_y + 1).astype(np.float32)
+    return mapping
 
 
 # ----- alignment ---------------------------------------------------------------
@@ -345,15 +383,21 @@ def _wcs_lookup(wcs: WCS, reference_wcs: WCS,
     celestial frames (the sky positions are converted).
     """
     rows, cols = np.indices(shape, dtype=np.float64)
+    return _wcs_points(wcs, reference_wcs, cols, rows)
+
+
+def _wcs_points(wcs: WCS, reference_wcs: WCS, x: npt.NDArray[np.float64],
+                y: npt.NDArray[np.float64]) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Return the ``(x, y)`` on the image (``wcs``) of the 0-based reference pixels ``(x, y)``, through RA/Dec."""
     if _same_celestial(wcs, reference_wcs):
-        return cols, rows
-    sky = reference_wcs.pixel_to_world(cols.ravel(), rows.ravel())
+        return x, y
+    sky = reference_wcs.pixel_to_world(x.ravel(), y.ravel())
     sky = sky.transform_to(wcs_to_celestial_frame(wcs))
     world: list[npt.NDArray[np.float64]] = [np.empty(0), np.empty(0)]
     world[wcs.wcs.lng] = np.asarray(sky.spherical.lon.deg, dtype=np.float64)
     world[wcs.wcs.lat] = np.asarray(sky.spherical.lat.deg, dtype=np.float64)
     in_x, in_y = wcs.all_world2pix(world[0], world[1], 0, quiet=True)
-    return np.asarray(in_x, dtype=np.float64).reshape(shape), np.asarray(in_y, dtype=np.float64).reshape(shape)
+    return np.asarray(in_x, dtype=np.float64).reshape(x.shape), np.asarray(in_y, dtype=np.float64).reshape(y.shape)
 
 
 def align(ccd: CCDData, reference: CCDData, method: str = "stars", interpolant: str = "linear",
@@ -364,24 +408,41 @@ def align(ccd: CCDData, reference: CCDData, method: str = "stars", interpolant: 
     rotation and scale); ``method="wcs"`` maps every pixel through RA/Dec and
     needs both images plate solved. The result takes the reference's WCS
     (or, by stars with an unsolved reference, the image's own WCS moved).
+
+    With ``match_iraf=True`` the pixels are interpolated as IRAF ``geotran``
+    does (see :func:`_interp.geotran`); the transformation itself is still
+    found here (IRAF would take it from ``geomap``).
     """
     Checker.resampling(interpolant, boundary, match_iraf)
-    if match_iraf:  # until the geotran path (step 3 of match_iraf) is written
-        raise NotImplementedError("match_iraf=True for align needs IRAF's geotran path, not written yet")
     Checker.choice("method", method, ALIGN_METHODS)
     shape = (int(reference.shape[0]), int(reference.shape[1]))
     own: WCS | None = None
     if method == "stars":
         matrix, offset = star_transform(ccd, reference)
-        in_x, in_y = _affine_lookup(matrix, offset, shape)
+        inverse, shift = np.linalg.inv(matrix), np.asarray(offset, dtype=np.float64)
+
+        def lookup(x: npt.NDArray[np.float64],
+                   y: npt.NDArray[np.float64]) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+            dx, dy = x - shift[0], y - shift[1]
+            return inverse[0, 0] * dx + inverse[0, 1] * dy, inverse[1, 0] * dx + inverse[1, 1] * dy
+
         if reference.wcs is None and ccd.wcs is not None:
             own = transform_wcs(ccd.wcs, matrix, offset, shape)
     else:
         Checker.solved(ccd, "image")
         Checker.solved(reference, "reference")
-        in_x, in_y = _wcs_lookup(ccd.wcs, reference.wcs, shape)
+        image_wcs, reference_wcs = ccd.wcs, reference.wcs
+
+        def lookup(x: npt.NDArray[np.float64],
+                   y: npt.NDArray[np.float64]) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+            return _wcs_points(image_wcs, reference_wcs, x, y)
+
     wcs = own
     if reference.wcs is not None:
         wcs = reference.wcs.deepcopy()
         wcs.pixel_shape = (shape[1], shape[0])
+    if match_iraf:
+        return _iraf_sample(ccd, _zero_based(lookup), shape, wcs, interpolant, boundary, constant)
+    rows, cols = np.indices(shape, dtype=np.float64)
+    in_x, in_y = lookup(cols, rows)
     return _sample(ccd, in_x, in_y, wcs, interpolant, boundary, constant)

@@ -238,8 +238,8 @@ def test_resampling_options_are_checked(small: Fits) -> None:
         small.shift(0.5, 0, interpolant="cubic")
     with pytest.raises(ValueError):
         small.rotate(10, boundary="edge")
-    with pytest.raises(NotImplementedError):
-        small.rotate(10, match_iraf=True)
+    with pytest.raises(ValueError, match="no fast equivalent"):
+        small.rotate(10, interpolant="poly5")
 
 
 def test_shift_mask_and_uncertainty() -> None:
@@ -372,8 +372,8 @@ def test_align_errors(sample: Fits) -> None:
         sample.align(flat, method="wcs")
     with pytest.raises(ValueError):
         sample.align(sample, method="pixels")
-    with pytest.raises(NotImplementedError):
-        sample.align(sample, match_iraf=True)
+    with pytest.raises(ValueError, match="method="):
+        sample.align(sample, method="pixels", match_iraf=True)
 
 
 def test_align_history_and_original_unchanged(sample: Fits) -> None:
@@ -416,3 +416,46 @@ def test_shift_match_iraf_wcs_mask_and_uncertainty(sip_image: Fits) -> None:
     assert np.allclose(moved.uncertainty.array, 0.5, atol=1e-6)
     with pytest.raises(ValueError, match="out of bounds"):
         _geometry.shift(ccd, 7.5, 0, match_iraf=True)
+
+
+# ----- rotate and align with match_iraf ------------------------------------------------------
+
+
+@pytest.mark.parametrize("interpolant", ["nearest", "linear", "poly3", "poly5", "spline3", "sinc", "lsinc",
+                                         "drizzle"])
+def test_rotate_match_iraf(small: Fits, interpolant: str) -> None:
+    out = small.rotate(12.5, interpolant=interpolant, match_iraf=True)
+    assert out.data().shape == small.data().shape and out.data().dtype == np.float32
+    assert "match_iraf=True" in out.history()[0]
+
+
+def test_rotate_match_iraf_agrees_with_the_fast_path(sample: Fits) -> None:
+    """IRAF's linear and scipy's are the same interpolant; only float32 rounding differs."""
+    data = sample.data()
+    iraf = sample.rotate(33, match_iraf=True).data()
+    fast = sample.rotate(33).data()
+    inner = (slice(200, -200), slice(200, -200))
+    assert np.allclose(iraf[inner], fast[inner], rtol=0, atol=1e-3 * float(np.abs(data).max()))
+
+
+def test_rotate_match_iraf_wcs_mask_and_uncertainty(sip_image: Fits) -> None:
+    out = sip_image.rotate(20, interpolant="poly3", match_iraf=True)
+    _assert_same_sky(sip_image, out, _rotation_forward(sip_image.data().shape, 20))
+    mask = np.zeros((9, 9), bool)
+    mask[4, 6] = True
+    ccd = CCDData(np.ones((9, 9)), unit="adu", mask=mask, uncertainty=StdDevUncertainty(np.full((9, 9), 0.5)))
+    turned = _geometry.rotate(ccd, 90, interpolant="poly3", boundary="nearest", match_iraf=True)
+    assert turned.mask[6, 4] and turned.mask.sum() == 1  # (x 6, y 4) turns to (x 4, y 6) about the centre
+    assert np.allclose(turned.uncertainty.array, 0.5, atol=1e-5)
+
+
+@pytest.mark.parametrize("method", ["stars", "wcs"])
+def test_align_match_iraf_agrees_with_the_fast_path(sample: Fits, method: str) -> None:
+    moved = sample.rotate(7).shift(4.5, -3.25)
+    iraf = moved.align(sample, method=method, match_iraf=True)
+    fast = moved.align(sample, method=method)
+    assert iraf.data().dtype == np.float32 and iraf.pure_header()["CRPIX1"] == fast.pure_header()["CRPIX1"]
+    inner = (slice(100, -100), slice(100, -100))
+    scale = float(np.abs(sample.data()).max())
+    assert np.allclose(iraf.data()[inner], fast.data()[inner], rtol=0, atol=1e-3 * scale)
+    assert "match_iraf=True" in iraf.history()[-1]

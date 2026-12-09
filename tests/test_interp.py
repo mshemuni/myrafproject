@@ -369,3 +369,91 @@ def test_imshift_integer_input() -> None:
     out = _interp.imshift(data, 0.5, 0.5, "poly3", "nearest")
     assert out.dtype == np.float32
     assert np.allclose(out, _interp.imshift(data.astype(np.float32), 0.5, 0.5, "poly3", "nearest"))
+
+
+# ----- geotran ---------------------------------------------------------------------------
+
+
+Pixels32 = npt.NDArray[np.float32]
+
+
+def _identity(x: Pixels32, y: Pixels32) -> tuple[Pixels32, Pixels32]:
+    return x, y
+
+
+def test_rotation_mapping() -> None:
+    shape = (30, 41)
+    x, y = (a.astype(np.float32) for a in _grid(*shape))  # 1-based
+    in_x, in_y = _interp.rotation_mapping(shape, 0.0)(x, y)
+    assert in_x.dtype == np.float32 and np.array_equal(in_x, x) and np.array_equal(in_y, y)
+    # Output pixels sample the input turned back by the angle about the centre (21, 15.5), 1-based.
+    angle = 30.0
+    in_x, in_y = _interp.rotation_mapping(shape, angle)(x, y)
+    theta = np.deg2rad(angle)
+    dx, dy = x - 21.0, y - 15.5
+    assert np.allclose(in_x, 21.0 + np.cos(theta) * dx + np.sin(theta) * dy, atol=2e-5)
+    assert np.allclose(in_y, 15.5 - np.sin(theta) * dx + np.cos(theta) * dy, atol=2e-5)
+
+
+def test_geo_margin_and_first_pixel() -> None:
+    shape = (20, 30)
+    assert _interp._geo_margin(_identity, "linear", shape) == 3
+    assert _interp._geo_margin(_identity, "spline3", shape) == 16
+    assert _interp._geo_margin(_identity, "sinc", shape) == 31 == _interp._geo_margin(_identity, "lsinc", shape)
+    assert _interp._geo_margin(_identity, "drizzle", shape) == 3
+
+    def magnify(x: Pixels32, y: Pixels32) -> tuple[Pixels32, Pixels32]:
+        return x * np.float32(10), y * np.float32(10)
+
+    assert _interp._geo_margin(magnify, "drizzle", shape) == 9  # 10 (n - 1) / n, truncated
+    assert _interp._first_pixel(5.7, 3) == 2
+    assert _interp._first_pixel(2.5, 3) == -2  # int(2.5) - 3 = -1, one more below 1
+    assert _interp._first_pixel(-0.5, 3) == -4  # int truncates towards 0
+
+
+@pytest.mark.parametrize("interpolant", ["nearest", "linear", "poly3", "poly5", "spline3", "sinc", "lsinc",
+                                         "drizzle"])
+def test_geotran_identity_returns_the_data(interpolant: str) -> None:
+    data = _random_block(23, 29)
+    out = _interp.geotran(data, _identity, data.shape, interpolant, "nearest")
+    assert out.shape == data.shape and out.dtype == np.float32
+    assert np.allclose(out, data, rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("interpolant", ["nearest", "linear", "poly3", "poly5", "lsinc", "drizzle"])
+def test_geotran_blocks_do_not_change_local_interpolants(interpolant: str) -> None:
+    data = _random_block(37, 41)
+    mapping = _interp.rotation_mapping(data.shape, 17.0)
+    whole = _interp.geotran(data, mapping, data.shape, interpolant, "reflect")
+    blocked = _interp.geotran(data, mapping, data.shape, interpolant, "reflect", block=9)
+    # Positions are moved to each block's subraster in float32: their last bit (~4e-6 pixel here) may differ,
+    # which this noise (slopes up to ~900 per pixel) turns into a few 1e-3.
+    assert np.allclose(whole, blocked, rtol=0, atol=1e-5 * float(data.max()))
+
+
+@pytest.mark.parametrize(("interpolant", "degree"), [
+    ("linear", 1), ("poly3", 3), ("poly5", 5), ("spline3", 1), ("sinc", 0), ("lsinc", 0), ("drizzle", 0),
+])
+def test_geotran_rotates_polynomials(interpolant: str, degree: int) -> None:
+    def surface(x: Array, y: Array) -> Array:
+        u, v = (x - 25) / 15, (y - 20) / 15
+        return 400 + sum(20 / (p + 1) * (u ** p + 0.7 * v ** p) for p in range(1, degree + 1)) + 0 * x
+
+    shape = (41, 50)
+    mapping = _interp.rotation_mapping(shape, 25.0)
+    out = _interp.geotran(surface(*_grid(*shape)), mapping, shape, interpolant, "nearest")
+    x, y = (a.astype(np.float32) for a in _grid(*shape))
+    in_x, in_y = mapping(x, y)  # 1-based, like the data's coordinates
+    expected = surface(in_x.astype(np.float64), in_y.astype(np.float64))
+    inner = (slice(12, -12), slice(12, -12))  # away from where the rotation reaches outside the image
+    assert np.allclose(out[inner], expected[inner], rtol=1e-5, atol=0)
+
+
+def test_geotran_constant_boundary_and_other_shape() -> None:
+    data = _random_block(20, 20)
+
+    def outside(x: Pixels32, y: Pixels32) -> tuple[Pixels32, Pixels32]:
+        return x + np.float32(100.5), y
+
+    out = _interp.geotran(data, outside, (12, 15), "linear", "constant", 7.0)
+    assert out.shape == (12, 15) and np.all(out == 7.0)

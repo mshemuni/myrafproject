@@ -13,8 +13,8 @@ operation by operation in IRAF's order, so results can agree with IRAF's to
 the last bit. Not yet checked against IRAF output (phase 0).
 
 :func:`imshift` calls them the way IRAF ``imshift`` does (blocks of lines,
-margins, boundary extension, grid evaluation); ``geotran`` (``rotate``) comes
-separately.
+margins, boundary extension, grid evaluation); :func:`geotran` the way IRAF
+``geotran`` (and so ``rotate``) does (output blocks, point evaluation).
 
 Vectorised over positions, in chunks to keep memory bounded; loops remain only
 over the few kernel terms, where IRAF's summation order must be kept.
@@ -22,7 +22,8 @@ over the few kernel terms, where IRAF's summation order must be kept.
 ----------------------------------------------------------------------------
 Ported from IRAF (math/iminterp: msifit.x, msisinit.x, ii_bieval.x,
 ii_spline2d.x, ii_sinctable.x, ii_greval.x, ii_eval.x; pkg/images/imgeom/src/
-t_imshift.x; https://github.com/iraf-community/iraf).
+t_imshift.x; pkg/images/immatch/src/geometry/t_geotran.x, geotran.x;
+https://github.com/iraf-community/iraf).
 
 Copyright(c) 1986 Association of Universities for Research in Astronomy Inc.
 
@@ -51,6 +52,7 @@ from __future__ import annotations
 
 import math
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -934,4 +936,143 @@ def imshift(data: npt.ArrayLike, x_shift: float, y_shift: float, interpolant: st
             surface = fit(block, kind)
         with np.errstate(divide="ignore", invalid="ignore"):
             out[lout1 - 1:lout2] = grid(surface, x, y[:nyout])
+    return out
+
+
+# ----- geotran (pkg/images/immatch/src/geometry: t_geotran.x, geotran.x) ------------------------
+#
+# IRAF ``rotate`` is ``geotran`` with a linear surface and no database. geotran
+# works per output block (512 x 512): it maps the block's pixel centres to the
+# input image, fits the input subraster they fall in (plus a margin) and
+# evaluates the interpolant point by point (msivector, not msigrid).
+
+Mapping = Callable[[Array, Array], tuple[Array, Array]]
+"""Takes 1-based output pixel positions (float32) and returns the 1-based input positions (float32)."""
+
+_RADIAN = 57.295779513082320877  # hlib/math.h
+_GEO_BLOCK = 512  # rotate's nxblock, nyblock
+
+
+def rotation_mapping(shape: tuple[int, ...], angle: float) -> Mapping:
+    """Return IRAF ``rotate``'s output-to-input mapping for an image of ``shape``, in its float32 arithmetic.
+
+    ``geo_format`` / ``geo_rotmagr`` / ``geo_shift``: the rotation is about the
+    image centre ``((n + 1) / 2)`` with unit scale, and the surfaces are
+    evaluated as ``c1 + x c2 + y c3`` (``gsvector``). ``cos`` and ``sin`` are
+    single precision in IRAF; here they are the correctly rounded values.
+    """
+    nlines, ncols = shape
+    rotation = F32(float(F32(angle)) / _RADIAN)  # DEGTORAD on a real, stored as real
+    cos, sin = F32(math.cos(float(rotation))), F32(math.sin(float(rotation)))
+    x_coeff = [F32(0.0), cos, sin]  # x_in = c1 + c2 x + c3 y
+    y_coeff = [F32(0.0), -sin, cos]
+    x_out = (F32(ncols) + _ONE) / _TWO  # (xmax + xmin) / 2
+    y_out = (F32(nlines) + _ONE) / _TWO
+    x_in = (F32(ncols) + _ONE) / _TWO  # (real (IM_LEN) + 1.) / 2.
+    y_in = (F32(nlines) + _ONE) / _TWO
+    x_coeff[0] = x_coeff[0] + (x_in - ((x_coeff[0] + x_coeff[1] * x_out) + x_coeff[2] * y_out))
+    y_coeff[0] = y_coeff[0] + (y_in - ((y_coeff[0] + y_coeff[1] * x_out) + y_coeff[2] * y_out))
+
+    def mapping(x: Array, y: Array) -> tuple[Array, Array]:
+        return ((x_coeff[0] + x * x_coeff[1]) + y * x_coeff[2],
+                (y_coeff[0] + x * y_coeff[1]) + y * y_coeff[2])
+
+    return mapping
+
+
+def _geo_margin(mapping: Mapping, interpolant: str, shape: tuple[int, int]) -> int:
+    """IRAF ``geo_margset``: the input margin around each block's subraster."""
+    if interpolant == "spline3":
+        return _NMARGIN_SPLINE3
+    if interpolant in ("sinc", "lsinc"):
+        return 2 * NSINC + 1
+    if interpolant != "drizzle":
+        return _NMARGIN
+    nlines, ncols = shape
+    x_lo, x_hi, y_lo, y_hi = _ONE, F32(ncols), _ONE, F32(nlines)
+    x_mid, y_mid = (x_lo + x_hi) / _TWO, (y_lo + y_hi) / _TWO
+
+    def distance(a: tuple[np.float32, np.float32], b: tuple[np.float32, np.float32], n: int) -> int:
+        ax, ay = mapping(_f32([a[0]]), _f32([a[1]]))
+        bx, by = mapping(_f32([b[0]]), _f32([b[1]]))
+        return int(np.sqrt((ax - bx) ** 2 + (ay - by) ** 2)[0] / F32(n))
+
+    return max(_NMARGIN,
+               distance((x_lo, y_lo), (x_hi, y_lo), ncols), distance((x_hi, y_hi), (x_hi, y_lo), nlines),
+               distance((x_hi, y_hi), (x_lo, y_hi), ncols), distance((x_lo, y_lo), (x_lo, y_hi), nlines),
+               distance((x_lo, y_mid), (x_hi, y_mid), ncols), distance((x_mid, y_lo), (x_mid, y_hi), nlines))
+
+
+def _geo_limits(mapping: Mapping, x_ref: Array, y_ref: Array) -> tuple[float, float, float, float]:
+    """IRAF ``geo_minmax``: input limits from the block's first and last lines and its end columns."""
+    xs, ys = [], []
+    for row in sorted({0, len(y_ref) - 1}):
+        x_in, y_in = mapping(x_ref, np.full_like(x_ref, y_ref[row]))
+        xs.append(x_in)
+        ys.append(y_in)
+    ends = x_ref[[0, -1]]
+    for row in range(1, len(y_ref) - 1):
+        x_in, y_in = mapping(ends, np.full_like(ends, y_ref[row]))
+        xs.append(x_in)
+        ys.append(y_in)
+    all_x, all_y = np.concatenate(xs), np.concatenate(ys)
+    return float(all_x.min()), float(all_x.max()), float(all_y.min()), float(all_y.max())
+
+
+def _first_pixel(low: float, margin: int) -> int:
+    first = int(low) - margin  # int() truncates, as SPP's int
+    return first - 1 if first <= 0 else first
+
+
+def _corners(start: int, stop: int, size: int) -> tuple[Array, Array]:
+    """IRAF ``geo_ref`` (GT_FOUR, unit scale): pixel edges ``i - 0.5`` and ``i + 0.5``, kept inside 1..size."""
+    i = np.arange(start, stop + 1).astype(np.float32)
+    low = np.clip(_ONE + (i - F32(1.5)), _ONE, F32(size))
+    high = np.clip(_ONE + (i - _HALF), _ONE, F32(size))
+    return low.astype(np.float32), high.astype(np.float32)
+
+
+def geotran(data: npt.ArrayLike, mapping: Mapping, shape: tuple[int, int], interpolant: str, boundary: str,
+            constant: float = 0.0, block: int = _GEO_BLOCK) -> Array:
+    """Return an image of ``shape`` whose pixels are ``data`` sampled at ``mapping`` exactly as IRAF ``geotran`` does.
+
+    ``mapping`` takes 1-based output positions and gives 1-based input
+    positions (see :func:`rotation_mapping`). Output blocks of ``block``
+    pixels square each fit their own input subraster with the boundary
+    extension; ``drizzle`` maps each output pixel's four corners. Uses
+    IRAF's default sinc widths and ``pixfrac``. Returns float32.
+    """
+    image = np.asarray(data)
+    nlines, ncols = shape
+    x_ref = np.arange(1, ncols + 1).astype(np.float32)  # geo_ref (GT_ONE, unit scale)
+    y_ref = np.arange(1, nlines + 1).astype(np.float32)
+    margin = _geo_margin(mapping, interpolant, shape)
+    out = np.empty(shape, dtype=np.float32)
+    for l1 in range(1, nlines + 1, block):
+        l2 = min(l1 + block - 1, nlines)
+        for c1 in range(1, ncols + 1, block):
+            c2 = min(c1 + block - 1, ncols)
+            x_lo, x_hi, y_lo, y_hi = _geo_limits(mapping, x_ref[c1 - 1:c2], y_ref[l1 - 1:l2])
+            imc1, iml1 = _first_pixel(x_lo, margin), _first_pixel(y_lo, margin)
+            imc2 = int(_nint(_f32([x_hi]))[0]) + margin + 1
+            iml2 = int(_nint(_f32([y_hi]))[0]) + margin + 1
+            surface = fit(_subraster(image, imc1, imc2, iml1, iml2, boundary, constant), interpolant)
+            if interpolant == "drizzle":
+                xa, xb = _corners(c1, c2, ncols)
+                ya, yb = _corners(l1, l2, nlines)
+                corner_x = np.broadcast_to(np.stack([xa, xb, xb, xa], axis=1), (l2 - l1 + 1, c2 - c1 + 1, 4))
+                corner_y = np.broadcast_to(np.stack([ya, ya, yb, yb], axis=1)[:, None, :], corner_x.shape)
+                x_in, y_in = mapping(corner_x, corner_y)
+            else:
+                grid_y, grid_x = np.meshgrid(y_ref[l1 - 1:l2], x_ref[c1 - 1:c2], indexing="ij")
+                x_in, y_in = mapping(grid_x, grid_y)
+            if imc1 != 1:
+                x_in = x_in + F32(1 - imc1)
+            if iml1 != 1:
+                y_in = y_in + F32(1 - iml1)
+            if interpolant == "drizzle":
+                values = evaluate(surface, x_in.reshape(-1, 4), y_in.reshape(-1, 4))
+            else:
+                values = evaluate(surface, x_in, y_in)
+            out[l1 - 1:l2, c1 - 1:c2] = values.reshape(l2 - l1 + 1, c2 - c1 + 1)
     return out
