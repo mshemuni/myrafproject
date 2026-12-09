@@ -193,6 +193,9 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
         # Keep the file's pixel type, in the machine's byte order (FITS stores big-endian).
         data = np.asarray(image.data)
         data = data.astype(data.dtype.newbyteorder("="), copy=False)
+        if data.ndim != 2:
+            hint = "; read a cube with FitsArray.from_cube" if data.ndim == 3 else ""
+            raise FileFormatError(f"{path}: an image needs 2-D data, got {data.ndim}-D{hint}")
         header = image.header.copy()
         wcs = _wcs_from_header(header, hdul if _lookup_keywords(header) else None)
         mask = None

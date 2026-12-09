@@ -210,7 +210,10 @@ class Session:
         saved = Fits.from_path(path)
         weakref.finalize(saved, _delete_file, Path(path))
         with self._lock:
-            frame = self._manifest["batches"][batch - 1]["frames"][index]
+            frames = self._manifest["batches"][batch - 1]["frames"]
+            while len(frames) <= index:  # a video can hold more frames than its header says
+                frames.append({"source": "", "file": None, "finished": False})
+            frame = frames[index]
             frame["file"], frame["finished"] = Path(path).relative_to(self.path).as_posix(), True
             self._write()
         return saved

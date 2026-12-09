@@ -21,11 +21,20 @@ import numpy.typing as npt
 from astropy.table import QTable, vstack
 from tqdm.auto import tqdm
 
-from myraflib import _calibration, _header, _plotting, _timing, _worker, temp
+from myraflib import _calibration, _header, _plotting, _readers, _timing, _worker, temp
+from myraflib.errors import FileFormatError
 from myraflib.fits import Fits
 from myraflib.utils import Checker
 
 logger = logging.getLogger(__name__)
+
+
+def _stem(path: Path) -> str:
+    """Return a file's name without its extensions (``a.fits.gz`` gives ``a``, ``m.mp4`` gives ``m``)."""
+    name = path.name
+    for suffix in (".gz", ".bz2", ".fz"):
+        name = name.removesuffix(suffix)
+    return name.rsplit(".", 1)[0] if "." in name else name
 
 
 def _file_name(image: Fits) -> str:
@@ -78,6 +87,68 @@ class FitsArray:
         files = temp.finished_frames(session, batch)
         names = [file.name.split("_", 1)[1] if "_" in file.name else file.name for file in files]
         return cls([Fits.from_path(file) for file in files], progress=progress, names=names, workers=workers)
+
+    @classmethod
+    def from_video(cls, path: str | Path, start_time: Any = None, progress: bool = False,
+                   workers: int | None = None) -> FitsArray:
+        """Return one grey image per frame of a video (read with OpenCV), with generated headers.
+
+        Each frame gets ``DATE-OBS`` (and ``EXPTIME`` = 1 / frame rate when the
+        rate is known). Frame N is at start + N / frame rate, or start + N days
+        without a frame rate. The start is ``start_time`` (a ``Time``, an ISO
+        date or a JD) if given, else the creation date stored in the file
+        (MP4/QuickTime), else the file's modification time. Frames are named
+        ``<video name>_00000.fits``, ... for :meth:`save`; over the memory
+        budget they spill to temporary files as they are read.
+        """
+        file = Path(path)
+        count, fps, width, height = _readers.video_info(file)
+        start = _readers.parse_start(start_time)
+        if start is None:
+            start, source = _readers.video_start(file)
+            logger.info("%s: frame times start at %s (%s)", file.name, _readers.date_obs(start), source)
+        if fps is None:
+            logger.warning("%s states no frame rate: frames are one day apart", file.name)
+        frames = ((frame, _readers.video_header(file, index, start, fps, start_time))
+                  for index, frame in enumerate(_readers.video_frames(file)))
+        return cls._from_planes(frames, _stem(file), count, count * width * height, "from_video", progress, workers)
+
+    @classmethod
+    def from_cube(cls, path: str | Path, hdu: int | str | None = None, progress: bool = False,
+                  workers: int | None = None) -> FitsArray:
+        """Return one image per plane of a FITS cube (the first 3-D image, or ``hdu``).
+
+        Each plane keeps the cube's header without its third axis, and a
+        history entry naming the plane. Planes are named ``<cube name>_00000.fits``,
+        ... for :meth:`save`; over the memory budget they spill to temporary
+        files as they are read.
+        """
+        file = Path(path)
+        planes, pixels, size = _readers.cube_info(file, hdu) if file.is_file() else (0, 0, 0)
+        return cls._from_planes(_readers.cube_planes(file, hdu), _stem(file), planes, planes * pixels * size,
+                                "from_cube", progress, workers)
+
+    @classmethod
+    def _from_planes(cls, planes: Iterator[tuple[npt.NDArray[Any], Any]], stem: str, count: int, estimate: int,
+                     operation: str, progress: bool, workers: int | None) -> FitsArray:
+        """Return a ``FitsArray`` of ``(pixels, header)`` items, spilling them as they come when over budget."""
+        names = [f"{stem}_{index:05d}.fits" for index in range(count)]
+        output = None
+        if not temp.fits_in_memory(estimate):
+            session = temp.session()
+            output = _Output(names, session=session, batch=session.start_batch(operation, names))
+        images = []
+        bar = tqdm(planes, desc=operation, total=count, unit="image", disable=not progress, leave=False)
+        for index, (pixels, header) in enumerate(bar):
+            if index >= len(names):
+                names.append(f"{stem}_{index:05d}.fits")
+                if output is not None:
+                    output.names.append(names[-1])
+            image = Fits.from_data_header(pixels, header)
+            images.append(output.keep(index, image) if output is not None else image)
+        if not images:
+            raise FileFormatError(f"{stem}: no frames could be read")
+        return cls(images, progress=progress, names=names[:len(images)], workers=workers)
 
     @classmethod
     def from_pattern(cls, pattern: str | Path, hdu: int | str | None = None, progress: bool = False,

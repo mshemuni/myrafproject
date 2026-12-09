@@ -1,0 +1,244 @@
+"""Readers for files that hold many images: videos (one image per frame) and FITS cubes (one per plane).
+
+Video frames are read with OpenCV and turned grey, as ``Fits.from_image``
+does. Their headers are generated: ``DATE-OBS`` (and ``EXPTIME`` when the
+frame rate is known), plus a ``MYRaf:`` history entry naming the reader.
+
+Video timing: the start is the creation date stored in the file (MP4 and
+QuickTime ``mvhd``), else the file's modification time, else JD 0; frame N is
+at start + N / frame rate, or at start + N days when the frame rate is unknown.
+
+Cube planes keep the cube's header without its third axis, and a history
+entry naming the plane.
+"""
+
+from __future__ import annotations
+
+import logging
+import struct
+import warnings
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+from astropy import units as u
+from astropy.io import fits
+from astropy.time import Time
+
+from myraflib import _header, _storage
+from myraflib.errors import FileFormatError
+
+logger = logging.getLogger(__name__)
+
+_MP4_EPOCH = datetime(1904, 1, 1, tzinfo=UTC)  # MP4/QuickTime times count seconds from here
+_THIRD_AXIS = ("NAXIS3", "CTYPE3", "CUNIT3", "CRPIX3", "CRVAL3", "CDELT3", "CROTA3", "CD3_3", "PC3_3",
+               "CD1_3", "CD2_3", "CD3_1", "CD3_2", "PC1_3", "PC2_3", "PC3_1", "PC3_2")
+
+
+# ----- video -------------------------------------------------------------------------------
+
+
+def _boxes(data: bytes, start: int, end: int) -> Iterator[tuple[bytes, int, int]]:
+    """Yield ``(type, content start, content end)`` of the MP4 boxes between ``start`` and ``end``."""
+    position = start
+    while position + 8 <= end:
+        size, kind = struct.unpack(">I4s", data[position:position + 8])
+        header = 8
+        if size == 1:
+            if position + 16 > end:
+                return
+            size = struct.unpack(">Q", data[position + 8:position + 16])[0]
+            header = 16
+        elif size == 0:
+            size = end - position
+        if size < header:
+            return
+        yield kind, position + header, min(position + size, end)
+        position += size
+
+
+def mp4_creation_time(path: Path) -> Time | None:
+    """Return the creation date in an MP4 or QuickTime file's ``mvhd`` box, or ``None``.
+
+    Only the top-level ``moov`` box is read; a zero date means "not set". The
+    date counts plain clock seconds from 1904 (no leap seconds), as Unix time does.
+    """
+    try:
+        with open(path, "rb") as file:
+            data = file.read()
+    except OSError:
+        return None
+    for kind, start, end in _boxes(data, 0, len(data)):
+        if kind != b"moov":
+            continue
+        for inner, content, inner_end in _boxes(data, start, end):
+            if inner != b"mvhd" or content + 12 > inner_end:
+                continue
+            version = data[content]
+            if version == 1:
+                seconds = struct.unpack(">Q", data[content + 4:content + 12])[0]
+            else:
+                seconds = struct.unpack(">I", data[content + 4:content + 8])[0]
+            if seconds == 0:
+                return None
+            return Time(_MP4_EPOCH.timestamp() + seconds, format="unix", scale="utc")
+    return None
+
+
+def video_start(path: Path) -> tuple[Time, str]:
+    """Return the start time of a video and where it came from (``file date``, ``modification time``, ``JD 0``)."""
+    stored = mp4_creation_time(path)
+    if stored is not None:
+        return stored, "file date"
+    try:
+        return Time(path.stat().st_mtime, format="unix", scale="utc"), "modification time"
+    except OSError:  # pragma: no cover - the file was just opened
+        return Time(0.0, format="jd", scale="utc"), "JD 0"
+
+
+def _open_video(path: Path) -> Any:
+    import cv2
+
+    if not path.is_file():
+        raise FileNotFoundError(f"{path} does not exist")
+    capture = cv2.VideoCapture(str(path))
+    if not capture.isOpened():
+        raise FileFormatError(f"{path} cannot be read as a video")
+    return capture
+
+
+def video_info(path: Path) -> tuple[int, float | None, int, int]:
+    """Return ``(frame count, frame rate or None, width, height)`` as the video file states them."""
+    import cv2
+
+    capture = _open_video(path)
+    try:
+        fps = float(capture.get(cv2.CAP_PROP_FPS))
+        return (int(capture.get(cv2.CAP_PROP_FRAME_COUNT)), fps if fps > 0 else None,
+                int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    finally:
+        capture.release()
+
+
+def video_frames(path: Path) -> Iterator[npt.NDArray[Any]]:
+    """Yield the frames of a video, in order, as grey 2-D arrays."""
+    import cv2
+
+    capture = _open_video(path)
+    try:
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                return
+            if frame.ndim == 3:
+                code = cv2.COLOR_BGRA2GRAY if frame.shape[2] == 4 else cv2.COLOR_BGR2GRAY
+                frame = cv2.cvtColor(frame, code)
+            yield frame
+    finally:
+        capture.release()
+
+
+def frame_time(start: Time, index: int, fps: float | None) -> Time:
+    """Return the time of frame ``index``: start + index / fps, or start + index days without a frame rate."""
+    step = (1.0 / fps) * u.s if fps else 1.0 * u.day
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # ERFA calls years before 1 AD (a JD 0 start) "dubious"
+        return start + index * step
+
+
+def date_obs(moment: Time) -> str:
+    """Return ``moment`` as a FITS ``DATE-OBS`` value (quietly, even for JD 0)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # ERFA calls years before 1 AD "dubious"
+        return str(moment.utc.fits)
+
+
+def video_header(path: Path, index: int, start: Time, fps: float | None, start_time: Any) -> fits.Header:
+    """Return the generated header of video frame ``index``."""
+    header = fits.Header()
+    header["DATE-OBS"] = (date_obs(frame_time(start, index, fps)), "frame time (MYRaf, from the video)")
+    if fps:
+        header["EXPTIME"] = (1.0 / fps, "[s] one frame at the video frame rate (MYRaf)")
+    _header.add_entry(header, _header.make_entry("from_video", {
+        "path": str(path.resolve()), "frame": index, "start_time": start_time}))
+    return header
+
+
+def parse_start(start_time: Any) -> Time | None:
+    """Return ``start_time`` (a ``Time``, an ISO/FITS string or a JD number) as a ``Time``; ``None`` stays."""
+    if start_time is None or isinstance(start_time, Time):
+        return start_time
+    if isinstance(start_time, (int, float)) and not isinstance(start_time, bool):
+        return Time(float(start_time), format="jd", scale="utc")
+    try:
+        return Time(str(start_time), scale="utc")
+    except ValueError as exc:
+        raise ValueError(f"start_time={start_time!r} is not a time (give a Time, an ISO date or a JD)") from exc
+
+
+# ----- cubes -------------------------------------------------------------------------------
+
+
+def _cube_hdu(hdul: fits.HDUList, hdu: int | str | None) -> int:
+    if hdu is not None:
+        try:
+            return hdul.index_of(hdu)
+        except (KeyError, IndexError) as exc:
+            raise FileFormatError(f"HDU {hdu!r} not found") from exc
+    for index, item in enumerate(hdul):
+        if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.header.get("NAXIS") == 3:
+            return index
+    raise FileFormatError("the file has no 3-D image (cube)")
+
+
+def plane_header(cube_header: fits.Header, path: Path, plane: int) -> fits.Header:
+    """Return the header of one cube plane: the cube's, without its third axis, with a history entry."""
+    header = cube_header.copy()
+    for keyword in _THIRD_AXIS:
+        header.remove(keyword, ignore_missing=True, remove_all=True)
+    for keyword in list(header):
+        if keyword.startswith(("PV3_", "PS3_")):
+            header.remove(keyword, ignore_missing=True, remove_all=True)
+    if header.get("WCSAXES") == 3:
+        header["WCSAXES"] = 2
+    _header.add_entry(header, _header.make_entry("from_cube", {"path": str(path.resolve()), "plane": plane}))
+    return header
+
+
+def cube_planes(path: Path, hdu: int | str | None = None) -> Iterator[tuple[npt.NDArray[Any], fits.Header]]:
+    """Yield ``(pixels, header)`` for each plane of a FITS cube, in order (read one at a time where possible)."""
+    if not path.is_file():
+        raise FileNotFoundError(f"{path} does not exist")
+    try:
+        hdul = fits.open(path)
+    except OSError as exc:
+        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+    with hdul:
+        item = hdul[_cube_hdu(hdul, hdu)]
+        if item.header.get("NAXIS") != 3:
+            raise FileFormatError(f"{path}: HDU {hdu!r} is not a 3-D image (cube)")
+        header = item.header.copy()
+        for keyword in _storage.STORAGE_KEYWORDS:
+            header.remove(keyword, ignore_missing=True)
+        data = item.data
+        for plane in range(data.shape[0]):
+            pixels = np.array(data[plane])  # a copy, so the file can be closed
+            yield pixels.astype(pixels.dtype.newbyteorder("="), copy=False), plane_header(header, path, plane)
+
+
+def cube_info(path: Path, hdu: int | str | None = None) -> tuple[int, int, int]:
+    """Return ``(planes, pixels per plane, bytes per pixel)`` from the cube's header only."""
+    try:
+        hdul = fits.open(path, lazy_load_hdus=True)
+    except OSError as exc:
+        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+    with hdul:
+        header = hdul[_cube_hdu(hdul, hdu)].header
+        if header.get("NAXIS") != 3:
+            raise FileFormatError(f"{path}: HDU {hdu!r} is not a 3-D image (cube)")
+        planes = int(header["NAXIS3"])
+        pixels = int(header["NAXIS1"]) * int(header["NAXIS2"])
+        return planes, pixels, abs(int(header["BITPIX"])) // 8

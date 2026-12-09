@@ -164,6 +164,9 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - Output names: each image keeps the file name it came from through every operation, and `save(directory)` writes it under that name; an image that never had a file is `memory_N.fits`. Two images with the same name are refused.
 - `FitsArray` also reads video files (OpenCV; one `Fits` per frame) and FITS cubes (one `Fits` per plane).
   - Video timing: the start time comes from the date stored in the video file, else the file's modification time; frame N is at start + N / frame rate. With no date, the start is JD 0. With no frame rate, frame N is at start + N in JD (so JD 1, 2, 3, ... when there is no date either).
+  - `FitsArray.from_video(path, start_time=None)`: one grey image per frame (as `Fits.from_image`), each with a generated `DATE-OBS`, `EXPTIME` = 1 / frame rate when the rate is known, and a `from_video(path=..., frame=N, ...)` history entry. The "date stored in the video file" is the MP4/QuickTime creation date (`mvhd`), read by MYRaf itself; other formats use the modification time. `start_time` (a `Time`, an ISO date or a JD) overrides both.
+  - `FitsArray.from_cube(path, hdu=None)`: one image per plane of the first 3-D image (or `hdu`), keeping the cube's header without its third axis, plus a `from_cube(path=..., plane=N)` history entry. `Fits.from_path` on a cube refuses with an error that points to `from_cube`.
+  - Frames and planes are named `<file name>_00000.fits`, `_00001`, ... for `save(directory)`. Both readers check the memory budget first and, over it, spill frames to temporary files as they are read.
 - Memory budget: a batch may use half of the RAM available when it starts (measured with `psutil`; adjustable in settings). Before running, `FitsArray` estimates the result size (frames × pixels × bytes per pixel).
   - Under budget: results stay in memory.
   - Over budget: results spill to temporary files and are kept as lazily loaded `Fits`, so memory stays flat.
@@ -456,7 +459,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 73. ~~**`readnoise` and the photometry error**~~ Decided in v0.0.77 (issue #16): documented only. As in IRAF `phot` for stars, `readnoise` is recorded in `table.meta` and does not change `flux_error` or `mag_err`; IRAF uses it only for absorption features (`emission=no`). No opt-in CCD-equation term. See Photometry.
 
 ## Version
-The document is at **v0.0.80**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.81**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -540,3 +543,4 @@ The document is at **v0.0.80**. This is the version of this design document, not
 | v0.0.78 | 2026-12-09 | Phase 4 split into five steps, one commit each: 4a Protocol, in-memory FitsArray and `hedit` (missing from phase 3), 4b temporary files and memory budget, 4c worker processes, 4d video and cube readers, 4e star tracking. `hedit` and FitsArray results, indexing, `hselect`/`group_by` and output names described; `merge` in place, `append` returns a new array; `FitsArray.value` returns a table; `FitsArray.history` uses the `image` column. |
 | v0.0.79 | 2026-12-09 | Phase 4b details: `save_to` on every image-making `FitsArray` method, images read for one operation dropped afterwards, `restore(session, batch=None)`, `temp.analyze()` columns, leftover detection by process start time, when `auto_clean` runs. |
 | v0.0.80 | 2026-12-09 | Phase 4c details: under budget, workers send image results back as pixels (paths only with `save_to` or over budget); workers kept for the session, one-image batches in process; which methods run in workers; errors and Ctrl+C stop every worker; a cancelled session is kept at exit when `temp.auto_clean` is off. |
+| v0.0.81 | 2026-12-10 | Phase 4d details: `from_video(path, start_time=None)` and `from_cube(path, hdu=None)`, the MP4/QuickTime creation date, frame names, `Fits.from_path` refusing cubes, both readers spilling over budget. |
