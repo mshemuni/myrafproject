@@ -126,6 +126,13 @@ def test_header_tables_stack_with_mixed_types() -> None:
     assert table["EXPTIME"].tolist() == [30, "30s"]
     assert table["FILTER"][0] == "V" and table["FILTER"].mask.tolist() == [False, True]
     assert table["GAIN"][1] == 1.5 and table["FLAG"][0] is True
+
+
+def test_header_tables_convert_to_pandas() -> None:
+    pytest.importorskip("pandas")  # optional: pandas is not a dependency
+    first = Fits.from_data_header(np.zeros((2, 2)), fits.Header({"EXPTIME": 30}))
+    second = Fits.from_data_header(np.zeros((2, 2)), fits.Header({"EXPTIME": "30s"}))
+    table = vstack([first.header(), second.header()])
     assert table.to_pandas()["EXPTIME"].tolist() == [30, "30s"]
 
 
