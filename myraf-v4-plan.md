@@ -333,7 +333,8 @@ src/myrafgui/
 6. **CLI.** Build `myrafcli/` as described under "CLI": the command registry, shared options, the three bug fixes, every command in the parity table, and tab completion with `argcomplete`. Test each command through `main(argv)`, plus the parity test and the completion tests.
 7. **GUI.** Build `myrafgui/` fresh in PySide6, following the layout described under "GUI" (v3's GUI is only a reference for features and form contents). Steps:
    - `app.py`, `main_window.py`, `settings.py` (on top of `myraflib.config`), `jobs.py`, `widgets.py`, `BaseForm`.
-   - Each form in `forms/`, calling one `Fits`/`FitsArray` method; how forms are drawn: see #58.
+   - Draw each form in Qt Designer as a `.ui` file in `myrafgui/ui/` (v3's forms in git history are the reference for their contents), compiled with `pyside6-uic`; generated `Ui_*` modules are never edited by hand.
+   - Each form in `forms/`, calling one `Fits`/`FitsArray` method.
    - All work through background jobs; segmented progress bar; Analyze storage window; theme setting.
    - `pytest-qt` smoke tests.
 8. **Docs.**
@@ -411,10 +412,10 @@ Decide these before writing code. Each one names the place in this plan it affec
 55. ~~**Releasing to PyPI**~~ Decided in v0.0.54: GitHub Actions publishes on a version tag via trusted publishing, after wheel builds and install checks on all three OSs.
 56. ~~**GUI broken between phases**~~ Dropped in v0.0.55: with the restart there is no old GUI to keep running; the GUI is built fresh in phase 7.
 57. ~~**Development environment**~~ Decided in v0.0.55: `.python-version` pins 3.14.2 (pyenv); README "Development" section with `pip install -e .[test,docs,gui]`.
-58. **How GUI forms are drawn** (phase 7). v3's `.ui` files are gone. Redraw the forms in Qt Designer (`.ui` files compiled with `pyside6-uic`), or build them directly in Python code?
+58. ~~**How GUI forms are drawn**~~ Decided in v0.0.56: Qt Designer `.ui` files in `myrafgui/ui/`, compiled with `pyside6-uic`; easier to maintain.
 
 ## Version
-The document is at **v0.0.55**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.56**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -473,3 +474,4 @@ The document is at **v0.0.55**. This is the version of this design document, not
 | v0.0.53 | 2026-12-09 | Open question 50 decided: coverage minimums 90% (library, CLI) and 70% (GUI), enforced in CI. All open questions decided. |
 | v0.0.54 | 2026-12-09 | Added and decided questions 51–55: IRAF defaults everywhere, saturation fallback, MYRaf-managed worker processes (no user guard), cancelling, PyPI releases from GitHub Actions. Added the "no setup work for users" principle. |
 | v0.0.55 | 2026-12-09 | Restart: v4 begins from an empty tree on the fork `mshemuni/myrafproject`, branch `v4-redesign` (only `LICENSE` and `sample.fits` kept). Phase 1 writes all config fresh; phase 5 dropped; phase 7 builds the GUI fresh; phase 8 writes docs fresh. Questions 56 (dropped) and 57 (decided) added; open question 58 added. |
+| v0.0.56 | 2026-12-09 | Open question 58 decided: GUI forms are Qt Designer `.ui` files compiled with `pyside6-uic`. |
