@@ -162,6 +162,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - Disk check (at GUI start and before spilling): MYRaf measures how much space its leftover temporary files use on the temp folder's disk. It notifies only when free space is low (default < 10% free) **and** cleanup would make a real difference (MYRaf leftovers use ≥ 5% of the disk); both thresholds are settings. The message shows the effect, e.g. "Disk 90% full. MYRaf leftovers use 10% (48 GB). Cleaning would bring free space from 10% to 20%." If MYRaf uses little or nothing, there is no notice. The CLI and Python log the same message.
 
 ### Shared contract
+- Pixel positions are 0-based everywhere: library, CLI and GUI, as in v3 and as numpy, astropy and photutils count. `x` is the column and `y` the row; a pixel's centre is on the whole number, so the first pixel is `(0, 0)` with its centre at `(0.0, 0.0)`. IRAF, DS9, WCSTools, SExtractor and the FITS standard count from 1: their position is MYRaf's plus 1, fractions included. The CLI's shared `--one-based` flag reads and writes 1-based positions instead (for comparing with DS9 or IRAF by hand), and every CLI output that holds positions states its origin in its header line. The GUI shows 0-based positions and labels them. IRAF ports (`_interp`, `_imcombine`) work 1-based inside and convert at their edges.
 - `protocol.py` declares the shared method names and signatures once, as a `typing.Protocol`. mypy checks that `Fits` and `FitsArray` both satisfy it. `models.py` (`Data`/`DataArray`) is deleted. The CLI parity test reads its method list from the same Protocol.
 
 ## CLI
@@ -179,7 +180,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
 ```
 src/myrafcli/
   __init__.py     main(argv=None): builds the parser and runs the chosen command
-  _common.py      shared arguments (file pattern, --output-dir, --overwrite, --format, --quiet), file loading, printing results, error handling
+  _common.py      shared arguments (file pattern, --output-dir, --overwrite, --format, --quiet, --one-based), file loading, printing results, error handling
   _complete.py    completers for option values (observatory names, header keys, settings keys, backends)
   header.py       header, hedit, hselect, hcalc, group, history
   arith.py        arith
@@ -342,10 +343,11 @@ src/myrafgui/
 8. **Docs.**
    - Write the docs fresh: an overview of the in-memory model, per-method API pages (generated), the CLI with tab-completion setup, the GUI, and example notebooks.
    - Add a v3 to v4 migration page and a changelog. Both, and the README, state that v3 is discontinued.
+   - The migration page states the pixel origin: positions stay 0-based, as in v3; IRAF, DS9 and WCSTools positions are MYRaf's plus 1, and the CLI's `--one-based` flag uses theirs.
 
 ## Verification
 - `tox` passes: pytest with coverage enforced (CI fails below it): at least 90% for `myraflib` and `myrafcli`, at least 70% for `myrafgui`, flake8 and mypy, including the protocol conformance check.
-- Golden tests match the reference set of phase 0 at strict tolerance (floating-point precision, no extra slack).
+- Golden tests match the reference set of phase 0 at strict tolerance (floating-point precision, no extra slack). Positions from 1-based tools (IRAF, WCSTools, SExtractor, DS9) are converted by subtracting 1 before comparing.
 - Install the built wheel into a fresh virtual environment, first as plain `myraf` (no Qt), then as `myraf[gui]`:
   - with plain `myraf`: Qt is not installed, `im show --output preview.png` writes the image, and `myraf` prints the "install myraf[gui]" message;
   - `im --help`, `im --version`, `im stat <sample.fits>` and `im phot ...` work;
@@ -423,9 +425,10 @@ Decide these before writing code. Each one names the place in this plan it affec
 64. ~~**Longitude sign in headers**~~ Decided in v0.0.68: east-positive by default, with a `west_longitude=False` switch (`location_from_header`, `resolve_location`, `Fits.timing`/`set_timing`) that reads `SITELONG` and `LONG-OBS` as west-positive. `OBSGEO-L` is always east-positive (FITS standard). `SITELONG` has no standard sign (DSS writes it west-positive, as in `sample.fits`; amateur capture software east-positive) and the sign cannot be told from the value. IRAF never reads these keywords (`obsimopen` uses only `OBSERVAT` and its west-positive observatory database), so Phase 0 cannot settle it.
 65. ~~**Effective airmass**~~ Decided in v0.0.69: IRAF `setairmass` by default, with switches. `airmass="effective"` (IRAF's default: `(begin + 4·middle + end) / 6` over the exposure), or `"beginning"`, `"middle"`, `"end"`; `scale=750.0` uses IRAF's spherical-atmosphere formula (Allen, scale height 750: `sqrt((s cos z)² + 2s + 1) − s cos z`), `scale=None` plain sec z. The exposure is placed around mid-exposure whatever `time` names. IRAF takes the hour angle from the header's `ST` and the precessed RA; MYRaf uses astropy (check in Phase 0). Differences: the formula is 0.2% below sec z at z = 60°, 2% at 80°; effective is 2% above middle for 1 h at hour angle 4 h.
 66. ~~**Header keys for timing**~~ Decided in v0.0.70: v3's names by default (`MY-DATE`, `MY_JD`, `MY_HJD`, `MY_BJD`, `MY_ARMSS`; HJD and BJD no longer swapped), so the keywords written by the telescope or capture software (often `JD` and `AIRMASS`, for the start of the exposure) are never touched. `set_timing(iraf_keys=True)` writes IRAF's `JD`, `HJD` (`setjd`) and `AIRMASS` (`setairmass`) instead, replacing existing values as IRAF's `override=yes` does (logged); BJD stays `MY_BJD`, as IRAF has no BJD keyword. Nothing in v3 reads the `MY_*` keys back.
+67. ~~**Pixel origin**~~ Decided in v0.0.71 (issue #10): 0-based everywhere, library, CLI and GUI, as v3's library and numpy/astropy/photutils count; the CLI's `--one-based` flag reads and writes IRAF/DS9-style 1-based positions, and CLI output states its origin. Golden tests subtract 1 from 1-based tools' positions; the migration page says positions are unchanged from v3. See Shared contract.
 
 ## Version
-The document is at **v0.0.70**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.71**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -499,3 +502,4 @@ The document is at **v0.0.70**. This is the version of this design document, not
 | v0.0.68 | 2026-12-09 | Open question 64 decided: header longitudes east-positive by default, `west_longitude=True` reads `SITELONG`/`LONG-OBS` west-positive; `OBSGEO-L` always east-positive. |
 | v0.0.69 | 2026-12-09 | Open question 65 decided: airmass as IRAF `setairmass` by default (effective 1:4:1, scale height 750), with `airmass=` and `scale=` switches (`scale=None` for sec z). |
 | v0.0.70 | 2026-12-09 | Open question 66 decided: timing keys stay v3's `MY_*` names; `set_timing(iraf_keys=True)` writes IRAF's `JD`/`HJD`/`AIRMASS`, replacing existing values. |
+| v0.0.71 | 2026-12-09 | Pixel origin specified (issue #10, question 67): 0-based everywhere; CLI `--one-based` flag; golden tests convert 1-based tools' positions; migration page states it. |
