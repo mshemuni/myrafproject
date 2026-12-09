@@ -556,17 +556,26 @@ class Fits:
 
     def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
-                   airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE) -> Fits:
+                   airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE,
+                   iraf_keys: bool = False) -> Fits:
         """Return the image with JD, HJD, BJD and airmass written to the header (see ``timing``).
 
-        Keys: ``MY_JD``, ``MY_HJD``, ``MY_BJD``, ``MY_ARMSS`` (``_timing.KEYS``).
+        Keys: ``MY_JD``, ``MY_HJD``, ``MY_BJD``, ``MY_ARMSS`` (``_timing.KEYS``),
+        which never clash with the telescope's own keywords. ``iraf_keys=True``
+        writes IRAF's ``JD``, ``HJD`` and ``AIRMASS`` instead (``_timing.IRAF_KEYS``;
+        BJD stays ``MY_BJD``), replacing any values already there, as IRAF
+        ``setjd``/``setairmass`` do.
         """
         values = self.timing(target, location, time, exposure, west_longitude, airmass, scale)
         ccd = self.ccd()
         ccd.meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
-        for name in ("jd", "hjd", "bjd"):
-            ccd.meta[_timing.KEYS[name]] = (getattr(values, name), _timing.COMMENTS[name])
-        ccd.meta[_timing.KEYS["airmass"]] = (values.airmass, _timing.airmass_comment(airmass, scale))
+        keys = _timing.IRAF_KEYS if iraf_keys else _timing.KEYS
+        comments = dict(_timing.COMMENTS, airmass=_timing.airmass_comment(airmass, scale))
+        for name in ("jd", "hjd", "bjd", "airmass"):
+            key = keys[name]
+            if iraf_keys and key in ccd.meta:
+                logger.info("replacing %s = %r with the computed value", key, ccd.meta[key])
+            ccd.meta[key] = (getattr(values, name), comments[name])
         return self._derived(ccd, "set_timing", {"target": target, "location": location, "time": time,
                                                  "exposure": exposure, "west_longitude": west_longitude,
-                                                 "airmass": airmass, "scale": scale})
+                                                 "airmass": airmass, "scale": scale, "iraf_keys": iraf_keys})

@@ -299,3 +299,24 @@ def test_fits_timing_and_set_timing() -> None:
     no_date = Fits.from_data_header(image.data(), fits.Header({"MY-T": "2020-01-01T22:00:00", "EXPTIME": 60.0}))
     assert no_date.timing(target=ORION, location=LA_PALMA, time="MY-T").airmass == pytest.approx(
         values.airmass)  # no DATE-OBS: the exposure is centred on the given time
+
+
+def test_set_timing_iraf_keys(caplog: pytest.LogCaptureFixture) -> None:
+    image = _observed()
+    header = image.pure_header()
+    header["AIRMASS"] = (1.234, "from the telescope")
+    image = Fits.from_data_header(image.data(), header)
+    mine = image.set_timing().pure_header()
+    assert mine["AIRMASS"] == 1.234 and "JD" not in mine and "MY_ARMSS" in mine  # the default leaves them alone
+    with caplog.at_level(logging.INFO, logger="myraflib.fits"):
+        iraf = image.set_timing(iraf_keys=True)
+    written = iraf.pure_header()
+    expected = image.timing()
+    assert written["JD"] == pytest.approx(expected.jd, abs=1e-9)
+    assert written["HJD"] == pytest.approx(expected.hjd, abs=1e-9)
+    assert written["MY_BJD"] == pytest.approx(expected.bjd, abs=1e-9)  # IRAF has no BJD keyword
+    assert written["AIRMASS"] == pytest.approx(expected.airmass)
+    assert written.comments["AIRMASS"] == "airmass, IRAF effective (MYRaf)"
+    assert not any(key in written for key in ("MY_JD", "MY_HJD", "MY_ARMSS"))
+    assert "replacing AIRMASS = 1.234" in caplog.text and "replacing JD" not in caplog.text
+    assert "iraf_keys=True" in iraf.history()[0]

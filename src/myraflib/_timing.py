@@ -42,6 +42,13 @@ KEYS = {
     "bjd": "MY_BJD",
     "airmass": "MY_ARMSS",
 }
+# IRAF's keywords (setjd, setairmass), written with set_timing(iraf_keys=True); IRAF has no BJD keyword.
+IRAF_KEYS = {
+    "jd": "JD",
+    "hjd": "HJD",
+    "bjd": "MY_BJD",
+    "airmass": "AIRMASS",
+}
 COMMENTS = {
     "time": "shifted time (MYRaf)",
     "jd": "JD (UTC) (MYRaf)",
