@@ -31,3 +31,7 @@ class OverCorrectionError(MYRafError, ValueError):
 
 class HeaderKeyError(MYRafError, KeyError):
     """A header keyword the operation needs is missing or unusable."""
+
+
+class MatchError(MYRafError, RuntimeError):
+    """Two star lists could not be matched (too few stars, or no transform found)."""
