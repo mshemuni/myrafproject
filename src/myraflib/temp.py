@@ -1,0 +1,339 @@
+"""Temporary files: the memory budget, spilled results, sessions and leftovers.
+
+- **Memory budget.** A batch may use a share (``memory.fraction``, default
+  half) of the RAM available when it starts (``psutil``). ``FitsArray``
+  estimates the result size first (frames x pixels x bytes per pixel); over
+  budget, results spill to temporary files and are kept as lazily loaded
+  ``Fits``, so memory stays flat.
+- **Sessions.** One folder per Python process, ``myraf-<pid>-<random>``, in the
+  system temp folder (or ``temp.folder``), with a ``manifest.json`` recording,
+  for every spilled batch, the operation, the original images, which frames
+  finished, and the date.
+- **Clean-up.** A spilled frame is deleted when its ``Fits`` is no longer used
+  (``weakref.finalize``); the session folder is deleted when Python exits.
+- **Leftovers** (after a crash or kill): with ``temp.auto_clean`` (default) the
+  first spill of the next MYRaf process (or :func:`auto_clean`, which the CLI
+  and GUI call at start) deletes session folders whose process is gone and
+  logs what it freed. Otherwise :func:`analyze` lists them, ``FitsArray.restore``
+  reopens their finished frames, and :func:`clean` deletes them.
+- **Disk check** (:func:`disk_check`, before spilling and at GUI start): a
+  message only when the disk is nearly full (``temp.low_free``) **and**
+  MYRaf's leftovers use a real share of it (``temp.min_share``).
+"""
+
+from __future__ import annotations
+
+import atexit
+import json
+import logging
+import os
+import shutil
+import tempfile
+import threading
+import weakref
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import psutil
+from astropy.table import QTable
+
+from myraflib._version import __version__
+
+if TYPE_CHECKING:
+    from myraflib.fits import Fits
+
+logger = logging.getLogger(__name__)
+
+PREFIX = "myraf-"
+MANIFEST = "manifest.json"
+
+_lock = threading.Lock()
+_session: Session | None = None
+_leftovers_checked = False
+
+
+# ----- the memory budget ----------------------------------------------------------------
+
+
+def budget_bytes() -> int:
+    """Return how many bytes a batch may keep in memory: ``memory.fraction`` of the RAM available now."""
+    from myraflib.config import config
+
+    return int(psutil.virtual_memory().available * float(config.get("memory.fraction")))
+
+
+def fits_in_memory(estimate: int) -> bool:
+    """Return True if a result of ``estimate`` bytes fits in the memory budget."""
+    budget = budget_bytes()
+    if estimate > budget:
+        logger.info("results need about %s, over the memory budget of %s: spilling to temporary files",
+                    _size(estimate), _size(budget))
+        return False
+    return True
+
+
+# ----- folders --------------------------------------------------------------------------
+
+
+def folder() -> Path:
+    """Return the folder that holds the session folders: ``temp.folder``, else the system temp folder."""
+    from myraflib.config import config
+
+    chosen = str(config.get("temp.folder") or "").strip()
+    return Path(chosen).expanduser() if chosen else Path(tempfile.gettempdir())
+
+
+def _size(count: float) -> str:
+    """Return ``count`` bytes in a short readable form (``48 GB``)."""
+    for unit in ("B", "KB", "MB", "GB"):
+        if abs(count) < 1024 or unit == "GB":
+            return f"{count:.0f} {unit}" if unit == "B" else f"{count:.1f} {unit}"
+        count /= 1024
+    return f"{count:.1f} TB"  # pragma: no cover
+
+
+def _folder_size(path: Path) -> int:
+    return sum(file.stat().st_size for file in path.rglob("*") if file.is_file())
+
+
+def _read_manifest(path: Path) -> dict[str, Any]:
+    try:
+        content = json.loads((path / MANIFEST).read_text(encoding="utf-8"))
+        return content if isinstance(content, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _alive(manifest: dict[str, Any], name: str) -> bool:
+    """Return True if the process that made a session folder is still running (the same process, not a reused pid)."""
+    try:
+        pid = int(manifest.get("pid") or name.split("-")[1])
+    except (IndexError, ValueError):
+        return False
+    try:
+        process = psutil.Process(pid)
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False
+    started = manifest.get("started_at")
+    return started is None or abs(process.create_time() - float(started)) < 1.0
+
+
+def _session_path(which: str) -> Path:
+    """Return the folder of session ``which``; refuse anything that is not a plain session name."""
+    path = folder() / which
+    if Path(which).name != which or not which.startswith(PREFIX) or not path.is_dir():
+        raise FileNotFoundError(f"no MYRaf temporary session {which!r} in {folder()}")
+    return path
+
+
+def _sessions() -> list[Path]:
+    base = folder()
+    if not base.is_dir():
+        return []
+    return sorted(path for path in base.iterdir() if path.is_dir() and path.name.startswith(PREFIX))
+
+
+def _remove(path: Path) -> int:
+    """Delete a session folder; return the bytes freed."""
+    size = _folder_size(path)
+    shutil.rmtree(path, ignore_errors=True)
+    return size - (_folder_size(path) if path.exists() else 0)
+
+
+# ----- the session ----------------------------------------------------------------------
+
+
+class Session:
+    """This process's temporary folder and its manifest."""
+
+    def __init__(self) -> None:
+        base = folder()
+        base.mkdir(parents=True, exist_ok=True)
+        self.path = Path(tempfile.mkdtemp(prefix=f"{PREFIX}{os.getpid()}-", dir=base))
+        self._lock = threading.Lock()
+        self._manifest: dict[str, Any] = {
+            "myraf_version": __version__,
+            "pid": os.getpid(),
+            "started_at": psutil.Process().create_time(),
+            "created": datetime.now(UTC).isoformat(timespec="seconds"),
+            "batches": [],
+        }
+        self._write()
+        atexit.register(self.close)
+
+    @property
+    def name(self) -> str:
+        return self.path.name
+
+    def _write(self) -> None:
+        temporary = self.path / f".{MANIFEST}.tmp"
+        temporary.write_text(json.dumps(self._manifest, indent=1), encoding="utf-8")
+        os.replace(temporary, self.path / MANIFEST)
+
+    def start_batch(self, operation: str, sources: list[str]) -> int:
+        """Record a new spilled batch; return its number."""
+        with self._lock:
+            number = len(self._manifest["batches"]) + 1
+            (self.path / f"batch{number}").mkdir()
+            self._manifest["batches"].append({
+                "batch": number,
+                "operation": operation,
+                "date": datetime.now(UTC).isoformat(timespec="seconds"),
+                "frames": [{"source": source, "file": None, "finished": False} for source in sources],
+            })
+            self._write()
+            return number
+
+    def spill(self, batch: int, index: int, name: str, image: Fits) -> Fits:
+        """Write frame ``index`` of ``batch`` to the session and return it as a lazily loaded ``Fits``.
+
+        The file is deleted when the returned ``Fits`` is no longer used.
+        """
+        disk_check()
+        relative = Path(f"batch{batch}") / f"{index + 1:05d}_{name}"
+        path = self.path / relative
+        saved = image.save(path, overwrite=True)
+        weakref.finalize(saved, _delete_file, path)
+        with self._lock:
+            frame = self._manifest["batches"][batch - 1]["frames"][index]
+            frame["file"], frame["finished"] = relative.as_posix(), True
+            self._write()
+        return saved
+
+    def close(self) -> None:
+        """Delete the session folder (at exit)."""
+        shutil.rmtree(self.path, ignore_errors=True)
+
+
+def _delete_file(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:  # pragma: no cover - e.g. still open elsewhere on Windows
+        logger.debug("could not delete %s: %s", path, exc)
+
+
+def session() -> Session:
+    """Return this process's session, made (after the leftover check) on first use."""
+    global _session
+    with _lock:
+        if _session is None or not _session.path.is_dir():
+            _check_leftovers_once()
+            _session = Session()
+        return _session
+
+
+# ----- leftovers ------------------------------------------------------------------------
+
+
+def _leftovers() -> list[Path]:
+    return [path for path in _sessions() if not _alive(_read_manifest(path), path.name)]
+
+
+def _check_leftovers_once() -> None:
+    global _leftovers_checked
+    if not _leftovers_checked:
+        _leftovers_checked = True
+        auto_clean()
+
+
+def auto_clean() -> int:
+    """Delete leftover session folders if ``temp.auto_clean`` is on; return the bytes freed.
+
+    Logs one line with what was removed. Does nothing when the setting is off.
+    """
+    from myraflib.config import config
+
+    if not config.get("temp.auto_clean"):
+        return 0
+    leftovers = _leftovers()
+    if not leftovers:
+        return 0
+    freed = sum(_remove(path) for path in leftovers)
+    logger.info("removed %d leftover MYRaf temporary folder(s) (%s), freeing %s", len(leftovers),
+                ", ".join(path.name for path in leftovers), _size(freed))
+    return freed
+
+
+def analyze() -> QTable:
+    """Return the session folders on disk: ``session, date, size, batches, frames, finished, status``.
+
+    ``status`` is ``running`` (its process is alive, e.g. this one) or ``leftover``.
+    """
+    rows = []
+    for path in _sessions():
+        manifest = _read_manifest(path)
+        batches = manifest.get("batches", [])
+        frames = [frame for batch in batches for frame in batch.get("frames", [])]
+        rows.append({
+            "session": path.name,
+            "date": manifest.get("created", ""),
+            "size": _folder_size(path),
+            "batches": len(batches),
+            "frames": len(frames),
+            "finished": sum(1 for frame in frames if frame.get("finished")),
+            "status": "running" if _alive(manifest, path.name) else "leftover",
+        })
+    names = ("session", "date", "size", "batches", "frames", "finished", "status")
+    if not rows:
+        return QTable(names=names, dtype=(str, str, int, int, int, int, str))
+    return QTable(rows=rows, names=names)
+
+
+def clean(which: str) -> int:
+    """Delete leftover session ``which`` (a name from :func:`analyze`), or every leftover with ``"all"``.
+
+    A running session is never deleted. Returns the bytes freed.
+    """
+    if which == "all":
+        targets = _leftovers()
+    else:
+        path = _session_path(which)
+        if _alive(_read_manifest(path), path.name):
+            raise ValueError(f"session {which!r} belongs to a running MYRaf; it cannot be deleted")
+        targets = [path]
+    freed = sum(_remove(path) for path in targets)
+    logger.info("deleted %d MYRaf temporary session(s), freeing %s", len(targets), _size(freed))
+    return freed
+
+
+def finished_frames(which: str, batch: int | None = None) -> list[Path]:
+    """Return the files of the finished frames of session ``which`` (its last batch, or ``batch``)."""
+    path = _session_path(which)
+    batches = _read_manifest(path).get("batches", [])
+    if not batches:
+        raise ValueError(f"session {which!r} has no batches")
+    number = len(batches) if batch is None else batch
+    if not 1 <= number <= len(batches):
+        raise ValueError(f"session {which!r} has batches 1 to {len(batches)}, not {number}")
+    frames = batches[number - 1].get("frames", [])
+    return [path / frame["file"] for frame in frames
+            if frame.get("finished") and frame.get("file") and (path / frame["file"]).is_file()]
+
+
+# ----- the disk check -------------------------------------------------------------------
+
+
+def disk_check() -> str | None:
+    """Return (and log) a warning when the temp disk is nearly full and MYRaf's leftovers are a real part of it.
+
+    Thresholds: ``temp.low_free`` (free share below which to warn) and
+    ``temp.min_share`` (share of the disk the leftovers must use). Otherwise ``None``.
+    """
+    from myraflib.config import config
+
+    base = folder()
+    if not base.is_dir():
+        return None
+    usage = psutil.disk_usage(str(base))
+    if not usage.total:
+        return None
+    free = usage.free / usage.total
+    used = sum(_folder_size(path) for path in _leftovers())
+    share = used / usage.total
+    if free >= float(config.get("temp.low_free")) or share < float(config.get("temp.min_share")):
+        return None
+    message = (f"Disk {1 - free:.0%} full. MYRaf leftovers use {share:.0%} ({_size(used)}). "
+               f"Cleaning would bring free space from {free:.0%} to {free + share:.0%}.")
+    logger.warning(message)
+    return message

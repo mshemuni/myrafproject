@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import glob
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, overload
 
@@ -21,7 +21,7 @@ import numpy.typing as npt
 from astropy.table import QTable, vstack
 from tqdm.auto import tqdm
 
-from myraflib import _calibration, _header, _plotting, _timing
+from myraflib import _calibration, _header, _plotting, _timing, temp
 from myraflib.fits import Fits
 from myraflib.utils import Checker
 
@@ -56,6 +56,19 @@ class FitsArray:
                    progress: bool = False) -> FitsArray:
         """Return the images in ``paths`` (each read when first needed)."""
         return cls([Fits.from_path(path, hdu=hdu) for path in paths], progress=progress)
+
+    @classmethod
+    def restore(cls, session: str, batch: int | None = None, progress: bool = False) -> FitsArray:
+        """Return the finished frames of a leftover temporary ``session`` (a name from ``temp.analyze()``).
+
+        Only frames that finished are reopened; unfinished ones are not rerun.
+        The last batch is used unless ``batch`` says otherwise. The frames stay
+        in the session folder: save them (``save(directory)``) before
+        ``temp.clean`` deletes it.
+        """
+        files = temp.finished_frames(session, batch)
+        names = [file.name.split("_", 1)[1] if "_" in file.name else file.name for file in files]
+        return cls([Fits.from_path(file) for file in files], progress=progress, names=names)
 
     @classmethod
     def from_pattern(cls, pattern: str | Path, hdu: int | str | None = None, progress: bool = False) -> FitsArray:
@@ -126,11 +139,16 @@ class FitsArray:
     # ----- applying a method to every image -----------------------------
 
     def _each(self, method: str, *args: Any, desc: str | None = None,
-              each: dict[str, Sequence[Any]] | None = None, **kwargs: Any) -> list[Any]:
+              each: dict[str, Sequence[Any]] | None = None,
+              sink: Callable[[int, Any], Any] | None = None, **kwargs: Any) -> list[Any]:
         """Return ``image.<method>(*args, **kwargs)`` for every image, in order.
 
         ``each`` gives keyword arguments with one value per image (e.g. the
         other image when two ``FitsArray``s are combined one to one).
+        ``sink(index, result)`` replaces each result as soon as it is made
+        (e.g. by a saved copy), so results need not all be in memory at once.
+        An image read from its file for this call is dropped from memory
+        afterwards, so a batch over many files stays flat.
         """
         per_image = each or {}
         for name, values in per_image.items():
@@ -139,12 +157,44 @@ class FitsArray:
         images = tqdm(self._images, desc=desc or method, unit="image", disable=not self.progress, leave=False)
         for index, image in enumerate(images):
             extra = {name: values[index] for name, values in per_image.items()}
-            results.append(getattr(image, method)(*args, **kwargs, **extra))
+            was_loaded = image._is_loaded()
+            result = getattr(image, method)(*args, **kwargs, **extra)
+            if not was_loaded:
+                image._unload()
+            results.append(sink(index, result) if sink is not None else result)
         return results
 
-    def _images_of(self, method: str, *args: Any, **kwargs: Any) -> FitsArray:
-        """Return the images ``method`` makes from each image, keeping each one's output name."""
-        return FitsArray(self._each(method, *args, **kwargs), self.progress, self._names)
+    def _images_of(self, method: str, save_to: str | Path | None, *args: Any, **kwargs: Any) -> FitsArray:
+        """Return the images ``method`` makes from each image, keeping each one's output name.
+
+        With ``save_to`` each result is written there under its output name.
+        Otherwise results stay in memory if they fit the memory budget, and
+        spill to temporary files if they do not.
+        """
+        sink: Callable[[int, Fits], Fits] | None = None
+        if save_to is not None:
+            Checker.unique("output file names", self._names)
+            target = Path(save_to)
+            target.mkdir(parents=True, exist_ok=True)
+
+            def save(index: int, image: Fits) -> Fits:
+                return image.save(target / self._names[index])
+            sink = save
+        elif self._images and not temp.fits_in_memory(self.estimate_bytes()):
+            session = temp.session()
+            batch = session.start_batch(method, self.labels())
+
+            def spill(index: int, image: Fits) -> Fits:
+                return session.spill(batch, index, self._names[index], image)
+            sink = spill
+        return FitsArray(self._each(method, *args, sink=sink, **kwargs), self.progress, self._names)
+
+    def estimate_bytes(self) -> int:
+        """Return about how many bytes this array's images take as results (float32 or wider).
+
+        Pixels are not read: images not yet loaded are measured from their file's header.
+        """
+        return sum(image._pixel_count() * max(image._bytes_per_pixel(), 4) for image in self._images)
 
     def _table_of(self, method: str, *args: Any, **kwargs: Any) -> QTable:
         """Return the tables ``method`` gives for each image, stacked, with ``image`` first."""
@@ -232,19 +282,20 @@ class FitsArray:
     # ----- header and arithmetic ----------------------------------------
 
     def hedit(self, keys: str | Sequence[str], values: Any = None, comments: str | Sequence[str] | None = None,
-              delete: bool = False, value_is_key: bool = False) -> FitsArray:
+              delete: bool = False, value_is_key: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return the images with header keywords set or removed (see ``Fits.hedit``)."""
-        return self._images_of("hedit", keys, values, comments, delete, value_is_key)
+        return self._images_of("hedit", save_to, keys, values, comments, delete, value_is_key)
 
-    def imarith(self, other: Any, operator: str, reverse: bool = False) -> FitsArray:
+    def imarith(self, other: Any, operator: str, reverse: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return ``image <operator> other`` for every image.
 
         ``other`` is a number, an array, a ``Fits``, or a ``FitsArray`` of the
         same length (images paired one to one).
         """
         if isinstance(other, FitsArray):
-            return self._images_of("imarith", operator=operator, reverse=reverse, each={"other": other._images})
-        return self._images_of("imarith", other, operator, reverse)
+            return self._images_of("imarith", save_to, operator=operator, reverse=reverse,
+                                   each={"other": other._images})
+        return self._images_of("imarith", save_to, other, operator, reverse)
 
     def __add__(self, other: Any) -> FitsArray:
         return self.imarith(other, "+")
@@ -275,47 +326,49 @@ class FitsArray:
 
     # ----- geometry -----------------------------------------------------
 
-    def crop(self, x: int, y: int, width: int, height: int) -> FitsArray:
+    def crop(self, x: int, y: int, width: int, height: int, save_to: str | Path | None = None) -> FitsArray:
         """Return every image cropped (see ``Fits.crop``)."""
-        return self._images_of("crop", x, y, width, height)
+        return self._images_of("crop", save_to, x, y, width, height)
 
-    def bin(self, factor: int | tuple[int, int], method: str = "average") -> FitsArray:
+    def bin(self, factor: int | tuple[int, int], method: str = "average",
+            save_to: str | Path | None = None) -> FitsArray:
         """Return every image binned (see ``Fits.bin``)."""
-        return self._images_of("bin", factor, method)
+        return self._images_of("bin", save_to, factor, method)
 
     def shift(self, x_shift: float, y_shift: float, interpolant: str = "linear", boundary: str = "nearest",
-              constant: float = 0.0, match_iraf: bool = False) -> FitsArray:
+              constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image shifted by the same amount (see ``Fits.shift``)."""
-        return self._images_of("shift", x_shift, y_shift, interpolant, boundary, constant, match_iraf)
+        return self._images_of("shift", save_to, x_shift, y_shift, interpolant, boundary, constant, match_iraf)
 
     def rotate(self, angle: float, interpolant: str = "linear", boundary: str = "nearest",
-               constant: float = 0.0, match_iraf: bool = False) -> FitsArray:
+               constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image turned ``angle`` degrees counter-clockwise about its centre (see ``Fits.rotate``)."""
-        return self._images_of("rotate", angle, interpolant, boundary, constant, match_iraf)
+        return self._images_of("rotate", save_to, angle, interpolant, boundary, constant, match_iraf)
 
     def align(self, reference: Fits, method: str = "stars", interpolant: str = "linear", boundary: str = "nearest",
-              constant: float = 0.0, match_iraf: bool = False) -> FitsArray:
+              constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image resampled onto ``reference``'s pixel grid (see ``Fits.align``)."""
-        return self._images_of("align", reference, method, interpolant, boundary, constant, match_iraf)
+        return self._images_of("align", save_to, reference, method, interpolant, boundary, constant, match_iraf)
 
     # ----- calibration --------------------------------------------------
 
-    def zero_correction(self, zero: Fits, force: bool = False) -> FitsArray:
+    def zero_correction(self, zero: Fits, force: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image minus the master zero (see ``Fits.zero_correction``)."""
-        return self._images_of("zero_correction", zero, force)
+        return self._images_of("zero_correction", save_to, zero, force)
 
-    def dark_correction(self, dark: Fits, exposure: str | None = "auto", force: bool = False) -> FitsArray:
+    def dark_correction(self, dark: Fits, exposure: str | None = "auto", force: bool = False,
+                        save_to: str | Path | None = None) -> FitsArray:
         """Return every image minus the scaled master dark (see ``Fits.dark_correction``)."""
-        return self._images_of("dark_correction", dark, exposure, force)
+        return self._images_of("dark_correction", save_to, dark, exposure, force)
 
-    def flat_correction(self, flat: Fits, force: bool = False) -> FitsArray:
+    def flat_correction(self, flat: Fits, force: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image divided by the normalised master flat (see ``Fits.flat_correction``)."""
-        return self._images_of("flat_correction", flat, force)
+        return self._images_of("flat_correction", save_to, flat, force)
 
     def ccdproc(self, zero: Fits | None = None, dark: Fits | None = None, flat: Fits | None = None,
-                exposure: str | None = "auto", force: bool = False) -> FitsArray:
+                exposure: str | None = "auto", force: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image with zero, dark and flat corrections applied (see ``Fits.ccdproc``)."""
-        return self._images_of("ccdproc", zero, dark, flat, exposure, force)
+        return self._images_of("ccdproc", save_to, zero, dark, flat, exposure, force)
 
     def cosmic_clean(
         self, sigclip: float = 4.5, sigfrac: float = 0.3, objlim: float = 5.0, gain: float = 1.0,
@@ -323,12 +376,13 @@ class FitsArray:
         sepmed: bool = True, cleantype: str = "meanmask", fsmode: str = "median", psfmodel: str = "gauss",
         psffwhm: float = 2.5, psfsize: int = 7, psfk: npt.ArrayLike | None = None, psfbeta: float = 4.765,
         gain_apply: bool = True,
+        save_to: str | Path | None = None,
     ) -> FitsArray:
         """Return every image with cosmic rays removed (see ``Fits.cosmic_clean``)."""
         return self._images_of(
-            "cosmic_clean", sigclip=sigclip, sigfrac=sigfrac, objlim=objlim, gain=gain, readnoise=readnoise,
-            satlevel=satlevel, niter=niter, sepmed=sepmed, cleantype=cleantype, fsmode=fsmode, psfmodel=psfmodel,
-            psffwhm=psffwhm, psfsize=psfsize, psfk=psfk, psfbeta=psfbeta, gain_apply=gain_apply,
+            "cosmic_clean", save_to, sigclip=sigclip, sigfrac=sigfrac, objlim=objlim, gain=gain,
+            readnoise=readnoise, satlevel=satlevel, niter=niter, sepmed=sepmed, cleantype=cleantype, fsmode=fsmode,
+            psfmodel=psfmodel, psffwhm=psffwhm, psfsize=psfsize, psfk=psfk, psfbeta=psfbeta, gain_apply=gain_apply,
         )
 
     def combine(self, method: str = "average", reject: str = "none", scale: str = "none", nlow: int = 1,
@@ -432,9 +486,9 @@ class FitsArray:
         return self._table_of("map_to_sky")
 
     def solve_field(self, api_key: str | None = None, timeout: int = 120,
-                    force_image_upload: bool = False) -> FitsArray:
+                    force_image_upload: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image with a WCS from astrometry.net (see ``Fits.solve_field``)."""
-        return self._images_of("solve_field", api_key, timeout, force_image_upload)
+        return self._images_of("solve_field", save_to, api_key, timeout, force_image_upload)
 
     # ----- display ------------------------------------------------------
 
@@ -457,9 +511,9 @@ class FitsArray:
     # ----- timing -------------------------------------------------------
 
     def shift_time(self, amount: Any, unit: str | None = None, key: str = "DATE-OBS",
-                   output_key: str = _timing.KEYS["time"]) -> FitsArray:
+                   output_key: str = _timing.KEYS["time"], save_to: str | Path | None = None) -> FitsArray:
         """Return every image with its time moved (see ``Fits.shift_time``)."""
-        return self._images_of("shift_time", amount, unit, key, output_key)
+        return self._images_of("shift_time", save_to, amount, unit, key, output_key)
 
     def timing(self, target: Any = None, location: Any = None, time: str = "mid",
                exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
@@ -470,9 +524,9 @@ class FitsArray:
     def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
                    airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE,
-                   iraf_keys: bool = False) -> FitsArray:
+                   iraf_keys: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image with JD, HJD, BJD and airmass in its header (see ``Fits.set_timing``)."""
-        return self._images_of("set_timing", target, location, time, exposure, west_longitude, airmass, scale,
+        return self._images_of("set_timing", save_to, target, location, time, exposure, west_longitude, airmass, scale,
                                iraf_keys)
 
 

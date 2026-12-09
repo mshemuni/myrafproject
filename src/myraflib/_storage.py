@@ -92,6 +92,31 @@ def _image_hdu_index(hdul: fits.HDUList, hdu: int | str | None) -> int:
     raise FileFormatError("the file has no image data")
 
 
+def stored_size(path: Path, hdu: int | str | None = None) -> tuple[int, int]:
+    """Return ``(pixels, bytes per pixel)`` of the image in ``path``, read from its header only.
+
+    The image is the one :func:`load` would read: ``hdu``, else the first
+    extension with an image. Pixel data is not read.
+    """
+    try:
+        hdul = fits.open(path, lazy_load_hdus=True)
+    except OSError as exc:
+        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+    with hdul:
+        items = [hdul[hdul.index_of(hdu)]] if hdu is not None else list(hdul)
+        for item in items:
+            header = item.header
+            naxis = int(header.get("ZNAXIS", header.get("NAXIS", 0)))
+            if naxis < 2 or item.name in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
+                continue
+            prefix = "ZNAXIS" if "ZNAXIS" in header else "NAXIS"
+            pixels = int(np.prod([int(header.get(f"{prefix}{axis}", 0)) for axis in range(1, naxis + 1)]))
+            if pixels:
+                bitpix = abs(int(header.get("ZBITPIX", header.get("BITPIX", -32))))
+                return pixels, bitpix // 8
+    raise FileFormatError(f"{path}: the file has no image data")
+
+
 def _safe_wcs_header(header: fits.Header) -> fits.Header:
     """Return ``header`` without DSS plate keywords unless the full set is there.
 

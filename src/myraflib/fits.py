@@ -131,6 +131,29 @@ class Fits:
             self._ccd = _storage.load(self._path, self._hdu)
         return self._ccd
 
+    def _is_loaded(self) -> bool:
+        """Return True if the pixels are in memory (always, for an image with no file)."""
+        return self._ccd is not None or self._path is None
+
+    def _unload(self) -> None:
+        """Drop the pixels of an image that has a file; they are read again when next needed."""
+        if self._path is not None:
+            self._ccd = None
+
+    def _pixel_count(self) -> int:
+        """Return the number of pixels, from the header if the pixels are not loaded."""
+        if self._ccd is not None:
+            return int(self._ccd.data.size)
+        assert self._path is not None
+        return _storage.stored_size(self._path, self._hdu)[0]
+
+    def _bytes_per_pixel(self) -> int:
+        """Return the bytes per pixel as stored, from the header if the pixels are not loaded."""
+        if self._ccd is not None:
+            return int(self._ccd.data.itemsize)
+        assert self._path is not None
+        return _storage.stored_size(self._path, self._hdu)[1]
+
     def _pixels(self, xs: Any, ys: Any = None) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
         """Return 0-based pixel positions on this image from pixels or sky positions.
 

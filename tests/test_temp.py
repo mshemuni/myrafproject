@@ -1,0 +1,276 @@
+"""Phase 4b: the memory budget, spilling, save_to, sessions, leftovers and the disk check."""
+
+import gc
+import json
+import logging
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import psutil
+import pytest
+from astropy.io import fits
+
+from myraflib import _storage, temp
+from myraflib.config import config
+from myraflib.errors import FileFormatError, OverwriteError
+from myraflib.fits import Fits
+from myraflib.fitsarray import FitsArray
+
+
+@pytest.fixture(autouse=True)
+def temp_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Each test gets its own temp folder and a fresh session state."""
+    folder = tmp_path / "tmp"
+    config.set("temp.folder", str(folder))
+    monkeypatch.setattr(temp, "_session", None)
+    monkeypatch.setattr(temp, "_leftovers_checked", False)
+    return folder
+
+
+@pytest.fixture
+def files(tmp_path: Path) -> list[Path]:
+    paths = []
+    for index in range(1, 4):
+        path = tmp_path / "raw" / f"frame{index}.fits"
+        path.parent.mkdir(exist_ok=True)
+        fits.PrimaryHDU(np.full((6, 8), index, dtype=np.int16)).writeto(path)
+        paths.append(path)
+    return paths
+
+
+@pytest.fixture
+def spill(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every batch go over the memory budget."""
+    monkeypatch.setattr(temp, "budget_bytes", lambda: 0)
+
+
+def _dead_pid() -> int:
+    pid = 4_000_000
+    while psutil.pid_exists(pid):
+        pid += 1
+    return pid
+
+
+def _leftover(folder: Path, name: str = "", frames: int = 2, finished: int = 1) -> Path:
+    """Make a leftover session folder from a process that is gone, with one batch."""
+    path = folder / (name or f"{temp.PREFIX}{_dead_pid()}-old")
+    (path / "batch1").mkdir(parents=True)
+    records = []
+    for index in range(frames):
+        file = f"batch1/{index + 1:05d}_frame{index + 1}.fits"
+        done = index < finished
+        if done:
+            fits.PrimaryHDU(np.full((4, 4), index + 1, dtype=np.float32)).writeto(path / file)
+        records.append({"source": f"frame{index + 1}.fits", "file": file if done else None, "finished": done})
+    pid = path.name.split("-")[1]
+    manifest = {"pid": int(pid) if pid.isdigit() else None, "started_at": 0.0, "created": "2026-12-01T10:00:00+00:00",
+                "batches": [{"batch": 1, "operation": "shift", "date": "2026-12-01T10:00:00+00:00",
+                             "frames": records}]}
+    (path / temp.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+# ----- the memory budget ----------------------------------------------------------------
+
+
+def test_budget_is_a_share_of_available_memory(monkeypatch: pytest.MonkeyPatch,
+                                               caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setattr(temp.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    assert temp.budget_bytes() == 500
+    config.set("memory.fraction", 0.25)
+    assert temp.budget_bytes() == 250
+    assert temp.fits_in_memory(250)
+    with caplog.at_level(logging.INFO, logger="myraflib.temp"):
+        assert not temp.fits_in_memory(251)
+    assert "over the memory budget of 250 B" in caplog.text
+
+
+def test_estimate_reads_headers_only(files: list[Path]) -> None:
+    images = FitsArray.from_paths(files)
+    assert images.estimate_bytes() == 3 * 48 * 4  # int16 results are float32
+    assert not any(image._is_loaded() for image in images)
+    wide = FitsArray([Fits.from_data_header(np.zeros((2, 5), dtype=np.float64))])
+    assert wide.estimate_bytes() == 10 * 8
+
+
+def test_stored_size(files: list[Path], tmp_path: Path) -> None:
+    assert _storage.stored_size(files[0]) == (48, 2)
+    packed = tmp_path / "packed.fits.fz"
+    fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(np.zeros((5, 7), dtype=np.int32))]).writeto(packed)
+    assert _storage.stored_size(packed) == (35, 4)
+    assert _storage.stored_size(packed, hdu=1) == (35, 4)
+    empty = tmp_path / "empty.fits"
+    fits.PrimaryHDU().writeto(empty)
+    with pytest.raises(FileFormatError, match="no image data"):
+        _storage.stored_size(empty)
+    with pytest.raises(FileFormatError, match="cannot be read"):
+        _storage.stored_size(files[0].parent)
+
+
+# ----- spilling ------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("spill")
+def test_over_budget_results_spill_to_the_session(files: list[Path], tmp_path: Path) -> None:
+    images = FitsArray.from_paths(files)
+    shifted = images.shift(1, 0)
+    session = temp.session()
+    assert all(image.path is not None and image.path.parent == session.path / "batch1" for image in shifted)
+    assert [float(image.data()[0, 1]) for image in shifted] == [1.0, 2.0, 3.0]
+    manifest = json.loads((session.path / temp.MANIFEST).read_text(encoding="utf-8"))
+    assert manifest["batches"][0]["operation"] == "shift"
+    assert [frame["finished"] for frame in manifest["batches"][0]["frames"]] == [True] * 3
+    saved = shifted.save(tmp_path / "out")
+    assert [path.name for path in saved.files() if path is not None] == ["frame1.fits", "frame2.fits", "frame3.fits"]
+
+
+@pytest.mark.usefixtures("spill")
+def test_a_spilled_frame_is_deleted_when_unused(files: list[Path]) -> None:
+    shifted = FitsArray.from_paths(files[:1]).shift(1, 0)
+    path = shifted[0].path
+    assert path is not None and path.is_file()
+    del shifted
+    gc.collect()
+    assert not path.exists()
+
+
+def test_images_read_for_one_operation_are_dropped(files: list[Path]) -> None:
+    images = FitsArray.from_paths(files)
+    images.imstat()
+    assert not any(image._is_loaded() for image in images)
+    images[0].data()  # loaded by the user: kept
+    images.imstat()
+    assert images[0]._is_loaded() and not images[1]._is_loaded()
+
+
+def test_session_close_and_status() -> None:
+    session = temp.session()
+    assert temp.session() is session
+    table = temp.analyze()
+    assert table["session"].tolist() == [session.name] and table["status"].tolist() == ["running"]
+    with pytest.raises(ValueError, match="belongs to a running MYRaf"):
+        temp.clean(session.name)
+    session.close()
+    assert not session.path.exists()
+    assert temp.session() is not session  # made again when its folder is gone
+
+
+# ----- save_to ------------------------------------------------------------------------
+
+
+def test_save_to_writes_each_result(files: list[Path], tmp_path: Path) -> None:
+    cropped = FitsArray.from_paths(files).crop(0, 0, 4, 4, save_to=tmp_path / "out")
+    assert [path.name for path in cropped.files() if path is not None] == ["frame1.fits", "frame2.fits",
+                                                                           "frame3.fits"]
+    assert all(path is not None and path.parent == tmp_path / "out" for path in cropped.files())
+    assert cropped[2].data().shape == (4, 4)
+    with pytest.raises(OverwriteError):
+        FitsArray.from_paths(files).crop(0, 0, 4, 4, save_to=tmp_path / "out")
+    with pytest.raises(ValueError, match="output file names repeat"):
+        FitsArray.from_paths([files[0], files[0]]).bin(2, save_to=tmp_path / "twice")
+
+
+# ----- leftovers ------------------------------------------------------------------------
+
+
+def test_analyze_restore_and_clean(temp_folder: Path) -> None:
+    old = _leftover(temp_folder, frames=3, finished=2)
+    table = temp.analyze()
+    assert table["session"].tolist() == [old.name]
+    assert (table["status"][0], table["batches"][0], table["frames"][0], table["finished"][0]) == (
+        "leftover", 1, 3, 2)
+    assert table["size"][0] > 0 and table["date"][0] == "2026-12-01T10:00:00+00:00"
+    restored = FitsArray.restore(old.name)
+    assert len(restored) == 2 and [float(image.data()[0, 0]) for image in restored] == [1.0, 2.0]
+    assert restored._names == ["frame1.fits", "frame2.fits"]
+    assert FitsArray.restore(old.name, batch=1).files() == restored.files()
+    with pytest.raises(ValueError, match="batches 1 to 1, not 2"):
+        FitsArray.restore(old.name, batch=2)
+    del restored
+    gc.collect()
+    assert temp.clean(old.name) > 0 and not old.exists()
+
+
+def test_session_names_are_checked(temp_folder: Path) -> None:
+    _leftover(temp_folder)
+    for name in ("myraf-nothing", "../tmp", "other"):
+        with pytest.raises(FileNotFoundError, match="no MYRaf temporary session"):
+            temp.clean(name)
+        with pytest.raises(FileNotFoundError):
+            FitsArray.restore(name)
+    empty = temp_folder / f"{temp.PREFIX}{_dead_pid()}-empty"
+    empty.mkdir()
+    with pytest.raises(ValueError, match="has no batches"):
+        FitsArray.restore(empty.name)
+
+
+def test_clean_all_keeps_running_sessions(temp_folder: Path) -> None:
+    session = temp.session()
+    first, second = _leftover(temp_folder, f"{temp.PREFIX}{_dead_pid()}-a"), _leftover(temp_folder, "myraf-x-b")
+    assert temp.clean("all") > 0
+    assert not first.exists() and not second.exists() and session.path.exists()
+
+
+def test_reused_process_id_is_a_leftover(temp_folder: Path) -> None:
+    path = temp_folder / f"{temp.PREFIX}{os.getpid()}-reused"
+    path.mkdir(parents=True)
+    (path / temp.MANIFEST).write_text(json.dumps({"pid": os.getpid(), "started_at": 0.0}), encoding="utf-8")
+    assert temp.analyze()["status"].tolist() == ["leftover"]
+
+
+def test_auto_clean(temp_folder: Path, caplog: pytest.LogCaptureFixture) -> None:
+    config.set("temp.auto_clean", False)
+    old = _leftover(temp_folder)
+    assert temp.auto_clean() == 0 and old.exists()
+    temp.session()
+    assert old.exists()  # the setting is off: leftovers are kept
+    config.set("temp.auto_clean", True)
+    with caplog.at_level(logging.INFO, logger="myraflib.temp"):
+        assert temp.auto_clean() > 0
+    assert not old.exists() and f"removed 1 leftover MYRaf temporary folder(s) ({old.name})" in caplog.text
+    assert temp.auto_clean() == 0
+
+
+def test_first_session_cleans_leftovers(temp_folder: Path) -> None:
+    old = _leftover(temp_folder)
+    temp.session()
+    assert not old.exists()
+
+
+def test_analyze_with_nothing(temp_folder: Path) -> None:
+    table = temp.analyze()
+    assert len(table) == 0 and table.colnames == ["session", "date", "size", "batches", "frames", "finished",
+                                                  "status"]
+    temp_folder.mkdir(parents=True, exist_ok=True)
+    (temp_folder / "myraf-broken").mkdir()  # no manifest, no pid
+    assert temp.analyze()["status"].tolist() == ["leftover"]
+
+
+# ----- the disk check -------------------------------------------------------------------
+
+
+def test_disk_check(temp_folder: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    assert temp.disk_check() is None  # no temp folder yet
+    old = _leftover(temp_folder)
+    used = temp._folder_size(old)
+    usage = SimpleNamespace(total=used * 10, free=used // 2)
+    monkeypatch.setattr(temp.psutil, "disk_usage", lambda path: usage)
+    with caplog.at_level(logging.WARNING, logger="myraflib.temp"):
+        message = temp.disk_check()
+    assert message is not None and message.startswith("Disk 95% full. MYRaf leftovers use 10% (")
+    assert message.endswith("Cleaning would bring free space from 5% to 15%.") and message in caplog.text
+    usage.free = used * 5  # plenty of free space
+    assert temp.disk_check() is None
+    usage.free, usage.total = used // 2, used * 100  # leftovers too small to matter
+    assert temp.disk_check() is None
+    usage.total = 0
+    assert temp.disk_check() is None
+
+
+def test_size_text() -> None:
+    assert temp._size(512) == "512 B"
+    assert temp._size(2048) == "2.0 KB"
+    assert temp._size(5 * 1024**3) == "5.0 GB"
+    assert temp._size(3 * 1024**4) == "3072.0 GB"

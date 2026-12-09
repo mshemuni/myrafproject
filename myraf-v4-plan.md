@@ -164,12 +164,13 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
 - Memory budget: a batch may use half of the RAM available when it starts (measured with `psutil`; adjustable in settings). Before running, `FitsArray` estimates the result size (frames × pixels × bytes per pixel).
   - Under budget: results stay in memory.
   - Over budget: results spill to temporary files and are kept as lazily loaded `Fits`, so memory stays flat.
-  - `save_to=directory` writes results to a folder the user chooses instead (the CLI and GUI always pass one).
+  - `save_to=directory` writes results to a folder the user chooses instead (the CLI and GUI always pass one). Every `FitsArray` method that makes images takes it; each result is written under its output name as soon as it is made, and existing files are refused.
+  - An image read from its file for one operation is dropped from memory after it, so a batch over many files, or over spilled results, stays flat.
   - Single `Fits` objects stay purely in memory.
 - Temporary files (`myraflib/temp.py`):
   - One folder per session, `myraf-<pid>-...`, in the system temp folder (or a folder set in settings), with a `manifest.json` recording the original files, the operation, which frames finished, and the date.
   - A spilled frame is deleted when its `Fits` is no longer used (`weakref.finalize`, not `__del__`); the session folder is deleted when Python exits. Files are closed before deleting (needed on Windows).
-  - After a crash or kill: with `temp.auto_clean = true` (default), the next MYRaf start deletes leftover session folders whose process is no longer running and logs one line with what was removed and the space freed. With `temp.auto_clean = false` (`im config set temp.auto_clean false` or a GUI settings checkbox), leftovers are kept: `temp.analyze()` lists them (size, date, frames, status), `FitsArray.restore(session)` reopens the finished frames only (unfinished frames are not rerun: the user runs the batch again), and `temp.clean(session | all)` deletes them.
+  - After a crash or kill: with `temp.auto_clean = true` (default), the next MYRaf start deletes leftover session folders whose process is no longer running and logs one line with what was removed and the space freed. With `temp.auto_clean = false` (`im config set temp.auto_clean false` or a GUI settings checkbox), leftovers are kept: `temp.analyze()` lists them (size, date, frames, status), `FitsArray.restore(session, batch=None)` reopens the finished frames only (unfinished frames are not rerun: the user runs the batch again), from the session's last spilled batch unless `batch` names another, under their output names, and `temp.clean(session | all)` deletes them. A running session is never deleted. `temp.analyze()` is a `QTable`: `session, date, size, batches, frames, finished, status` (`running` or `leftover`). A leftover is a folder whose process is gone; the manifest records the process's start time, so a reused process id is not mistaken for the old process.
   - Disk check (at GUI start and before spilling): MYRaf measures how much space its leftover temporary files use on the temp folder's disk. It notifies only when free space is low (default < 10% free) **and** cleanup would make a real difference (MYRaf leftovers use ≥ 5% of the disk); both thresholds are settings. The message shows the effect, e.g. "Disk 90% full. MYRaf leftovers use 10% (48 GB). Cleaning would bring free space from 10% to 20%." If MYRaf uses little or nothing, there is no notice. The CLI and Python log the same message.
 
 ### Shared contract
@@ -345,7 +346,7 @@ src/myrafgui/
 3. **Write the operations, one module at a time, each with tests:** `_header`, `_arith`, `_geometry`, `_calibration`, `_detection`, `_photometry`, `_astrometry` (including numeric `skys_to_pixels`), `_plotting`, `_matching` (from aafitrans, cleaned to pass flake8 and mypy, with its own tests), `_timing` (from the GUI's header calculator), `config` (from the GUI's settings and observatories).
 4. **FitsArray**, in four steps, one commit each (split in v0.0.78):
    - **4a.** `protocol.py` and `fitsarray.py`: every per-image method through a sequential `_each`, the batch-only methods (`from_pattern`, `from_paths`, `merge`, `append`, `files`, `hselect`, `group_by`, `combine` and its presets, `save(directory)`), and `header()`/`imstat()` stacked into one `QTable`. Everything in memory. mypy checks that `Fits` and `FitsArray` satisfy the Protocol. Also `Fits.hedit` and the `_header` helpers for `hedit`, `hselect` and `group_by`, which phase 3 left out.
-   - **4b.** `temp.py`: the memory budget, spilling to temporary files, `save_to`, session folders and manifest, `auto_clean`, `analyze`/`restore`/`clean`, and the disk check.
+   - **4b.** `temp.py`: the memory budget, spilling to temporary files, `save_to`, session folders and manifest, `auto_clean`, `analyze`/`restore`/`clean`, and the disk check. Leftovers are cleaned on the first spill of a process, and by `temp.auto_clean()`, which the CLI and GUI call at start.
    - **4c.** `_worker.py` and the parallel `_each`: worker processes, one `FitsArray` chunk each, the segmented progress bar, cancelling, and the frozen-app safety net.
    - **4d.** Readers: `from_video` (OpenCV, with frame timing) and FITS cubes.
    - **4e.** Star tracking: `FitsArray.photometry(..., track=True, reference=...)`, as described under Core design → Fits → Tracking (matching against the reference, stable `id`s, the fallback chain and the `flag` states).
@@ -452,7 +453,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 73. ~~**`readnoise` and the photometry error**~~ Decided in v0.0.77 (issue #16): documented only. As in IRAF `phot` for stars, `readnoise` is recorded in `table.meta` and does not change `flux_error` or `mag_err`; IRAF uses it only for absorption features (`emission=no`). No opt-in CCD-equation term. See Photometry.
 
 ## Version
-The document is at **v0.0.78**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.79**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -534,3 +535,4 @@ The document is at **v0.0.78**. This is the version of this design document, not
 | v0.0.76 | 2026-12-09 | Frozen apps out of scope for 4.0 (issue #15, question 72); safety net: a frozen MYRaf runs batches in process with a log line instead of starting workers. |
 | v0.0.77 | 2026-12-09 | `readnoise` documented as recorded only, not in the photometry error, as in IRAF `phot` for stars (issue #16, question 73); error formula's square root added. |
 | v0.0.78 | 2026-12-09 | Phase 4 split into five steps, one commit each: 4a Protocol, in-memory FitsArray and `hedit` (missing from phase 3), 4b temporary files and memory budget, 4c worker processes, 4d video and cube readers, 4e star tracking. `hedit` and FitsArray results, indexing, `hselect`/`group_by` and output names described; `merge` in place, `append` returns a new array; `FitsArray.value` returns a table; `FitsArray.history` uses the `image` column. |
+| v0.0.79 | 2026-12-09 | Phase 4b details: `save_to` on every image-making `FitsArray` method, images read for one operation dropped afterwards, `restore(session, batch=None)`, `temp.analyze()` columns, leftover detection by process start time, when `auto_clean` runs. |
