@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import TypeVar
 
-from myraflib.errors import OperatorError, ShapeMismatchError
+from myraflib.errors import DisplayError, OperatorError, ShapeMismatchError
 
 T = TypeVar("T")
 
@@ -39,6 +39,17 @@ class Checker:
             float(value)  # type: ignore[arg-type]
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{name}={value!r} is not a number") from exc
+
+    @staticmethod
+    def display() -> None:
+        """Raise ``DisplayError`` unless matplotlib can open a window (an interactive backend is in use)."""
+        import matplotlib
+        from matplotlib.backends import BackendFilter, backend_registry
+
+        if matplotlib.get_backend().lower() not in backend_registry.list_builtin(BackendFilter.INTERACTIVE):
+            raise DisplayError(
+                "no window can be opened here: save to a file instead (output=... in Python, --output in the "
+                "CLI), or install Tk (e.g. the python3-tk package) or the GUI extra (pip install \"myraf[gui]\")")
 
     @staticmethod
     def choice(name: str, value: str, choices: Sequence[str]) -> None:

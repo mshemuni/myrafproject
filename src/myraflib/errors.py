@@ -51,3 +51,7 @@ class SolveError(MYRafError, RuntimeError):
 
 class ApiKeyError(MYRafError, ValueError):
     """No astrometry.net API key was given or set."""
+
+
+class DisplayError(MYRafError, RuntimeError):
+    """No window can be opened to show an image (headless system or no GUI toolkit)."""

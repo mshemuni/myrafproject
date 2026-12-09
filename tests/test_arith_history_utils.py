@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -10,7 +11,7 @@ from astropy.io import fits
 from astropy.nddata import CCDData, StdDevUncertainty, VarianceUncertainty
 
 from myraflib import _arith, _header
-from myraflib.errors import OperatorError, ShapeMismatchError, UnitMismatchError
+from myraflib.errors import DisplayError, OperatorError, ShapeMismatchError, UnitMismatchError
 from myraflib.fits import Fits
 from myraflib.utils import Checker, Fixer
 
@@ -182,6 +183,10 @@ def test_checker() -> None:
     for bad in ("05:41:00", None, "abc"):
         with pytest.raises(ValueError):
             Checker.number(bad)
+    with pytest.raises(DisplayError, match="--output"):
+        Checker.display()  # tests run on Agg
+    with mock.patch("matplotlib.get_backend", return_value="QtAgg"):
+        Checker.display()
     Checker.choice("mode", "a", ["a", "b"])
     with pytest.raises(ValueError):
         Checker.choice("mode", "c", ["a", "b"])

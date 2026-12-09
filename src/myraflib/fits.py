@@ -22,7 +22,9 @@ from astropy.nddata import CCDData
 from astropy.table import QTable
 from photutils.background import Background2D
 
-from myraflib import _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _storage
+from myraflib import (
+    _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _plotting, _storage,
+)
 from myraflib.errors import FileFormatError
 
 logger = logging.getLogger(__name__)
@@ -428,3 +430,18 @@ class Fits:
         result, uploaded = _astrometry.solve_field(self._loaded(), api_key, timeout, force_image_upload)
         logger.info("%s solved from the uploaded %s", self._label, uploaded)
         return self._derived(result, "solve_field", {"timeout": timeout, "force_image_upload": force_image_upload})
+
+    # ----- display ------------------------------------------------------
+
+    def show(self, scale: bool = True, sources: Any = None, output: str | Path | None = None) -> Path | None:
+        """Show the image (origin bottom left, IRAF zscale), or write it to ``output`` and return the path.
+
+        ``sources`` marks positions: a table with ``x_centroid``/``y_centroid``
+        (or ``x``/``y``) columns, such as ``extract()`` returns, or (x, y) pairs.
+        Writing a file needs no display; a window needs Qt (``myraf[gui]``) or Tk.
+        """
+        return _plotting.show(self.data(), scale=scale, sources=sources, title=self._label, output=output)
+
+    def coordinate_picker(self, scale: bool = True) -> QTable:
+        """Show the image and return the points clicked on it, as a table of ``x, y`` (0-based pixels)."""
+        return _plotting.coordinate_picker(self.data(), scale=scale, title=self._label)
