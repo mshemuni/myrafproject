@@ -205,9 +205,9 @@ def resolve_location(location: Any, header: fits.Header | None = None) -> EarthL
     """Return the observatory's place.
 
     ``location``: an ``EarthLocation``; ``(lat, lon, height_m)`` in degrees;
-    a header keyword holding a site name; or a site name known to astropy
-    (``EarthLocation.of_site``). ``None`` reads the header (see
-    :func:`location_from_header`).
+    a header keyword holding an observatory name; or an observatory name: one
+    of the user's (``config.add_observatory``) or any astropy site. ``None``
+    reads the header (see :func:`location_from_header`).
     """
     header = header if header is not None else fits.Header()
     if isinstance(location, EarthLocation):
@@ -221,11 +221,10 @@ def resolve_location(location: Any, header: fits.Header | None = None) -> EarthL
         if len(location) != 3:
             raise ValueError("location must be (latitude, longitude, height in metres)")
         return _location(*location)
+    from myraflib.config import config
+
     name = str(header[location]).strip() if location in header else str(location).strip()
-    try:
-        return EarthLocation.of_site(name)
-    except Exception as exc:  # UnknownSiteException, or no network for the site list
-        raise ValueError(f"unknown observatory {name!r}: {exc}") from exc
+    return config.observatory(name)
 
 
 # ----- JD, HJD, BJD, airmass --------------------------------------------------------

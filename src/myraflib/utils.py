@@ -104,3 +104,74 @@ class Fixer:
     @staticmethod
     def _floats(values: Any) -> npt.NDArray[np.float64]:
         return np.atleast_1d(np.asarray(getattr(values, "value", values), dtype=np.float64)).ravel()
+
+    @staticmethod
+    def like(value: Any, example: Any) -> Any:
+        """Return ``value`` converted to the type of ``example`` (text from the CLI included).
+
+        bool accepts true/false, yes/no, on/off, 1/0; int accepts whole floats;
+        list accepts JSON (``"[3, 5]"``) or comma-separated text (``"3, 5"``).
+        Raises ``ValueError`` when the value does not fit.
+        """
+        import json
+
+        kind = type(example)
+        if isinstance(value, kind) and not (kind is int and isinstance(value, bool)):
+            return value
+        text = str(value).strip()
+        if kind is bool:
+            words = {"true": True, "yes": True, "on": True, "1": True,
+                     "false": False, "no": False, "off": False, "0": False}
+            if text.lower() not in words:
+                raise ValueError(f"{value!r} is not true or false")
+            return words[text.lower()]
+        if kind is int:
+            number = float(text)
+            if number != int(number):
+                raise ValueError(f"{value!r} is not a whole number")
+            return int(number)
+        if kind is float:
+            return float(text)
+        if kind is list:
+            if isinstance(value, (tuple, list)):
+                return list(value)
+            if text.startswith("["):
+                parsed = json.loads(text)
+                if isinstance(parsed, list):
+                    return parsed
+            return [Fixer._scalar(part.strip()) for part in text.split(",") if part.strip()]
+        return text
+
+    @staticmethod
+    def _scalar(text: str) -> Any:
+        for kind in (int, float):
+            try:
+                return kind(text)
+            except ValueError:
+                pass
+        return text
+
+    @staticmethod
+    def flatten(tree: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+        """Return a nested dict as one level with dotted keys: ``{"a": {"b": 1}}`` -> ``{"a.b": 1}``."""
+        flat: dict[str, Any] = {}
+        for key, value in tree.items():
+            name = f"{prefix}{key}"
+            if isinstance(value, dict):
+                flat.update(Fixer.flatten(value, f"{name}."))
+            else:
+                flat[name] = value
+        return flat
+
+    @staticmethod
+    def merge(base: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
+        """Return a copy of ``base`` updated with ``update``, nested dicts merged; keys only in ``update`` kept."""
+        import copy
+
+        merged = copy.deepcopy(base)
+        for key, value in update.items():
+            if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                merged[key] = Fixer.merge(merged[key], value)
+            else:
+                merged[key] = value
+        return merged

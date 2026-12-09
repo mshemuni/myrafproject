@@ -55,3 +55,7 @@ class ApiKeyError(MYRafError, ValueError):
 
 class DisplayError(MYRafError, RuntimeError):
     """No window can be opened to show an image (headless system or no GUI toolkit)."""
+
+
+class ConfigError(MYRafError, ValueError):
+    """A setting or an observatory cannot be read, set or removed."""

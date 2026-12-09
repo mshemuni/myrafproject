@@ -229,3 +229,13 @@ def test_fixer_positions_single_and_errors() -> None:
         Fixer.positions([1, 2, 3])
     with pytest.raises(ShapeMismatchError):
         Fixer.positions([1, 2], [1])
+
+
+def test_fixer_flatten_and_merge() -> None:
+    assert Fixer.flatten({"a": {"b": 1, "c": {"d": [2]}}, "e": 3}) == {"a.b": 1, "a.c.d": [2], "e": 3}
+    assert Fixer.flatten({}) == {}
+    base = {"a": {"b": 1, "c": 2}, "d": [1]}
+    merged = Fixer.merge(base, {"a": {"b": 9, "x": 0}, "y": {"z": 1}, "d": [5]})
+    assert merged == {"a": {"b": 9, "c": 2, "x": 0}, "d": [5], "y": {"z": 1}}
+    assert base == {"a": {"b": 1, "c": 2}, "d": [1]}  # the base is not changed
+    assert Fixer.merge({"a": {"b": 1}}, {"a": 5}) == {"a": 5}

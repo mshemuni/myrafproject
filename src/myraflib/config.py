@@ -1,0 +1,261 @@
+"""Settings and observatories, shared by the library, the CLI and the GUI (no Qt).
+
+``config`` is the one ``Config`` object (``Config()`` always returns it).
+
+- Files: ``settings.json`` and ``observatories.json`` in v3's folder
+  (``~/.config/MYRaf`` on Linux, ``~/Library/Application Support/MYRaf`` on
+  macOS, ``~/AppData/Local/MYRaf`` on Windows), with v3's structure, so
+  existing users keep their settings. The folder is created when something
+  is first written.
+- Files are read on every call, so a CLI command and an open GUI always see
+  the same values; writes replace the file in one step.
+- Settings: dotted keys (``"edit.wcs.astrometry_apikey"``) with aliases
+  (``"api_key"``). Values are converted to the default's type, so text from
+  the CLI works (``config.set("temp.auto_clean", "false")``).
+- Observatories: the user's own (``lat``/``lon`` in degrees, east-positive,
+  ``height`` in metres) plus every site astropy knows
+  (``EarthLocation.get_site_names()``). Users cannot shadow or remove an
+  astropy site.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+import platform
+import tempfile
+import threading
+from pathlib import Path
+from typing import Any
+
+from astropy import units as u
+from astropy.coordinates import EarthLocation
+
+from myraflib.errors import ConfigError
+from myraflib.utils import Checker, Fixer
+
+logger = logging.getLogger(__name__)
+
+SETTINGS_FILE = "settings.json"
+OBSERVATORIES_FILE = "observatories.json"
+RESERVED_OBSERVATORY = "NEW"  # v3 GUI placeholder, kept in the file but never listed
+
+DEFAULT_OBSERVATORIES: dict[str, dict[str, float]] = {RESERVED_OBSERVATORY: {"lat": 0, "lon": 0, "height": 0}}
+
+# v3's settings (same structure and keys), then v4's additions.
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "ZMag": 25,
+    "display": {"interval": 100},
+    "operations": {
+        "arithmetic": {"operation": 0, "default_value": 0},
+        "combine": {
+            "combine": {"method": 0, "clipping": 0, "weight": "None"},
+            "zerocombine": {"method": 2, "clipping": 2, "weight": "None"},
+            "darkcombine": {"method": 2, "clipping": 2, "weight": "EXPTIME"},
+            "flatcombine": {"method": 2, "clipping": 2, "weight": "None"},
+        },
+        "transform": {"align": {"maximum_control_point": 50, "detection_sigma": 5.0, "minimum_area": 50}},
+        "ccdproc": {"exposure": "None", "force": False},
+        "photometry": {
+            "kind": 0,
+            "exposure": "None",
+            "apertures": [],
+            "headers_to_extract": [],
+            "sextractor": {
+                "extract": {"sigma": 5.0, "maximum_area": 5.0},
+                "daofind": {"sigma": 3.0, "fwhm": 3.0, "threshold": 5.0},
+            },
+        },
+    },
+    "edit": {
+        "cosmic_clean": {
+            "sigclip": 4.5, "sigfrac": 0.3, "objlim": 5.0, "gain": 1.0, "readnoise": 6.5, "satlevel": 65535.0,
+            "niter": 4, "sepmed": True, "cleantype": 0, "fsmode": 0, "psfmodel": 0, "psffwhm": 2.5, "psfsize": 7,
+            "psfbeta": 4.76, "gain_apply": True,
+        },
+        "wcs": {"astrometry_apikey": "", "save": False},
+    },
+    "workers": 0,  # 0: half the CPUs, at least 1
+    "memory": {"fraction": 0.5},  # share of the RAM available when a batch starts
+    "temp": {
+        "folder": "",  # empty: the system temp folder
+        "auto_clean": True,
+        "low_free": 0.10,  # notify when the disk has less free space than this
+        "min_share": 0.05,  # ... and MYRaf leftovers use at least this share of it
+    },
+    "log": {"level": "INFO"},
+}
+
+ALIASES = {"api_key": "edit.wcs.astrometry_apikey"}
+
+
+def _default_folder() -> Path:
+    """Return v3's settings folder for this system."""
+    home = Path.home()
+    system = platform.system()
+    if system == "Windows":
+        return home / "AppData" / "Local" / "MYRaf"
+    if system == "Darwin":
+        return home / "Library" / "Application Support" / "MYRaf"
+    if system == "Linux":
+        return home / ".config" / "MYRaf"
+    return home / "MYRaf"
+
+
+class Config:
+    """The settings and observatories store; there is only one (a singleton)."""
+
+    _instance: Config | None = None
+    _lock = threading.Lock()
+
+    def __new__(cls) -> Config:
+        with cls._lock:
+            if cls._instance is None:
+                cls._instance = super().__new__(cls)
+            return cls._instance
+
+    # ----- files ----------------------------------------------------------
+
+    @property
+    def folder(self) -> Path:
+        """Return the settings folder (it may not exist yet)."""
+        return _default_folder()
+
+    def _read(self, name: str, default: dict[str, Any]) -> dict[str, Any]:
+        path = self.folder / name
+        if not path.exists():
+            return copy.deepcopy(default)
+        try:
+            content = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            logger.warning("cannot read %s (%s): using the defaults", path, exc)
+            return copy.deepcopy(default)
+        if not isinstance(content, dict):
+            logger.warning("%s does not hold a JSON object: using the defaults", path)
+            return copy.deepcopy(default)
+        return content
+
+    def _write(self, name: str, content: dict[str, Any]) -> None:
+        folder = self.folder
+        folder.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(prefix=f".{name}.", dir=folder)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                json.dump(content, stream, indent=2)
+            os.replace(temporary, folder / name)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            raise
+
+    # ----- settings -------------------------------------------------------
+
+    def settings(self) -> dict[str, Any]:
+        """Return every setting (the defaults updated with the stored values), nested as in the file."""
+        return Fixer.merge(DEFAULT_SETTINGS, self._read(SETTINGS_FILE, {}))
+
+    def keys(self) -> list[str]:
+        """Return the dotted setting keys, then the aliases."""
+        return sorted(Fixer.flatten(DEFAULT_SETTINGS)) + sorted(ALIASES)
+
+    def _key(self, key: str) -> str:
+        key = ALIASES.get(key, key)
+        Checker.choice("key", key, sorted(Fixer.flatten(DEFAULT_SETTINGS)))
+        return key
+
+    def get(self, key: str) -> Any:
+        """Return one setting by its dotted key or alias."""
+        node: Any = self.settings()
+        for part in self._key(key).split("."):
+            node = node[part]
+        return node
+
+    def set(self, key: str, value: Any) -> Any:
+        """Store one setting, converted to its default's type; return the stored value."""
+        key = self._key(key)
+        default = Fixer.flatten(DEFAULT_SETTINGS)[key]
+        try:
+            converted = Fixer.like(value, default)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"{key}: {exc} (expected {type(default).__name__})") from exc
+        stored = self.settings()
+        node = stored
+        *parents, last = key.split(".")
+        for part in parents:
+            node = node.setdefault(part, {})
+        node[last] = converted
+        self._write(SETTINGS_FILE, stored)
+        return converted
+
+    def reset(self, key: str | None = None) -> None:
+        """Put one setting, or all of them, back to the default."""
+        if key is None:
+            self._write(SETTINGS_FILE, copy.deepcopy(DEFAULT_SETTINGS))
+            return
+        self.set(key, Fixer.flatten(DEFAULT_SETTINGS)[self._key(key)])
+
+    # ----- observatories --------------------------------------------------
+
+    def _own(self) -> dict[str, dict[str, float]]:
+        return self._read(OBSERVATORIES_FILE, DEFAULT_OBSERVATORIES)
+
+    @staticmethod
+    def _astropy_sites() -> list[str]:
+        try:
+            return list(EarthLocation.get_site_names())
+        except Exception as exc:  # astropy downloads its site list; offline it fails
+            logger.warning("cannot read astropy's observatory list: %s", exc)
+            return []
+
+    def own_observatories(self) -> list[str]:
+        """Return the names of the user's own observatories."""
+        return sorted(name for name in self._own() if name != RESERVED_OBSERVATORY)
+
+    def observatories(self) -> list[str]:
+        """Return the user's observatories, then every site astropy knows."""
+        return self.own_observatories() + [name for name in self._astropy_sites() if name]
+
+    def observatory(self, name: str) -> EarthLocation:
+        """Return the place of a user observatory or an astropy site (``EarthLocation``)."""
+        own = self._own()
+        if name in own and name != RESERVED_OBSERVATORY:
+            values = own[name]
+            try:
+                place = EarthLocation.from_geodetic(float(values["lon"]) * u.deg, float(values["lat"]) * u.deg,
+                                                    float(values.get("height", 0.0)) * u.m)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ConfigError(f"observatory {name!r} in {OBSERVATORIES_FILE} is broken: {exc}") from exc
+            place.info.name = name
+            return place
+        try:
+            return EarthLocation.of_site(name)
+        except Exception as exc:  # UnknownSiteException, or no network for the site list
+            raise ConfigError(f"unknown observatory {name!r}; add it with config.add_observatory") from exc
+
+    def add_observatory(self, name: str, lat: float, lon: float, height: float = 0.0) -> None:
+        """Add or update one of the user's observatories (degrees, east-positive; metres)."""
+        name = name.strip()
+        if not name:
+            raise ConfigError("an observatory needs a name")
+        if name == RESERVED_OBSERVATORY:
+            raise ConfigError(f"{RESERVED_OBSERVATORY!r} is reserved")
+        if name.lower() in {site.lower() for site in self._astropy_sites()}:
+            raise ConfigError(f"{name!r} is an astropy site and cannot be changed")
+        if not -90 <= lat <= 90:
+            raise ConfigError(f"latitude {lat} is outside -90..90")
+        own = self._own()
+        east = float(lon) if -180 <= lon <= 180 else float((lon + 180) % 360 - 180)
+        own[name] = {"lat": float(lat), "lon": east, "height": float(height)}
+        self._write(OBSERVATORIES_FILE, own)
+
+    def remove_observatory(self, name: str) -> None:
+        """Remove one of the user's observatories (astropy sites cannot be removed)."""
+        own = self._own()
+        if name not in own or name == RESERVED_OBSERVATORY:
+            raise ConfigError(f"{name!r} is not one of your observatories")
+        del own[name]
+        self._write(OBSERVATORIES_FILE, own)
+
+
+config = Config()

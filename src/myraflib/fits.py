@@ -456,9 +456,13 @@ class Fits:
 
         Uploads only the clean sources found by MYRaf (or the bzip2-compressed
         image when there are fewer than 10, or with ``force_image_upload``) and
-        downloads only the WCS. The API key is never written to the history.
+        downloads only the WCS. Without ``api_key`` the key comes from the
+        settings (``config.set("api_key", ...)``). It is never written to the history.
         """
-        result, uploaded = _astrometry.solve_field(self._loaded(), api_key, timeout, force_image_upload)
+        from myraflib.config import config
+
+        key = api_key or config.get("api_key")
+        result, uploaded = _astrometry.solve_field(self._loaded(), key, timeout, force_image_upload)
         logger.info("%s solved from the uploaded %s", self._label, uploaded)
         return self._derived(result, "solve_field", {"timeout": timeout, "force_image_upload": force_image_upload})
 
