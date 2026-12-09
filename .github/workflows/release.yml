@@ -1,0 +1,25 @@
+name: release
+
+# Publishes to PyPI when a version tag (e.g. v4.0.0a1) is pushed, after the
+# wheel has been built and install-checked on Linux, Windows and macOS.
+# Uses PyPI trusted publishing: no API token is stored in the repository.
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

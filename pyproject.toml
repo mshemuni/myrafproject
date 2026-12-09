@@ -1,0 +1,101 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "myraf"
+dynamic = ["version"]
+description = "MYRaf: astronomical image reduction and photometry, built on astropy"
+authors = [
+    { name = "Mohammad S.Niaei", email = "niaei@pardus.org.tr" },
+    { name = "Yücel KILIÇ", email = "ykilic@iaa.es" },
+]
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+readme = "README.md"
+requires-python = ">=3.14"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Astronomy",
+]
+dependencies = [
+    "argcomplete",
+    "astropy",
+    "astroquery",
+    "ccdproc",
+    "matplotlib",
+    "mpl_point_clicker",
+    "numpy",
+    "opencv-python-headless",
+    "pandas",
+    "photutils",
+    "psutil",
+    "scikit-image",
+    "scipy",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+gui = [
+    "ginga",
+    "PySide6",
+    "qt-themes",
+]
+test = [
+    "myraf[gui]",
+    "flake8",
+    "mypy",
+    "nbconvert",
+    "pytest",
+    "pytest-cov",
+    "pytest-qt",
+    "tox",
+]
+docs = [
+    "furo",
+    "nbconvert",
+    "nbsphinx",
+    "sphinx",
+    "sphinx-copybutton",
+    "sphinx-typo3-theme",
+]
+
+[project.scripts]
+im = "myrafcli:main"
+myraf = "myrafgui.app:main"
+
+[project.urls]
+Homepage = "https://github.com/myrafproject/myrafproject"
+Issues = "https://github.com/myrafproject/myrafproject/issues"
+
+[tool.setuptools.dynamic]
+version = { attr = "myraflib._version.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["myraflib*", "myrafcli*", "myrafgui*"]
+
+[tool.setuptools.package-data]
+myraflib = ["py.typed", "sample.fits"]
+myrafcli = ["py.typed"]
+myrafgui = ["py.typed", "assets/*", "ui/*.ui"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.coverage.run]
+source = ["myraflib", "myrafcli", "myrafgui"]
+branch = true
+
+[tool.mypy]
+python_version = "3.14"
+files = ["src"]
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true

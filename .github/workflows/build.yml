@@ -1,0 +1,64 @@
+name: build
+
+# Builds the sdist and wheel once, then installs the wheel into a fresh
+# environment on every OS: first plain `myraf` (no Qt), then `myraf[gui]`.
+on:
+  workflow_call:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  install-check:
+    needs: build
+    name: install check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Install plain myraf (no Qt)
+        run: |
+          python -m venv venv
+          if [ "$RUNNER_OS" = "Windows" ]; then BIN=venv/Scripts; else BIN=venv/bin; fi
+          echo "BIN=$BIN" >> "$GITHUB_ENV"
+          $BIN/python -m pip install --upgrade pip
+          $BIN/python -m pip install dist/*.whl
+      - name: Check plain install
+        run: |
+          $BIN/im --version
+          $BIN/python -c "import myraflib, importlib.util as u; assert u.find_spec('PySide6') is None"
+          set +e; $BIN/myraf 2> out.txt; code=$?; set -e
+          cat out.txt
+          test "$code" -ne 0
+          grep -q 'pip install "myraf\[gui\]"' out.txt
+      - name: Install the GUI extra
+        run: $BIN/python -m pip install "$(ls dist/*.whl)[gui]"
+      - name: Check GUI install
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: $BIN/python -c "import PySide6, ginga, qt_themes"
