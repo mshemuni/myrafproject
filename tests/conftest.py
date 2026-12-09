@@ -24,6 +24,16 @@ def config_folder(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     return folder
 
 
+@pytest.fixture(autouse=True)
+def one_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Batches run in the test process unless a test asks for workers (``FitsArray(..., workers=2)``)."""
+    from myraflib import _worker
+
+    original = _worker.worker_count
+    monkeypatch.setattr(_worker, "worker_count",
+                        lambda requested=None: original(1 if requested is None else requested))
+
+
 @pytest.fixture
 def sample() -> Fits:
     return Fits.sample()

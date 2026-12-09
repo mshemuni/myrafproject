@@ -1,0 +1,243 @@
+"""Phase 4c: worker processes, chunks, the segmented bar, errors, cancelling and the frozen-app safety net."""
+
+import io
+import json
+import logging
+import pickle
+import queue
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from astropy.io import fits
+
+from myraflib import _worker, temp
+from myraflib._worker import worker_count  # the real one: conftest patches the module's for other tests
+from myraflib.config import config
+from myraflib.errors import OverwriteError
+from myraflib.fits import Fits
+from myraflib.fitsarray import FitsArray, _Output
+
+
+@pytest.fixture
+def files(tmp_path: Path) -> list[Path]:
+    paths = []
+    for index in range(1, 6):
+        path = tmp_path / "raw" / f"frame{index}.fits"
+        path.parent.mkdir(exist_ok=True)
+        fits.PrimaryHDU(np.arange(48, dtype=np.int16).reshape(6, 8) * index).writeto(path)
+        paths.append(path)
+    return paths
+
+
+@pytest.fixture
+def temp_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "tmp"
+    config.set("temp.folder", str(folder))
+    monkeypatch.setattr(temp, "_session", None)
+    monkeypatch.setattr(temp, "_leftovers_checked", False)
+    return folder
+
+
+# ----- pieces ---------------------------------------------------------------------------
+
+
+def test_chunks_are_equal_runs() -> None:
+    assert _worker.chunks(7, 3) == [range(0, 3), range(3, 5), range(5, 7)]
+    assert _worker.chunks(2, 4) == [range(0, 1), range(1, 2)]
+    assert _worker.chunks(6, 2) == [range(0, 3), range(3, 6)]
+
+
+def test_segmented_bar() -> None:
+    stream = io.StringIO()
+    bar = _worker.SegmentedBar("shift", [2, 4], width=8, stream=stream)
+    assert bar.text() == "shift |░░░░|░░░░| 0/6"
+    bar.advance(0)
+    bar.advance(1)
+    assert bar.text() == "shift |██░░|█░░░| 2/6"
+    bar.close()
+    assert stream.getvalue().endswith("shift |██░░|█░░░| 2/6\n") and "\r" in stream.getvalue()
+
+
+def test_worker_count(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    assert worker_count(3) == 3
+    monkeypatch.setattr(_worker.os, "cpu_count", lambda: 8)
+    assert worker_count(0) == 4 and worker_count(None) == 4  # the setting's default is 0: half the CPUs
+    config.set("workers", 2)
+    assert worker_count() == 2
+    monkeypatch.setattr(_worker.os, "cpu_count", lambda: None)
+    assert worker_count(0) == 1
+    monkeypatch.setattr(_worker, "_frozen_logged", False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    with caplog.at_level(logging.INFO, logger="myraflib._worker"):
+        assert worker_count(6) == 1 and worker_count(6) == 1
+    assert caplog.text.count("running as a frozen app") == 1
+
+
+def test_fits_pickles_as_path_or_pixels(files: list[Path]) -> None:
+    on_disk = Fits.from_path(files[0])
+    on_disk.data()  # loaded, but it still travels as its path
+    copy = pickle.loads(pickle.dumps(on_disk))
+    assert copy.path == on_disk.path and copy.label == on_disk.label and copy._ccd is None
+    in_memory = Fits.from_data_header(np.ones((2, 3)))
+    copy = pickle.loads(pickle.dumps(in_memory))
+    assert copy.path is None and copy.label == in_memory.label
+    np.testing.assert_array_equal(copy.data(), in_memory.data())
+
+
+# ----- the worker loop, in this process ---------------------------------------------------
+
+
+def _answers(tasks: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    stream = io.BytesIO()
+    for task in tasks:
+        pickle.dump(task, stream)
+    stream.seek(0)
+    answers = io.BytesIO()
+    _worker.serve(stream, answers)
+    answers.seek(0)
+    result = []
+    while True:
+        try:
+            result.append(pickle.load(answers))
+        except EOFError:
+            return result
+
+
+def test_serve_answers_each_kind(tmp_path: Path) -> None:
+    image = Fits.from_data_header(np.arange(12, dtype=np.float32).reshape(3, 4))
+    answers = _answers([
+        {"method": "crop", "args": [0, 0, 2, 2], "kwargs": {}, "frames": [(0, image, {}, None)]},
+        {"method": "crop", "args": [0, 0, 2, 2], "kwargs": {},
+         "frames": [(3, image, {}, (tmp_path / "a.fits", False))]},
+        {"method": "imstat", "args": [], "kwargs": {}, "frames": [(1, image, {}, None)]},
+        {"method": "crop", "args": [0, 0, 9, 9], "kwargs": {}, "frames": [(2, image, {}, None), (5, image, {}, None)]},
+    ])
+    kinds = [answer[0] for answer in answers]
+    assert kinds == ["ccd", "done", "path", "done", "value", "done", "error", "done"]  # an error skips the rest
+    assert answers[0][2].shape == (2, 2) and answers[2][2] == str(tmp_path / "a.fits")
+    assert answers[4][2]["mean"][0] == pytest.approx(5.5)
+    assert isinstance(answers[6][2], ValueError)
+
+
+def test_unpicklable_errors_become_runtime_errors() -> None:
+    class Odd(Exception):
+        def __init__(self) -> None:
+            super().__init__("odd")
+            self.hook = lambda: None
+
+    converted = _worker._picklable(Odd())
+    assert isinstance(converted, RuntimeError) and "Odd: odd" in str(converted)
+    plain = ValueError("plain")
+    assert _worker._picklable(plain) is plain
+
+
+# ----- real workers ---------------------------------------------------------------------
+
+
+def test_workers_give_the_same_results(files: list[Path], capsys: pytest.CaptureFixture[str]) -> None:
+    alone = FitsArray.from_paths(files, workers=1)
+    together = FitsArray.from_paths(files, workers=2, progress=True)
+    shifted = together.shift(1.5, 0)
+    for one, other in zip(alone.shift(1.5, 0), shifted, strict=True):
+        np.testing.assert_array_equal(one.data(), other.data())
+    assert all(image.path is None for image in shifted)  # under budget: pixels came back
+    assert len(set(shifted.labels())) == 5 and not set(shifted.labels()) & set(alone.labels())
+    assert "shift |" in capsys.readouterr().err
+    stats = together.imstat()
+    assert stats["image"].tolist() == together.labels()
+    assert stats["mean"].tolist() == alone.imstat()["mean"].tolist()
+    in_memory = FitsArray([Fits.from_data_header(np.full((6, 8), 2.0)) for _ in files], workers=2)
+    paired = (together / in_memory)
+    np.testing.assert_array_equal(paired[4].data(), (alone[4] / 2.0).data())
+    same_image = FitsArray([Fits.from_data_header(np.zeros((2, 2)))] * 3, workers=3)
+    assert len(same_image.imstat()) == 3
+
+
+def test_workers_write_save_to_and_spills(files: list[Path], tmp_path: Path, temp_folder: Path,
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    images = FitsArray.from_paths(files, workers=2)
+    saved = images.bin(2, save_to=tmp_path / "out")
+    assert [path.name for path in saved.files() if path is not None] == [path.name for path in files]
+    assert saved[0].data().shape == (3, 4)
+    with pytest.raises(OverwriteError):
+        images.bin(2, save_to=tmp_path / "out")
+    monkeypatch.setattr(temp, "budget_bytes", lambda: 0)
+    spilled = images.crop(0, 0, 4, 4)
+    session = temp.session()
+    assert all(path is not None and path.parent == session.path / "batch1" for path in spilled.files())
+    manifest = json.loads((session.path / temp.MANIFEST).read_text(encoding="utf-8"))
+    assert [frame["finished"] for frame in manifest["batches"][0]["frames"]] == [True] * 5
+    np.testing.assert_array_equal(spilled[3].data(), images[3].data()[:4, :4])
+
+
+def test_worker_errors_are_raised_here(files: list[Path]) -> None:
+    images = FitsArray.from_paths(files, workers=2)
+    with pytest.raises(ValueError):
+        images.crop(0, 0, 50, 50)
+    assert len(images.crop(0, 0, 2, 2)) == 5  # new workers start after the error
+
+
+# ----- cancelling and lost workers -----------------------------------------------------
+
+
+class _FakeAnswers:
+    def __init__(self, *answers: Any) -> None:
+        self.items = list(answers)
+
+    def get(self, timeout: float = 0.0) -> Any:
+        if not self.items:
+            raise queue.Empty
+        item = self.items.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+class _FakeProcess:
+    def __init__(self, *answers: Any) -> None:
+        self.answers = _FakeAnswers(*answers)
+
+    def send(self, task: dict[str, Any]) -> None:
+        self.task = task
+
+
+def test_ctrl_c_stops_workers_and_keeps_finished(monkeypatch: pytest.MonkeyPatch) -> None:
+    stopped, cancelled = [], []
+    process = _FakeProcess(("value", 0, "first"), KeyboardInterrupt())
+    monkeypatch.setattr(_worker.pool, "get", lambda count: [process])
+    monkeypatch.setattr(_worker.pool, "stop", lambda: stopped.append(True))
+    kept = []
+    with pytest.raises(KeyboardInterrupt):
+        _worker.run("imstat", ["a", "b"], [], {}, [{}, {}], [None, None], 1,
+                    lambda kind, index, payload: kept.append(payload), on_cancel=lambda: cancelled.append(True))
+    assert kept == ["first"] and stopped and cancelled
+
+
+def test_a_lost_worker_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_worker.pool, "get", lambda count: [_FakeProcess(("gone",))])
+    monkeypatch.setattr(_worker.pool, "stop", lambda: None)
+    with pytest.raises(RuntimeError, match="stopped unexpectedly"):
+        _worker.run("imstat", ["a"], [], {}, [{}], [None], 1, lambda kind, index, payload: payload)
+
+
+def test_cancelled_sessions_follow_auto_clean(temp_folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupt(self: Fits, *args: object) -> Fits:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Fits, "crop", interrupt)
+    monkeypatch.setattr(temp, "budget_bytes", lambda: 0)
+    images = FitsArray([Fits.from_data_header(np.zeros((4, 4))), Fits.from_data_header(np.ones((4, 4)))])
+    config.set("temp.auto_clean", False)
+    with pytest.raises(KeyboardInterrupt):
+        images.crop(0, 0, 2, 2)
+    session = temp.session()
+    session.close()
+    assert session.path.exists()  # kept at exit, for FitsArray.restore
+    config.set("temp.auto_clean", True)
+    fresh = temp.Session()
+    _Output(["a.fits"], session=fresh, batch=1).cancelled()
+    fresh.close()
+    assert not fresh.path.exists()  # auto_clean on: removed as usual

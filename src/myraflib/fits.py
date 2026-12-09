@@ -55,6 +55,14 @@ class Fits:
         self._hdu = hdu
         self._label = str(self._path) if self._path is not None else _next_memory_label()
 
+    def __getstate__(self) -> dict[str, Any]:
+        """Pickle (to send to a worker) as the path when there is a file, else with the pixels."""
+        return {"path": self._path, "hdu": self._hdu, "label": self._label,
+                "ccd": self._ccd if self._path is None else None}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self._path, self._hdu, self._label, self._ccd = state["path"], state["hdu"], state["label"], state["ccd"]
+
     # ----- constructors -------------------------------------------------
 
     @classmethod

@@ -152,6 +152,7 @@ class Session:
         base.mkdir(parents=True, exist_ok=True)
         self.path = Path(tempfile.mkdtemp(prefix=f"{PREFIX}{os.getpid()}-", dir=base))
         self._lock = threading.Lock()
+        self._keep = False
         self._manifest: dict[str, Any] = {
             "myraf_version": __version__,
             "pid": os.getpid(),
@@ -172,7 +173,8 @@ class Session:
         os.replace(temporary, self.path / MANIFEST)
 
     def start_batch(self, operation: str, sources: list[str]) -> int:
-        """Record a new spilled batch; return its number."""
+        """Record a new spilled batch; return its number. Runs the disk check first."""
+        disk_check()
         with self._lock:
             number = len(self._manifest["batches"]) + 1
             (self.path / f"batch{number}").mkdir()
@@ -185,25 +187,42 @@ class Session:
             self._write()
             return number
 
+    def frame_path(self, batch: int, index: int, name: str) -> Path:
+        """Return where frame ``index`` of ``batch`` is written."""
+        return self.path / f"batch{batch}" / f"{index + 1:05d}_{name}"
+
     def spill(self, batch: int, index: int, name: str, image: Fits) -> Fits:
         """Write frame ``index`` of ``batch`` to the session and return it as a lazily loaded ``Fits``.
 
         The file is deleted when the returned ``Fits`` is no longer used.
         """
-        disk_check()
-        relative = Path(f"batch{batch}") / f"{index + 1:05d}_{name}"
-        path = self.path / relative
-        saved = image.save(path, overwrite=True)
-        weakref.finalize(saved, _delete_file, path)
+        path = self.frame_path(batch, index, name)
+        image.save(path, overwrite=True)
+        return self.finished(batch, index, path)
+
+    def finished(self, batch: int, index: int, path: Path) -> Fits:
+        """Record frame ``index`` of ``batch`` as written to ``path`` (by this process or a worker).
+
+        Returns it as a lazily loaded ``Fits`` whose file is deleted when it is no longer used.
+        """
+        from myraflib.fits import Fits
+
+        saved = Fits.from_path(path)
+        weakref.finalize(saved, _delete_file, Path(path))
         with self._lock:
             frame = self._manifest["batches"][batch - 1]["frames"][index]
-            frame["file"], frame["finished"] = relative.as_posix(), True
+            frame["file"], frame["finished"] = Path(path).relative_to(self.path).as_posix(), True
             self._write()
         return saved
 
+    def keep_on_exit(self) -> None:
+        """Keep the folder when Python exits (after a cancelled batch with ``temp.auto_clean`` off)."""
+        self._keep = True
+
     def close(self) -> None:
-        """Delete the session folder (at exit)."""
-        shutil.rmtree(self.path, ignore_errors=True)
+        """Delete the session folder (at exit), unless :meth:`keep_on_exit` was called."""
+        if not self._keep:
+            shutil.rmtree(self.path, ignore_errors=True)
 
 
 def _delete_file(path: Path) -> None:

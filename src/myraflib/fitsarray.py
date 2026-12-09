@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import glob
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, overload
 
@@ -21,7 +21,7 @@ import numpy.typing as npt
 from astropy.table import QTable, vstack
 from tqdm.auto import tqdm
 
-from myraflib import _calibration, _header, _plotting, _timing, temp
+from myraflib import _calibration, _header, _plotting, _timing, _worker, temp
 from myraflib.fits import Fits
 from myraflib.utils import Checker
 
@@ -38,9 +38,12 @@ class FitsArray:
 
     Create it with :meth:`from_paths` or :meth:`from_pattern`, or from a list
     of ``Fits``. ``progress=True`` shows a progress bar for each operation.
+    ``workers`` is how many worker processes a batch may use (``None``: the
+    ``workers`` setting, by default half the CPUs; ``1``: this process only).
     """
 
-    def __init__(self, images: Sequence[Fits], progress: bool = False, names: Sequence[str] | None = None) -> None:
+    def __init__(self, images: Sequence[Fits], progress: bool = False, names: Sequence[str] | None = None,
+                 workers: int | None = None) -> None:
         self._images = list(images)
         for image in self._images:
             if not isinstance(image, Fits):
@@ -48,17 +51,23 @@ class FitsArray:
         self._names = list(names) if names is not None else [_file_name(image) for image in self._images]
         Checker.length("names", self._names, len(self._images))
         self.progress = progress
+        self.workers = workers
+
+    def _new(self, images: Sequence[Fits], names: Sequence[str] | None = None) -> FitsArray:
+        """Return a ``FitsArray`` of ``images`` with this one's settings."""
+        return FitsArray(images, self.progress, names, self.workers)
 
     # ----- constructors -------------------------------------------------
 
     @classmethod
-    def from_paths(cls, paths: Sequence[str | Path], hdu: int | str | None = None,
-                   progress: bool = False) -> FitsArray:
+    def from_paths(cls, paths: Sequence[str | Path], hdu: int | str | None = None, progress: bool = False,
+                   workers: int | None = None) -> FitsArray:
         """Return the images in ``paths`` (each read when first needed)."""
-        return cls([Fits.from_path(path, hdu=hdu) for path in paths], progress=progress)
+        return cls([Fits.from_path(path, hdu=hdu) for path in paths], progress=progress, workers=workers)
 
     @classmethod
-    def restore(cls, session: str, batch: int | None = None, progress: bool = False) -> FitsArray:
+    def restore(cls, session: str, batch: int | None = None, progress: bool = False,
+                workers: int | None = None) -> FitsArray:
         """Return the finished frames of a leftover temporary ``session`` (a name from ``temp.analyze()``).
 
         Only frames that finished are reopened; unfinished ones are not rerun.
@@ -68,16 +77,17 @@ class FitsArray:
         """
         files = temp.finished_frames(session, batch)
         names = [file.name.split("_", 1)[1] if "_" in file.name else file.name for file in files]
-        return cls([Fits.from_path(file) for file in files], progress=progress, names=names)
+        return cls([Fits.from_path(file) for file in files], progress=progress, names=names, workers=workers)
 
     @classmethod
-    def from_pattern(cls, pattern: str | Path, hdu: int | str | None = None, progress: bool = False) -> FitsArray:
+    def from_pattern(cls, pattern: str | Path, hdu: int | str | None = None, progress: bool = False,
+                     workers: int | None = None) -> FitsArray:
         """Return the images whose paths match ``pattern`` (``*``, ``?``, ``[...]``, ``**``), sorted by path."""
         paths = sorted(Path(path) for path in glob.glob(str(Path(pattern).expanduser()), recursive=True)
                        if Path(path).is_file())
         if not paths:
             raise FileNotFoundError(f"no file matches {str(pattern)!r}")
-        return cls.from_paths(paths, hdu=hdu, progress=progress)
+        return cls.from_paths(paths, hdu=hdu, progress=progress, workers=workers)
 
     # ----- the list -----------------------------------------------------
 
@@ -117,7 +127,7 @@ class FitsArray:
         return f"FitsArray({len(self)} images)"
 
     def _subset(self, positions: Sequence[int]) -> FitsArray:
-        return FitsArray([self._images[i] for i in positions], self.progress, [self._names[i] for i in positions])
+        return self._new([self._images[i] for i in positions], [self._names[i] for i in positions])
 
     def files(self) -> list[Path | None]:
         """Return each image's file (``None`` for images not saved)."""
@@ -134,35 +144,62 @@ class FitsArray:
 
     def append(self, image: Fits) -> FitsArray:
         """Return a new ``FitsArray`` with ``image`` added at the end."""
-        return FitsArray([*self._images, image], self.progress, [*self._names, _file_name(image)])
+        return self._new([*self._images, image], [*self._names, _file_name(image)])
 
     # ----- applying a method to every image -----------------------------
 
     def _each(self, method: str, *args: Any, desc: str | None = None,
-              each: dict[str, Sequence[Any]] | None = None,
-              sink: Callable[[int, Any], Any] | None = None, **kwargs: Any) -> list[Any]:
+              each: dict[str, Sequence[Any]] | None = None, output: _Output | None = None,
+              parallel: bool = False, **kwargs: Any) -> list[Any]:
         """Return ``image.<method>(*args, **kwargs)`` for every image, in order.
 
-        ``each`` gives keyword arguments with one value per image (e.g. the
-        other image when two ``FitsArray``s are combined one to one).
-        ``sink(index, result)`` replaces each result as soon as it is made
-        (e.g. by a saved copy), so results need not all be in memory at once.
-        An image read from its file for this call is dropped from memory
-        afterwards, so a batch over many files stays flat.
+        - ``each``: keyword arguments with one value per image (e.g. the other
+          image when two ``FitsArray``s are combined one to one).
+        - ``output``: where image results are written as soon as they are made
+          (``save_to`` or temporary files), so they need not all be in memory.
+        - ``parallel``: spread the images over worker processes (see
+          ``_worker``) when there are at least two and :attr:`workers` allows.
+
+        In this process, an image read from its file for this call is dropped
+        from memory afterwards, so a batch over many files stays flat.
         """
         per_image = each or {}
         for name, values in per_image.items():
             Checker.length(name, values, len(self))
+        extras = [{name: values[index] for name, values in per_image.items()} for index in range(len(self))]
+        workers = min(_worker.worker_count(self.workers), len(self)) if parallel and len(self) > 1 else 1
+        if workers > 1:
+            return self._in_workers(method, args, kwargs, extras, output, workers, desc)
         results = []
         images = tqdm(self._images, desc=desc or method, unit="image", disable=not self.progress, leave=False)
-        for index, image in enumerate(images):
-            extra = {name: values[index] for name, values in per_image.items()}
-            was_loaded = image._is_loaded()
-            result = getattr(image, method)(*args, **kwargs, **extra)
-            if not was_loaded:
-                image._unload()
-            results.append(sink(index, result) if sink is not None else result)
+        try:
+            for index, image in enumerate(images):
+                was_loaded = image._is_loaded()
+                result = getattr(image, method)(*args, **kwargs, **extras[index])
+                if not was_loaded:
+                    image._unload()
+                results.append(output.keep(index, result) if output is not None else result)
+        except KeyboardInterrupt:
+            if output is not None:
+                output.cancelled()
+            raise
         return results
+
+    def _in_workers(self, method: str, args: Sequence[Any], kwargs: dict[str, Any], extras: list[dict[str, Any]],
+                    output: _Output | None, workers: int, desc: str | None) -> list[Any]:
+        """Run ``method`` on every image in ``workers`` worker processes (see :meth:`_each`)."""
+        def answer(kind: str, index: int, payload: Any) -> Any:
+            if kind == "path":
+                assert output is not None
+                return output.adopt(index, Path(payload))
+            if kind == "ccd":
+                return Fits(ccd=payload)  # labelled here, so memory_N labels never clash
+            return payload
+
+        targets = [output.target(index) if output is not None else None for index in range(len(self))]
+        return _worker.run(method, self._images, args, kwargs, extras, targets, workers, answer,
+                           progress=self.progress, on_cancel=output.cancelled if output is not None else None,
+                           desc=desc)
 
     def _images_of(self, method: str, save_to: str | Path | None, *args: Any, **kwargs: Any) -> FitsArray:
         """Return the images ``method`` makes from each image, keeping each one's output name.
@@ -171,23 +208,24 @@ class FitsArray:
         Otherwise results stay in memory if they fit the memory budget, and
         spill to temporary files if they do not.
         """
-        sink: Callable[[int, Fits], Fits] | None = None
+        output = None
         if save_to is not None:
             Checker.unique("output file names", self._names)
             target = Path(save_to)
             target.mkdir(parents=True, exist_ok=True)
-
-            def save(index: int, image: Fits) -> Fits:
-                return image.save(target / self._names[index])
-            sink = save
-        elif self._images and not temp.fits_in_memory(self.estimate_bytes()):
+            output = _Output(self._names, directory=target)
+        elif self._images and not temp.fits_in_memory(self._batch_bytes()):
             session = temp.session()
-            batch = session.start_batch(method, self.labels())
+            output = _Output(self._names, session=session, batch=session.start_batch(method, self.labels()))
+        return self._new(self._each(method, *args, output=output, parallel=True, **kwargs), self._names)
 
-            def spill(index: int, image: Fits) -> Fits:
-                return session.spill(batch, index, self._names[index], image)
-            sink = spill
-        return FitsArray(self._each(method, *args, sink=sink, **kwargs), self.progress, self._names)
+    def _batch_bytes(self) -> int:
+        """Return :meth:`estimate_bytes`, plus the images that exist only in memory when workers will copy them."""
+        estimate = self.estimate_bytes()
+        if len(self) > 1 and _worker.worker_count(self.workers) > 1:
+            estimate += sum(image._pixel_count() * image._bytes_per_pixel() for image in self._images
+                            if image.path is None)
+        return estimate
 
     def estimate_bytes(self) -> int:
         """Return about how many bytes this array's images take as results (float32 or wider).
@@ -196,10 +234,10 @@ class FitsArray:
         """
         return sum(image._pixel_count() * max(image._bytes_per_pixel(), 4) for image in self._images)
 
-    def _table_of(self, method: str, *args: Any, **kwargs: Any) -> QTable:
+    def _table_of(self, method: str, *args: Any, parallel: bool = True, **kwargs: Any) -> QTable:
         """Return the tables ``method`` gives for each image, stacked, with ``image`` first."""
         tables = []
-        for image, table in zip(self._images, self._each(method, *args, **kwargs), strict=True):
+        for image, table in zip(self._images, self._each(method, *args, parallel=parallel, **kwargs), strict=True):
             if "image" not in table.colnames:
                 table.add_column([image.label] * len(table), name="image", index=0)
             tables.append(table)
@@ -277,7 +315,7 @@ class FitsArray:
         folder.mkdir(parents=True, exist_ok=True)
         saved = [image.save(folder / name, overwrite=overwrite, dtype=dtype)
                  for image, name in zip(self._images, self._names, strict=True)]
-        return FitsArray(saved, self.progress)
+        return self._new(saved)
 
     # ----- header and arithmetic ----------------------------------------
 
@@ -465,7 +503,7 @@ class FitsArray:
         tables = self._each(
             "photometry", xs, ys, apertures=apertures, annulus=annulus, dannulus=dannulus, zmag=zmag, itime=itime,
             epadu=epadu, readnoise=readnoise, calgorithm=calgorithm, cbox=cbox, salgorithm=salgorithm,
-            headers=headers, fwhm_gauss=fwhm_gauss,
+            headers=headers, fwhm_gauss=fwhm_gauss, parallel=True,
         )
         for order, table in enumerate(tables, start=1):
             table["order"] = order
@@ -506,7 +544,7 @@ class FitsArray:
 
     def coordinate_picker(self, scale: bool = True) -> QTable:
         """Show each image in turn and return the points clicked, as a table of ``image, x, y``."""
-        return self._table_of("coordinate_picker", scale)
+        return self._table_of("coordinate_picker", scale, parallel=False)  # clicks happen in this process
 
     # ----- timing -------------------------------------------------------
 
@@ -519,7 +557,7 @@ class FitsArray:
                exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
                airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE) -> list[_timing.Timing]:
         """Return JD, HJD, BJD, airmass and altitude of every image (see ``Fits.timing``)."""
-        return self._each("timing", target, location, time, exposure, west_longitude, airmass, scale)
+        return self._each("timing", target, location, time, exposure, west_longitude, airmass, scale, parallel=True)
 
     def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
@@ -528,6 +566,41 @@ class FitsArray:
         """Return every image with JD, HJD, BJD and airmass in its header (see ``Fits.set_timing``)."""
         return self._images_of("set_timing", save_to, target, location, time, exposure, west_longitude, airmass, scale,
                                iraf_keys)
+
+
+class _Output:
+    """Where a batch's image results are written: ``save_to`` (a folder) or a temporary-session batch."""
+
+    def __init__(self, names: Sequence[str], directory: Path | None = None, session: temp.Session | None = None,
+                 batch: int = 0) -> None:
+        self.names, self.directory, self.session, self.batch = list(names), directory, session, batch
+
+    def target(self, index: int) -> tuple[Path, bool]:
+        """Return where frame ``index`` goes, and whether an existing file there may be replaced."""
+        if self.directory is not None:
+            return self.directory / self.names[index], False  # never overwrite the user's files
+        assert self.session is not None
+        return self.session.frame_path(self.batch, index, self.names[index]), True
+
+    def keep(self, index: int, image: Fits) -> Fits:
+        """Write ``image`` (made in this process) and return it as a lazily loaded ``Fits``."""
+        path, overwrite = self.target(index)
+        image.save(path, overwrite=overwrite)
+        return self.adopt(index, path)
+
+    def adopt(self, index: int, path: Path) -> Fits:
+        """Return the frame written to ``path`` (by this process or a worker) as a lazily loaded ``Fits``."""
+        if self.session is not None:
+            return self.session.finished(self.batch, index, path)
+        return Fits.from_path(path)
+
+    def cancelled(self) -> None:
+        """Keep a cancelled batch's temporary files at exit when ``temp.auto_clean`` is off."""
+        from myraflib.config import config
+
+        if self.session is not None and not config.get("temp.auto_clean"):
+            self.session.keep_on_exit()
+            logger.warning("finished frames kept in %s (temp.auto_clean is off)", self.session.path)
 
 
 def _stack(tables: Sequence[QTable]) -> QTable:
