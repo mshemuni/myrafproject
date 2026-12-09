@@ -52,6 +52,8 @@ _STORAGE_KEYWORDS = (
     "PCOUNT", "GCOUNT", "EXTNAME", "EXTVER", "BZERO", "BSCALE", "BLANK", "CHECKSUM", "DATASUM",
 )
 
+STORAGE_KEYWORDS = _STORAGE_KEYWORDS  # public name, for hedit's refusal
+
 # Keywords that describe a WCS (with an optional alternate-WCS letter).
 _WCS_KEYWORD = re.compile(
     r"^(WCSAXES|CTYPE\d+|CUNIT\d+|CRPIX\d+|CRVAL\d+|CDELT\d+|CROTA\d+|CD\d+_\d+|PC\d+_\d+|PV\d+_\d+|PS\d+_\d+"
@@ -106,6 +108,11 @@ def _safe_wcs_header(header: fits.Header) -> fits.Header:
     for keyword in present:
         safe.remove(keyword, ignore_missing=True, remove_all=True)
     return safe
+
+
+def is_wcs_keyword(key: str) -> bool:
+    """Return True if ``key`` belongs to a WCS: standard, SIP, DSS plate solution or lookup-table distortion."""
+    return bool(_WCS_KEYWORD.match(key) or _DSS_KEYWORD.match(key) or _LOOKUP_KEYWORD.match(key))
 
 
 def has_lookup_tables(wcs: WCS | None) -> bool:

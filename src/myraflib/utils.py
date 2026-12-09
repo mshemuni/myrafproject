@@ -59,6 +59,33 @@ class Checker:
             raise ValueError(f"{name}={value!r} must be a number above zero")
 
     @staticmethod
+    def length(name: str, items: Sequence[Any], expected: int) -> None:
+        """Raise ``ValueError`` unless ``items`` has ``expected`` items."""
+        if len(items) != expected:
+            raise ValueError(f"{name} has {len(items)} items, expected {expected}")
+
+    @staticmethod
+    def editable_keyword(key: str, storage_keywords: Sequence[str]) -> None:
+        """Raise ``ValueError`` if ``key`` is empty or describes the stored array (``BITPIX``, ``NAXIS``, ...)."""
+        if not key or not key.strip():
+            raise ValueError("a header keyword cannot be empty")
+        if key.strip().upper() in storage_keywords:
+            raise ValueError(f"{key} describes the stored array and is written by save(); it cannot be edited")
+
+    @staticmethod
+    def unique(name: str, items: Sequence[Any]) -> None:
+        """Raise ``ValueError`` if ``items`` has repeats, naming them."""
+        seen: set[Any] = set()
+        repeated: set[str] = set()
+        for item in items:
+            if item in seen:
+                repeated.add(str(item))
+            seen.add(item)
+        repeats = sorted(repeated)
+        if repeats:
+            raise ValueError(f"{name} repeat: {', '.join(repeats)}")
+
+    @staticmethod
     def display() -> None:
         """Raise ``DisplayError`` unless matplotlib can open a window (an interactive backend is in use)."""
         import matplotlib

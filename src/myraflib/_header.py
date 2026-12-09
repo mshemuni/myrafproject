@@ -1,4 +1,4 @@
-"""Header helpers: the header table and MYRaf's ``HISTORY`` entries.
+"""Header helpers: the header table, ``hedit``/``hselect``/``group_by``, and MYRaf's ``HISTORY`` entries.
 
 A MYRaf history entry is one Python line after the ``MYRaf:`` prefix: the call
 with every parameter, then a ``#`` comment with the MYRaf version and the UTC
@@ -16,16 +16,22 @@ from __future__ import annotations
 
 import ast
 import io
+import logging
 import re
 import tokenize
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
 from astropy.io import fits
-from astropy.table import Column, QTable
+from astropy.table import Column, MaskedColumn, QTable
 
 from myraflib._version import __version__
+from myraflib.errors import HeaderKeyError
+from myraflib.utils import Checker, Fixer
+
+logger = logging.getLogger(__name__)
 
 PREFIX = "MYRaf: "
 CARD_TEXT_LENGTH = 72
@@ -212,3 +218,102 @@ def header_table(header: fits.Header, label: str) -> QTable:
         column[0] = value  # set after creation, so numpy never turns a value into an array
         table[keyword] = column
     return table
+
+
+# ----- hedit, hselect, group_by ---------------------------------------------------------
+
+
+def _keywords(keys: str | Sequence[str]) -> list[str]:
+    """Return ``keys`` (one keyword or a list) as a list of upper-case keywords."""
+    return [str(key).strip().upper() for key in ([keys] if isinstance(keys, str) else keys)]
+
+
+def hedit(
+    header: fits.Header,
+    keys: str | Sequence[str],
+    values: Any = None,
+    comments: str | Sequence[str] | None = None,
+    delete: bool = False,
+    value_is_key: bool = False,
+    storage_keywords: Sequence[str] = (),
+) -> fits.Header:
+    """Return a copy of ``header`` with ``keys`` set to ``values`` (or removed with ``delete``), like IRAF ``hedit``.
+
+    ``keys``, ``values`` and ``comments`` are one item or lists of the same
+    length. ``value_is_key=True`` copies the value of the keyword named in
+    ``values``. A keyword to delete that is missing is logged and skipped.
+    Keywords in ``storage_keywords`` are refused.
+    """
+    key_list = _keywords(keys)
+    if not key_list:
+        raise ValueError("give at least one keyword")
+    for key in key_list:
+        Checker.editable_keyword(key, storage_keywords)
+    result = header.copy()
+    if delete:
+        for key in key_list:
+            if key in result:
+                result.remove(key, remove_all=True)
+            else:
+                logger.info("%s is not in the header; nothing to delete", key)
+        return result
+    if values is None:
+        raise ValueError("give values, or delete=True")
+    value_list = Fixer.to_list(values) if isinstance(values, (list, tuple)) else [values] * len(key_list)
+    Checker.length("values", value_list, len(key_list))
+    comment_list: list[str | None] = [None] * len(key_list)
+    if isinstance(comments, (list, tuple)):
+        comment_list = list(comments)
+        Checker.length("comments", comment_list, len(key_list))
+    elif comments is not None:
+        comment_list = [str(comments)] * len(key_list)
+    for key, value, comment in zip(key_list, value_list, comment_list, strict=True):
+        if value_is_key:
+            source = str(value).strip().upper()
+            if source not in header:
+                raise HeaderKeyError(f"{source} is not in the header, so {key} cannot copy it")
+            value = header[source]
+        if comment is None:
+            result[key] = value
+        else:
+            result[key] = (value, comment)
+    return result
+
+
+def hselect(headers: Sequence[fits.Header], labels: Sequence[str], keys: str | Sequence[str]) -> QTable:
+    """Return a ``QTable`` of ``image`` and the values of ``keys`` in each header (missing ones masked)."""
+    Checker.length("labels", labels, len(headers))
+    key_list = _keywords(keys)
+    if not key_list:
+        raise ValueError("give at least one keyword")
+    Checker.unique("keywords", key_list)
+    table = QTable({"image": list(labels)})
+    for key in key_list:
+        column = MaskedColumn(length=len(headers), dtype=object, name=key, mask=True)
+        for row, header in enumerate(headers):
+            if key in header:
+                column[row] = header[key]  # set one by one, so numpy never turns a value into an array
+                column.mask[row] = False
+        table[key] = column
+    return table
+
+
+def group_by(headers: Sequence[fits.Header], labels: Sequence[str], keys: str | Sequence[str]) -> QTable:
+    """Return :func:`hselect`'s table grouped by the values of ``keys`` (astropy table groups).
+
+    A ``group`` column numbers the groups in the order they first appear; images
+    missing a keyword form their own group. Values of different types (``30``
+    and ``'30'``) are different groups.
+    """
+    table = hselect(headers, labels, keys)
+    key_list = table.colnames[1:]
+    numbers: dict[tuple[Any, ...], int] = {}
+    groups = []
+    for row in range(len(table)):
+        signature = tuple(
+            ("missing",) if table[key].mask[row] else (type(table[key][row]).__name__, repr(table[key][row]))
+            for key in key_list
+        )
+        groups.append(numbers.setdefault(signature, len(numbers)))
+    table["group"] = groups
+    return table.group_by("group")

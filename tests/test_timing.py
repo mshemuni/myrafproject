@@ -320,3 +320,10 @@ def test_set_timing_iraf_keys(caplog: pytest.LogCaptureFixture) -> None:
     assert not any(key in written for key in ("MY_JD", "MY_HJD", "MY_ARMSS"))
     assert "replacing AIRMASS = 1.234" in caplog.text and "replacing JD" not in caplog.text
     assert "iraf_keys=True" in iraf.history()[0]
+
+
+def test_set_timing_skips_an_undefined_airmass(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="myraflib.fits"):
+        written = _observed().set_timing(exposure=86400.0).pure_header()  # the exposure's ends lie in daytime
+    assert "MY_JD" in written and "MY_ARMSS" not in written  # FITS cannot hold NaN
+    assert "MY_ARMSS not written: the airmass is not defined" in caplog.text

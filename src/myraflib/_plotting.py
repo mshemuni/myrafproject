@@ -100,16 +100,20 @@ def coordinate_picker(data: npt.ArrayLike, scale: bool = True, title: str | None
 
 
 def animate(frames: Sequence[npt.ArrayLike], titles: Sequence[str] | None = None, scale: bool = True,
-            interval: int = 200, output: str | Path | None = None, dpi: int = 100) -> Path | None:
+            interval: int = 200, output: str | Path | None = None, dpi: int = 100,
+            positions: Sequence[tuple[npt.ArrayLike, npt.ArrayLike]] | None = None) -> Path | None:
     """Play ``frames`` one after another (for ``FitsArray.show``), or write them as a GIF to ``output``.
 
     Display limits come from the first frame, so brightness changes stay visible.
+    ``positions`` gives ``(xs, ys)`` to circle on each frame.
     """
     if len(frames) == 0:
         raise ValueError("no frames to show")
     names = list(titles) if titles is not None else [f"frame {index + 1}" for index in range(len(frames))]
     if len(names) != len(frames):
         raise ValueError("give one title per frame")
+    if positions is not None and len(positions) != len(frames):
+        raise ValueError("give one set of positions per frame")
     from matplotlib.animation import FuncAnimation, PillowWriter
 
     if output is None:
@@ -125,10 +129,17 @@ def animate(frames: Sequence[npt.ArrayLike], titles: Sequence[str] | None = None
         FigureCanvasAgg(figure)
         ax = figure.add_subplot()
     image = draw(ax, frames[0], scale, title=names[0])
+    marks = None
+    if positions is not None:
+        marks = ax.scatter([], [], s=80, facecolors="none", edgecolors="tab:red", linewidths=1)
 
     def update(index: int) -> list[Any]:
         image.set_data(np.asarray(frames[index]))
         ax.set_title(names[index], fontsize=9)
+        if marks is not None and positions is not None:
+            xs, ys = positions[index]
+            marks.set_offsets(np.column_stack([np.ravel(xs), np.ravel(ys)]))
+            return [image, marks]
         return [image]
 
     animation = FuncAnimation(figure, update, frames=len(frames), interval=interval, blit=False)

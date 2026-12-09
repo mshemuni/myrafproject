@@ -220,6 +220,29 @@ class Fits:
 
     # ----- operations ---------------------------------------------------
 
+    def hedit(self, keys: str | Sequence[str], values: Any = None, comments: str | Sequence[str] | None = None,
+              delete: bool = False, value_is_key: bool = False) -> Fits:
+        """Return the image with header keywords set, or removed with ``delete=True``, like IRAF ``hedit``.
+
+        ``keys``, ``values`` and ``comments`` are one item or lists of the same
+        length. ``value_is_key=True`` copies the value of the keyword named in
+        ``values``. Keywords describing the stored array (``BITPIX``, ``NAXIS``,
+        ...) are refused. Editing a WCS keyword rebuilds the WCS; ``BUNIT`` sets the unit.
+        """
+        ccd = self._loaded()
+        old = _storage.full_header(ccd)
+        new = _header.hedit(old, keys, values, comments, delete, value_is_key, _storage.STORAGE_KEYWORDS)
+        edited = {key for key in set(old) | set(new)
+                  if (key in old) != (key in new) or (key in new and new[key] != old[key])}
+        wcs = ccd.wcs
+        if any(_storage.is_wcs_keyword(key) for key in edited):
+            wcs = _storage._wcs_from_header(new)
+        result = CCDData(ccd.data.copy(), unit=_storage._unit_from_header(new), meta=new, wcs=wcs,
+                         mask=None if ccd.mask is None else ccd.mask.copy(),
+                         uncertainty=None if ccd.uncertainty is None else ccd.uncertainty.copy())
+        return self._derived(result, "hedit", {"keys": keys, "values": values, "comments": comments,
+                                               "delete": delete, "value_is_key": value_is_key})
+
     def _derived(self, ccd: CCDData, method: str, params: dict[str, Any]) -> Fits:
         """Return a new unsaved ``Fits`` for ``ccd`` with a history entry for ``method``."""
         ccd.meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
@@ -566,7 +589,8 @@ class Fits:
         which never clash with the telescope's own keywords. ``iraf_keys=True``
         writes IRAF's ``JD``, ``HJD`` and ``AIRMASS`` instead (``_timing.IRAF_KEYS``;
         BJD stays ``MY_BJD``), replacing any values already there, as IRAF
-        ``setjd``/``setairmass`` do.
+        ``setjd``/``setairmass`` do. An airmass that is not defined (the target
+        is below the horizon) is not written, with a warning.
         """
         values = self.timing(target, location, time, exposure, west_longitude, airmass, scale)
         ccd = self.ccd()
@@ -575,6 +599,9 @@ class Fits:
         comments = dict(_timing.COMMENTS, airmass=_timing.airmass_comment(airmass, scale))
         for name in ("jd", "hjd", "bjd", "airmass"):
             key = keys[name]
+            if not np.isfinite(getattr(values, name)):  # FITS cannot hold NaN: a target below the horizon
+                logger.warning("%s not written: the %s is not defined", key, name)
+                continue
             if iraf_keys and key in ccd.meta:
                 logger.info("replacing %s = %r with the computed value", key, ccd.meta[key])
             ccd.meta[key] = (getattr(values, name), comments[name])

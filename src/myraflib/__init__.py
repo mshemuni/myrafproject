@@ -1,6 +1,6 @@
 """MYRaf: astronomical image reduction and photometry, built on astropy.
 
-``Fits`` is imported on first use, so ``import myraflib`` stays light (the
+``Fits`` and ``FitsArray`` are imported on first use, so ``import myraflib`` stays light (the
 ``im`` command's tab completion imports it on every key press).
 """
 
@@ -10,8 +10,9 @@ from myraflib._version import RELEASE_NAME, __version__
 
 if TYPE_CHECKING:
     from myraflib.fits import Fits
+    from myraflib.fitsarray import FitsArray
 
-__all__ = ["Fits", "RELEASE_NAME", "__version__", "version_string"]
+__all__ = ["Fits", "FitsArray", "RELEASE_NAME", "__version__", "version_string"]
 
 
 def version_string() -> str:
@@ -24,4 +25,8 @@ def __getattr__(name: str) -> Any:
         from myraflib.fits import Fits
 
         return Fits
+    if name == "FitsArray":
+        from myraflib.fitsarray import FitsArray
+
+        return FitsArray
     raise AttributeError(f"module 'myraflib' has no attribute {name!r}")
