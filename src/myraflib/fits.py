@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.nddata import CCDData
 from astropy.table import QTable
@@ -26,7 +27,7 @@ from myraflib import (
     _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _plotting, _storage,
 )
 from myraflib.errors import FileFormatError
-from myraflib.utils import Fixer
+from myraflib.utils import POSITION_COLUMNS, Fixer
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,25 @@ class Fits:
             assert self._path is not None
             self._ccd = _storage.load(self._path, self._hdu)
         return self._ccd
+
+    def _pixels(self, xs: Any, ys: Any = None) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+        """Return 0-based pixel positions on this image from pixels or sky positions.
+
+        Sky positions (a ``SkyCoord``, or a table with a ``sky`` column and no
+        pixel columns) are placed with this image's WCS; anything else goes to
+        ``Fixer.positions``. Pixel columns win over ``sky``: pass ``table["sky"]``
+        to use the sky positions (needed for positions from another image).
+        """
+        sky = xs if isinstance(xs, SkyCoord) else None
+        columns = getattr(xs, "colnames", None) or []
+        if sky is None and "sky" in columns and not any(x in columns and y in columns for x, y in POSITION_COLUMNS):
+            sky = xs["sky"]
+        if sky is None:
+            return Fixer.positions(xs, ys)
+        if ys is not None:
+            raise ValueError("give sky positions alone, without ys")
+        table = _astrometry.skys_to_pixels(self._loaded(), skys=sky)
+        return np.asarray(table["x"].value, dtype=np.float64), np.asarray(table["y"].value, dtype=np.float64)
 
     def data(self) -> npt.NDArray[Any]:
         """Return the pixels as a read-only array, in the file's own type."""
@@ -393,14 +413,15 @@ class Fits:
         """Return aperture photometry of the stars at ``(xs, ys)`` (0-based pixels), like IRAF ``phot``.
 
         ``xs`` alone may be a table of positions (from ``extract``, ``daofind``,
-        ``coordinate_picker``...) or (x, y) pairs; see ``Fixer.positions``.
+        ``coordinate_picker``...), (x, y) pairs, or sky positions: a ``SkyCoord``
+        or a table with a ``sky`` column (placed with this image's WCS).
 
         Defaults are IRAF's. ``itime`` and ``epadu`` take a number or a header
         keyword (e.g. ``"EXPTIME"``). ``headers`` adds header values as columns
         named ``<KEY>_hea``. ``fwhm_gauss=True`` also fits a 2-D Gaussian per
         star (slow). One row per star and aperture; see ``_photometry.COLUMNS``.
         """
-        x_values, y_values = Fixer.positions(xs, ys)
+        x_values, y_values = self._pixels(xs, ys)
         return _photometry.photometry(
             self._loaded(), x_values, y_values, apertures=apertures, annulus=annulus, dannulus=dannulus, zmag=zmag,
             itime=itime, epadu=epadu, readnoise=readnoise, calgorithm=calgorithm, cbox=cbox,
@@ -447,10 +468,11 @@ class Fits:
         """Show the image (origin bottom left, IRAF zscale), or write it to ``output`` and return the path.
 
         ``sources`` marks positions: a table with ``x_centroid``/``y_centroid``
-        (or ``x``/``y``) columns, such as ``extract()`` returns, or (x, y) pairs.
+        (or ``x``/``y``) columns, such as ``extract()`` returns, (x, y) pairs, or
+        sky positions (a ``SkyCoord`` or a table with a ``sky`` column).
         Writing a file needs no display; a window needs Qt (``myraf[gui]``) or Tk.
         """
-        xs, ys = Fixer.positions(sources) if sources is not None else (None, None)
+        xs, ys = self._pixels(sources) if sources is not None else (None, None)
         return _plotting.show(self.data(), scale=scale, xs=xs, ys=ys, title=self._label, output=output)
 
     def coordinate_picker(self, scale: bool = True) -> QTable:

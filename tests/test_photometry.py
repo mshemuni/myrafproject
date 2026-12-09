@@ -5,13 +5,14 @@ import logging
 import numpy as np
 import pytest
 from astropy import units as u
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.nddata import CCDData
 from astropy.time import Time
 from astropy.wcs import WCS
 
 from myraflib import _photometry as P
-from myraflib.errors import HeaderKeyError, ShapeMismatchError
+from myraflib.errors import HeaderKeyError, NotSolvedError, ShapeMismatchError
 from myraflib.fits import Fits
 
 SKY = 100.0
@@ -359,3 +360,23 @@ def test_fits_photometry_takes_tables(sample: Fits) -> None:
     from_lists = sample.photometry(list(sources["x_centroid"]), list(sources["y_centroid"]))
     assert np.allclose(from_table["flux"].value, from_lists["flux"].value)
     assert len(sample.photometry([(100.0, 200.0), (300.0, 400.0)])) == 2
+
+
+def test_fits_photometry_takes_sky_positions(sample: Fits) -> None:
+    pixels = sample.photometry([(318.6, 322.4), (688.4, 360.3)])
+    sky = sample.pixels_to_skys([318.6, 688.4], [322.4, 360.3])
+    for given in (sky["sky"], sky, SkyCoord(list(sky["sky"]))):
+        table = sample.photometry(given)
+        assert np.allclose(table["x"].value, pixels["x"].value, atol=1e-6)
+        assert np.allclose(table["flux"].value, pixels["flux"].value, rtol=1e-6)
+    tagged = sky.copy()
+    tagged["x"] = [1.0, 2.0] * u.pix  # pixel columns win over sky
+    assert sample.photometry(tagged)["x"].value.tolist() == [1, 2]
+    with pytest.raises(ValueError, match="without ys"):
+        sample.photometry(sky["sky"], [1, 2])
+
+
+def test_sky_positions_need_wcs() -> None:
+    plain = Fits.from_data_header(np.zeros((20, 20)))
+    with pytest.raises(NotSolvedError):
+        plain.photometry(SkyCoord(10, 20, unit="deg"))

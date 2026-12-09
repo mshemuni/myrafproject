@@ -48,6 +48,10 @@ def test_show_to_file(sample: Fits, tmp_path: Path) -> None:
         assert image.size == (800, 800)
     assert sample.show(scale=False, output=tmp_path / "plain.pdf").stat().st_size > 0
     assert sample.show(sources=[(1.0, 2.0), (3.0, 4.0)], output=tmp_path / "pairs.png").exists()
+    sky = sample.pixels_to_skys([10.0], [20.0])
+    with mock.patch.object(P, "show", return_value=None) as drawn:
+        sample.show(sources=sky["sky"])
+    assert drawn.call_args.kwargs["xs"] == pytest.approx([10.0])
 
 
 def test_draw_origin_lower_and_marks(sample: Fits) -> None:
