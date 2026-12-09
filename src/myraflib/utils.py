@@ -71,17 +71,14 @@ class Checker:
 
     @staticmethod
     def resampling(interpolant: str, boundary: str, match_iraf: bool) -> None:
-        """Raise unless ``interpolant`` and ``boundary`` can be used, with or without ``match_iraf``.
+        """Raise ``ValueError`` unless ``interpolant`` and ``boundary`` can be used.
 
-        ``ValueError`` for an unknown name, or an interpolant with no fast
-        equivalent when ``match_iraf`` is False; ``NotImplementedError`` for
-        ``match_iraf=True`` until the IRAF interpolants are written.
+        Every IRAF interpolant works with ``match_iraf=True``; without it, only
+        those with a fast (scipy) equivalent.
         """
         Checker.choice("interpolant", interpolant, INTERPOLANTS)
         Checker.choice("boundary", boundary, BOUNDARIES)
-        if match_iraf:
-            raise NotImplementedError("match_iraf=True needs the IRAF interpolants (_interp.py), not written yet")
-        if interpolant not in FAST_INTERPOLANTS:
+        if not match_iraf and interpolant not in FAST_INTERPOLANTS:
             raise ValueError(
                 f"interpolant={interpolant!r} has no fast equivalent; use one of "
                 f"{', '.join(map(repr, FAST_INTERPOLANTS))}, or match_iraf=True"

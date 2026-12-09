@@ -385,3 +385,34 @@ def test_align_history_and_original_unchanged(sample: Fits) -> None:
         "constant=0.0, match_iraf=False)"
     )
     assert np.array_equal(moved.data(), before) and moved.history() == out.history()[:-1]
+
+
+# ----- shift with match_iraf --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("interpolant", ["linear", "poly3", "poly5", "spline3", "sinc", "lsinc", "drizzle"])
+def test_shift_match_iraf(sample: Fits, interpolant: str) -> None:
+    out = sample.shift(1.25, -0.5, interpolant=interpolant, match_iraf=True)
+    assert out.data().shape == sample.data().shape and out.data().dtype == np.float32
+    assert "match_iraf=True" in out.history()[0]
+
+
+def test_shift_match_iraf_whole_and_nearest_copy_pixels(small: Fits) -> None:
+    whole = small.shift(2, -1, interpolant="poly5", match_iraf=True)
+    assert whole.data().dtype == small.data().dtype
+    assert np.array_equal(whole.data(), small.shift(2, -1).data())
+    nearest = small.shift(1.5, -0.4, interpolant="nearest", match_iraf=True)  # nint: (2, 0)
+    assert np.array_equal(nearest.data(), small.shift(2, 0).data())
+
+
+def test_shift_match_iraf_wcs_mask_and_uncertainty(sip_image: Fits) -> None:
+    out = sip_image.shift(2.25, -7.5, interpolant="poly3", match_iraf=True)
+    _assert_same_sky(sip_image, out, lambda x, y: (x + 2.25, y - 7.5))
+    mask = np.zeros((6, 6), bool)
+    mask[2, 2] = True
+    ccd = CCDData(np.ones((6, 6)), unit="adu", mask=mask, uncertainty=StdDevUncertainty(np.full((6, 6), 0.5)))
+    moved = _geometry.shift(ccd, 1.25, 0, interpolant="poly3", boundary="nearest", match_iraf=True)
+    assert moved.mask[2, 3] and moved.mask.sum() == 1
+    assert np.allclose(moved.uncertainty.array, 0.5, atol=1e-6)
+    with pytest.raises(ValueError, match="out of bounds"):
+        _geometry.shift(ccd, 7.5, 0, match_iraf=True)

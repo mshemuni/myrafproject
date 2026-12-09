@@ -29,7 +29,7 @@ from astropy.wcs.utils import wcs_to_celestial_frame
 from scipy import ndimage
 from scipy.signal import convolve2d
 
-from myraflib import _detection, _matching
+from myraflib import _detection, _interp, _matching
 from myraflib.errors import MatchError, MYRafError
 from myraflib.utils import Checker, Fixer
 
@@ -246,9 +246,36 @@ def bin_image(ccd: CCDData, factor_x: int, factor_y: int, method: str = "average
 
 def shift(ccd: CCDData, x_shift: float, y_shift: float, interpolant: str = "linear",
           boundary: str = "nearest", constant: float = 0.0, match_iraf: bool = False) -> CCDData:
-    """Return ``ccd`` moved by ``(x_shift, y_shift)`` pixels; the size stays the same."""
+    """Return ``ccd`` moved by ``(x_shift, y_shift)`` pixels; the size stays the same.
+
+    With ``match_iraf=True`` the pixels are computed as IRAF ``imshift`` does
+    (see :func:`_interp.imshift`): ``nearest`` and whole-pixel shifts copy
+    pixels, other shifts interpolate in float32 with IRAF's interpolants.
+    """
     Checker.resampling(interpolant, boundary, match_iraf)
+    if match_iraf:
+        return _iraf_shift(ccd, x_shift, y_shift, interpolant, boundary, constant)
     return _resample(ccd, np.eye(2), (x_shift, y_shift), ccd.shape, interpolant, boundary, constant)
+
+
+def _iraf_shift(ccd: CCDData, x_shift: float, y_shift: float, interpolant: str, boundary: str,
+                constant: float) -> CCDData:
+    """``shift`` with IRAF ``imshift``'s pixel values; the mask follows the nearest pixels, the WCS moves."""
+    shape = (int(ccd.shape[0]), int(ccd.shape[1]))
+    whole = _interp.whole_shift(x_shift, y_shift, interpolant, shape)
+    if whole is not None:
+        return _resample(ccd, np.eye(2), whole, shape, "nearest", boundary, constant)
+    data = _interp.imshift(np.asarray(ccd.data), x_shift, y_shift, interpolant, boundary, constant)
+    std = None
+    if ccd.uncertainty is not None:
+        std = _interp.imshift(_std_array(ccd), x_shift, y_shift, interpolant, boundary, 0.0)
+    mask = None
+    if ccd.mask is not None:
+        in_x, in_y = _affine_lookup(np.eye(2), (x_shift, y_shift), shape)
+        rows, cols = np.rint(in_y).astype(np.int64), np.rint(in_x).astype(np.int64)
+        mask = np.asarray(_gather(np.asarray(ccd.mask, bool), rows, cols, boundary, False), dtype=bool)
+    wcs = transform_wcs(ccd.wcs, np.eye(2), (x_shift, y_shift), shape) if ccd.wcs is not None else None
+    return _new_ccd(ccd, data, wcs, mask, std)
 
 
 def rotation_matrix(angle: float) -> Matrix:
@@ -269,6 +296,8 @@ def rotate(ccd: CCDData, angle: float, interpolant: str = "linear", boundary: st
     The output has the same size as the input.
     """
     Checker.resampling(interpolant, boundary, match_iraf)
+    if match_iraf:  # until the geotran path (step 3 of match_iraf) is written
+        raise NotImplementedError("match_iraf=True for rotate needs IRAF's geotran path, not written yet")
     matrix = rotation_matrix(angle)
     height, width = ccd.shape
     centre = np.array([(width - 1) / 2, (height - 1) / 2])
@@ -337,6 +366,8 @@ def align(ccd: CCDData, reference: CCDData, method: str = "stars", interpolant: 
     (or, by stars with an unsolved reference, the image's own WCS moved).
     """
     Checker.resampling(interpolant, boundary, match_iraf)
+    if match_iraf:  # until the geotran path (step 3 of match_iraf) is written
+        raise NotImplementedError("match_iraf=True for align needs IRAF's geotran path, not written yet")
     Checker.choice("method", method, ALIGN_METHODS)
     shape = (int(reference.shape[0]), int(reference.shape[1]))
     own: WCS | None = None

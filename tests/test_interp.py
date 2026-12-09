@@ -220,3 +220,152 @@ def test_nint_rounds_half_away_from_zero() -> None:
     values = np.array([-2.5, -1.5, -0.4, 0.5, 1.5, 2.49], dtype=np.float32)
     assert _interp._nint(values).tolist() == [-3, -2, 0, 1, 2, 2]
     assert _interp._int(np.array([-1.7, 1.7], dtype=np.float32)).tolist() == [-1, 1]
+
+
+# ----- grid evaluation -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("interpolant", ["linear", "poly3", "poly5", "spline3", "lsinc"])
+def test_grid_matches_point_evaluation(interpolant: str) -> None:
+    """IRAF's grid routines compute the same values as the point routines (in their own float32 order)."""
+    block = _random_block(30, 40)
+    surface = _interp.fit(block, interpolant)
+    x = np.linspace(6.2, 33.7, 25, dtype=np.float32)
+    y = np.linspace(7.4, 22.9, 9, dtype=np.float32)
+    grid = _interp._GRID_EVALUATORS[interpolant](surface, x, y)
+    gy, gx = np.meshgrid(y, x, indexing="ij")
+    points = _interp.evaluate(surface, gx, gy)
+    assert grid.shape == (9, 25) and grid.dtype == np.float32
+    if interpolant == "lsinc":
+        assert np.array_equal(grid, points)
+    else:
+        assert np.allclose(grid, points, rtol=0, atol=1e-5 * float(block.max()))
+
+
+def test_grid_drizzle_matches_point_drizzle() -> None:
+    block = _random_block(20, 20)
+    surface = _interp.fit(block, "drizzle")
+    centres_x = np.arange(4, 15, dtype=np.float64) + 0.3
+    centres_y = np.arange(5, 12, dtype=np.float64) - 0.2
+    x_pairs = np.stack([centres_x - 0.5, centres_x + 0.5], axis=1).astype(np.float32)
+    y_pairs = np.stack([centres_y - 0.5, centres_y + 0.5], axis=1).astype(np.float32)
+    grid = _interp._grid_drizzle(surface, x_pairs, y_pairs)
+    gy, gx = np.meshgrid(centres_y, centres_x, indexing="ij")
+    points = _at(surface, gx, gy)
+    assert np.allclose(grid, points, rtol=1e-5)
+
+
+def test_drizzle_x_with_pixfrac() -> None:
+    row = np.array([[10.0, 20.0, 30.0, 40.0]], dtype=np.float32)
+    lo = np.array([1.5, 1.2], dtype=np.float32)
+    hi = np.array([2.5, 3.4], dtype=np.float32)
+    full = _interp._drizzle_x(row, lo, hi, np.float32(1.0), np.float32(-1.0))
+    assert np.allclose(full, [20.0, (0.3 * 10 + 20 + 0.9 * 30) / 2.2], rtol=1e-6)
+    half = _interp._drizzle_x(row, lo, hi, np.float32(0.5), np.float32(-1.0))
+    # Shrunken pixels cover [k - 0.25, k + 0.25]: the first interval holds all of pixel 2; the second
+    # 0.05 of pixel 1, all of 2 and 3. An interval between shrunken pixels gets badval.
+    assert half[0, 0] == 20.0
+    assert np.isclose(half[0, 1], (0.05 * 10 + 0.5 * 20 + 0.5 * 30) / 1.05, rtol=1e-5)
+    gap = _interp._drizzle_x(row, np.array([2.3], np.float32), np.array([2.7], np.float32),
+                             np.float32(0.5), np.float32(-1.0))
+    assert gap[0, 0] == -1.0
+
+
+# ----- imshift ---------------------------------------------------------------------------
+
+
+def test_whole_shift() -> None:
+    shape = (20, 30)
+    assert _interp.whole_shift(2.5, -2.5, "nearest", shape) == (3, -3)  # nint: half away from zero
+    assert _interp.whole_shift(1.49, 0.0, "nearest", shape) == (1, 0)
+    assert _interp.whole_shift(3.0, -4.0, "poly5", shape) == (3, -4)
+    assert _interp.whole_shift(3.0, -4.25, "poly5", shape) is None
+    for x_shift, y_shift in ((31.0, 0.0), (0.0, -21.0)):
+        with pytest.raises(ValueError, match="out of bounds"):
+            _interp.whole_shift(x_shift, y_shift, "linear", shape)
+    with pytest.raises(ValueError, match="whole_shift"):
+        _interp.imshift(np.zeros(shape), 0.5, 0.5, "nearest", "nearest")
+
+
+def test_fp_equal() -> None:
+    assert _interp._fp_equal(2.0, 2.0) and _interp._fp_equal(3.0, 3.0 + 1e-15)
+    assert not _interp._fp_equal(3.0, 3.0 + 1e-12) and not _interp._fp_equal(0.0, 1e-300)
+    assert not _interp._fp_equal(9.999999999999998, 10.0)  # different decimal exponents
+
+
+def test_imshift_moves_a_point_the_right_way() -> None:
+    data = np.zeros((40, 37), dtype=np.float32)  # 40 lines: blocks of 16, 16 and 8
+    data[20, 10] = 1.0
+    out = _interp.imshift(data, 2.25, -1.0 + 0.5, "linear", "constant", 0.0)
+    assert out.shape == data.shape and out.dtype == np.float32
+    assert np.isclose(out.sum(), 1.0)
+    # x: 10 + 2.25 splits 0.75 / 0.25 over columns 12 and 13; y: 20 - 0.5 splits 0.5 / 0.5 over lines 19 and 20.
+    expected = np.zeros_like(data)
+    expected[19:21, 12] = 0.75 * 0.5
+    expected[19:21, 13] = 0.25 * 0.5
+    assert np.allclose(out, expected, atol=1e-7)
+
+
+@pytest.mark.parametrize(("interpolant", "degree"), [
+    ("linear", 1), ("poly3", 3), ("poly5", 5), ("spline3", 1), ("sinc", 0), ("lsinc", 0), ("drizzle", 0),
+])
+@pytest.mark.parametrize("boundary", ["nearest", "reflect"])
+def test_imshift_reproduces_shifted_polynomials(interpolant: str, degree: int, boundary: str) -> None:
+    def surface(x: Array, y: Array) -> Array:
+        u, v = (x - 25) / 15, (y - 20) / 15
+        return 400 + sum(20 / (p + 1) * (u ** p + 0.7 * v ** p) for p in range(1, degree + 1)) + 0 * x
+
+    x, y = _grid(41, 50)
+    x_shift, y_shift = 1.3, -2.6
+    out = _interp.imshift(surface(x, y), x_shift, y_shift, interpolant, boundary)
+    inner = (slice(8, -8), slice(8, -8))  # away from the boundary extension
+    expected = surface(x - x_shift, y - y_shift)
+    assert np.allclose(out[inner], expected[inner], rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("interpolant", ["linear", "spline3"])
+def test_imshift_agrees_with_the_fast_path(interpolant: str) -> None:
+    """IRAF's linear and the scipy one are the same interpolant; spline3 differs only by its end conditions."""
+    from scipy import ndimage
+
+    data = _random_block(60, 50).astype(np.float64)
+    out = _interp.imshift(data, 1.75, -0.4, interpolant, "nearest")
+    fast = ndimage.shift(data, (-0.4, 1.75), order=1 if interpolant == "linear" else 3, mode="nearest")
+    inner = (slice(20, -20), slice(20, -20))
+    tolerance = 1e-4 if interpolant == "linear" else 1e-3
+    assert np.allclose(out[inner], fast[inner], rtol=0, atol=tolerance * float(data.max()))
+
+
+def test_imshift_sinc_follows_a_band_limited_signal() -> None:
+    x, y = _grid(70, 70)
+    signal = np.cos(2 * np.pi * 0.07 * x) * np.cos(2 * np.pi * 0.04 * y)
+    out = _interp.imshift(signal, 0.5, -0.25, "sinc", "reflect")
+    expected = np.cos(2 * np.pi * 0.07 * (x - 0.5)) * np.cos(2 * np.pi * 0.04 * (y + 0.25))
+    inner = (slice(20, -20), slice(20, -20))
+    assert np.allclose(out[inner], expected[inner], rtol=0, atol=2e-3)
+    assert np.array_equal(out, _interp.imshift(signal, 0.5, -0.25, "lsinc", "reflect"))  # imshift: same table
+
+
+def test_imshift_boundaries() -> None:
+    data = _random_block(20, 24)
+    constant = _interp.imshift(data, 3.5, 0.0, "linear", "constant", 7.0)
+    assert np.all(constant[:, :3] == 7.0)  # filled entirely from outside the image
+    wrapped = _interp.imshift(data, 12.5, -7.5, "linear", "wrap")
+    assert np.isclose(wrapped.sum(), data.sum(), rtol=1e-5)  # nothing leaves a wrapped image
+    beyond = _interp.imshift(data, 24.0 + 0.5 - 24.0, 0.0, "linear", "wrap")
+    assert np.allclose(beyond, _interp.imshift(data, 0.5, 0.0, "linear", "wrap"))
+
+
+def test_imshift_drizzle_keeps_flux() -> None:
+    data = _random_block(40, 40)
+    out = _interp.imshift(data, 0.3, 0.6, "drizzle", "nearest")
+    inner = (slice(5, -5), slice(5, -5))
+    assert np.isclose(out[inner].sum(), _interp.imshift(data, 0.3, 0.6, "linear", "nearest")[inner].sum(),
+                      rtol=1e-3)
+
+
+def test_imshift_integer_input() -> None:
+    data = (_random_block(20, 20)).astype(np.uint16)
+    out = _interp.imshift(data, 0.5, 0.5, "poly3", "nearest")
+    assert out.dtype == np.float32
+    assert np.allclose(out, _interp.imshift(data.astype(np.float32), 0.5, 0.5, "poly3", "nearest"))

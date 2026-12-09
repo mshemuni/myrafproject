@@ -289,6 +289,9 @@ class Fits:
         Whole-pixel shifts copy pixels exactly; others interpolate (float32).
         ``boundary`` is ``nearest``, ``constant`` (filled with ``constant``),
         ``reflect`` or ``wrap``. The WCS moves with the pixels.
+        ``match_iraf=True`` computes the pixels exactly as IRAF ``imshift`` does,
+        with any IRAF interpolant (``poly3``, ``poly5``, ``sinc``, ``lsinc``,
+        ``drizzle`` too).
         """
         result = _geometry.shift(self._loaded(), x_shift, y_shift, interpolant, boundary, constant, match_iraf)
         return self._derived(result, "shift", {

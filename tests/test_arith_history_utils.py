@@ -207,8 +207,10 @@ def test_checker_resampling() -> None:
         Checker.resampling("cubic", "nearest", False)
     with pytest.raises(ValueError, match="boundary="):
         Checker.resampling("linear", "edge", False)
-    with pytest.raises(NotImplementedError, match="_interp.py"):
-        Checker.resampling("linear", "nearest", True)
+    for interpolant in ("poly3", "poly5", "sinc", "lsinc", "drizzle"):  # IRAF's own interpolants
+        Checker.resampling(interpolant, "reflect", True)
+    with pytest.raises(ValueError, match="interpolant="):
+        Checker.resampling("cubic", "nearest", True)
     # The fast names are exactly the ones _geometry can resample.
     assert tuple(_geometry._SPLINE_ORDER) == FAST_INTERPOLANTS
 

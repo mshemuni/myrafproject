@@ -10,15 +10,19 @@ Positions follow IRAF: 1-based, ``x`` the column and ``y`` the row of the
 block given to :func:`fit`. ``drizzle`` takes the four corners of each output
 pixel instead of one position. All arithmetic is float32 (IRAF ``real``),
 operation by operation in IRAF's order, so results can agree with IRAF's to
-the last bit. Not yet checked against IRAF output (phase 0); the drivers that
-call these the way ``imshift`` and ``geotran`` do come separately.
+the last bit. Not yet checked against IRAF output (phase 0).
+
+:func:`imshift` calls them the way IRAF ``imshift`` does (blocks of lines,
+margins, boundary extension, grid evaluation); ``geotran`` (``rotate``) comes
+separately.
 
 Vectorised over positions, in chunks to keep memory bounded; loops remain only
 over the few kernel terms, where IRAF's summation order must be kept.
 
 ----------------------------------------------------------------------------
 Ported from IRAF (math/iminterp: msifit.x, msisinit.x, ii_bieval.x,
-ii_spline2d.x, ii_sinctable.x; https://github.com/iraf-community/iraf).
+ii_spline2d.x, ii_sinctable.x, ii_greval.x, ii_eval.x; pkg/images/imgeom/src/
+t_imshift.x; https://github.com/iraf-community/iraf).
 
 Copyright(c) 1986 Association of Universities for Research in Astronomy Inc.
 
@@ -45,12 +49,14 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 from __future__ import annotations
 
+import math
+import sys
 from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
 
-from myraflib.utils import INTERPOLANTS, Checker
+from myraflib.utils import INTERPOLANTS, Checker, Fixer
 
 Array = npt.NDArray[np.float32]
 Index = npt.NDArray[np.int64]
@@ -598,3 +604,334 @@ _EVALUATORS = {
     "nearest": _nearest, "linear": _linear, "poly3": _poly3, "poly5": _poly5, "spline3": _spline3,
     "sinc": _sinc, "lsinc": _lsinc, "drizzle": _drizzle,
 }
+
+
+# ----- grid evaluation (msigrid, ii_greval.x) -------------------------------------------------
+#
+# imshift evaluates on a grid: every output row has the same x positions. IRAF's grid
+# routines interpolate along x for each input row needed, then combine rows along y,
+# with their own arithmetic (e.g. "/ 6." where the point routines use "* (1./6.)").
+
+
+def _grid_index(surface: Surface, rows: Index, nx: Index) -> Index:
+    """0-based flat indices of ``coeff`` at 1-based data ``rows`` x columns ``nx``."""
+    return surface.first_point + (rows[:, None] - 1) * surface.coeff.shape[1] + nx[None, :] - 1
+
+
+def _grid_linear(surface: Surface, x: Array, y: Array) -> Array:
+    nx = _int(x)
+    sx = x - nx.astype(np.float32)
+    tx = _ONE - sx
+    nymin = int(_int(y[:1])[0])
+    rows = np.arange(nymin, int(_int(y[-1:])[0]) + 2)
+    index = _grid_index(surface, rows, nx)
+    work = tx * _take(surface, index) + sx * _take(surface, index + 1)
+    ny = _int(y)
+    sy = (y - ny.astype(np.float32))[:, None]
+    ty = _ONE - sy
+    line = ny - nymin
+    return ty * work[line] + sy * work[line + 1]
+
+
+def _grid_poly3(surface: Surface, x: Array, y: Array) -> Array:
+    nx = _int(x)
+    sx = x - nx.astype(np.float32)
+    sx2m1 = sx * sx - _ONE
+    tx = _ONE - sx
+    tx2m1 = tx * tx - _ONE
+    nymin = int(_int(y[:1])[0]) - 1
+    rows = np.arange(nymin, int(_int(y[-1:])[0]) + 3)
+    index = _grid_index(surface, rows, nx)
+    c_m1, c_0 = _take(surface, index - 1), _take(surface, index)
+    c_1, c_2 = _take(surface, index + 1), _take(surface, index + 2)
+    cd20x = ((c_1 - _TWO * c_0) + c_m1) / F32(6.0)
+    cd21x = ((c_2 - _TWO * c_1) + c_0) / F32(6.0)
+    work = sx * (c_1 + sx2m1 * cd21x) + tx * (c_0 + tx2m1 * cd20x)
+    ny = _int(y)
+    sy = (y - ny.astype(np.float32))[:, None]
+    ty = _ONE - sy
+    sy2m1, ty2m1 = sy * sy - _ONE, ty * ty - _ONE
+    line = ny - nymin
+    w_m1, w_0, w_1, w_2 = work[line - 1], work[line], work[line + 1], work[line + 2]
+    cd20y = ((w_1 - _TWO * w_0) + w_m1) / F32(6.0)
+    cd21y = ((w_2 - _TWO * w_1) + w_0) / F32(6.0)
+    return sy * (w_1 + sy2m1 * cd21y) + ty * (w_0 + ty2m1 * cd20y)
+
+
+def _fourth_grid(a: Array, b: Array, c: Array, d: Array, e: Array) -> Array:
+    """``(a - 4 b + 6 c - 4 d + e) / 120.`` in IRAF's grid order."""
+    return ((((a - F32(4.0) * b) + F32(6.0) * c) - F32(4.0) * d) + e) / F32(120.0)
+
+
+def _grid_poly5(surface: Surface, x: Array, y: Array) -> Array:
+    nx = _int(x)
+    sx = x - nx.astype(np.float32)
+    sx2m1 = sx * sx - _ONE
+    sx2m4 = sx2m1 - _THREE
+    tx = _ONE - sx
+    tx2m1 = tx * tx - _ONE
+    tx2m4 = tx2m1 - _THREE
+    nymin = int(_int(y[:1])[0]) - 2
+    rows = np.arange(nymin, int(_int(y[-1:])[0]) + 4)
+    index = _grid_index(surface, rows, nx)
+    c = {k: _take(surface, index + k) for k in range(-2, 4)}
+    cd20x = ((c[1] - _TWO * c[0]) + c[-1]) / F32(6.0)
+    cd21x = ((c[2] - _TWO * c[1]) + c[0]) / F32(6.0)
+    cd40x = _fourth_grid(c[-2], c[-1], c[0], c[1], c[2])
+    cd41x = _fourth_grid(c[-1], c[0], c[1], c[2], c[3])
+    work = (sx * (c[1] + sx2m1 * (cd21x + sx2m4 * cd41x))
+            + tx * (c[0] + tx2m1 * (cd20x + tx2m4 * cd40x)))
+    ny = _int(y)
+    sy = (y - ny.astype(np.float32))[:, None]
+    sy2m1 = sy * sy - _ONE
+    sy2m4 = sy2m1 - _THREE
+    ty = _ONE - sy
+    ty2m1 = ty * ty - _ONE
+    ty2m4 = ty2m1 - _THREE
+    line = ny - nymin
+    w = {k: work[line + k] for k in range(-2, 4)}
+    cd20y = ((w[1] - _TWO * w[0]) + w[-1]) / F32(6.0)
+    cd21y = ((w[2] - _TWO * w[1]) + w[0]) / F32(6.0)
+    cd40y = _fourth_grid(w[-2], w[-1], w[0], w[1], w[2])
+    cd41y = _fourth_grid(w[-1], w[0], w[1], w[2], w[3])
+    return (sy * (w[1] + sy2m1 * (cd21y + sy2m4 * cd41y))
+            + ty * (w[0] + ty2m1 * (cd20y + ty2m4 * cd40y)))
+
+
+def _grid_spline3(surface: Surface, x: Array, y: Array) -> Array:
+    nx = _int(x)
+    sx = x - nx.astype(np.float32)
+    tx = _ONE - sx
+    sx3, tx3 = (sx * sx) * sx, (tx * tx) * tx
+    bsx = _ONE + sx * (_THREE + sx * (_THREE - _THREE * sx))
+    btx = _ONE + tx * (_THREE + tx * (_THREE - _THREE * tx))
+    nymin = int(_int(y[:1])[0]) - 1
+    rows = np.arange(nymin, int(_int(y[-1:])[0]) + 3)
+    index = _grid_index(surface, rows, nx)
+    work = (((tx3 * _take(surface, index - 1) + btx * _take(surface, index))
+             + bsx * _take(surface, index + 1)) + sx3 * _take(surface, index + 2))
+    ny = _int(y)
+    sy = (y - ny.astype(np.float32))[:, None]
+    ty = _ONE - sy
+    sy3, ty3 = (sy * sy) * sy, (ty * ty) * ty
+    bsy = _ONE + sy * (_THREE + sy * (_THREE - _THREE * sy))
+    bty = _ONE + ty * (_THREE + ty * (_THREE - _THREE * ty))
+    line = ny - nymin
+    return ((ty3 * work[line - 1] + bty * work[line]) + bsy * work[line + 1]) + sy3 * work[line + 2]
+
+
+def _grid_lsinc(surface: Surface, x: Array, y: Array) -> Array:
+    """IRAF ``ii_grlsinc``: the point routine, row by row (each position is independent)."""
+    grid_y, grid_x = np.meshgrid(y, x, indexing="ij")
+    return _lsinc(surface, grid_x.ravel(), grid_y.ravel()).reshape(len(y), len(x))
+
+
+def _segments(lo: Array, hi: Array) -> tuple[Array, Array, Index, Index]:
+    """``(a, b, neara, nearb)`` of IRAF's 1-D drizzle intervals: ends sorted, nearest pixels by ``int(v + 0.5)``."""
+    a, b = np.minimum(lo, hi), np.maximum(lo, hi)
+    return a, b, _int(a + _HALF), _int(b + _HALF)
+
+
+def _drizzle_x(values: Array, lo: Array, hi: Array, pixfrac: np.float32, badval: np.float32) -> Array:
+    """IRAF ``ii_driz1`` / ``ii_driz`` on each row of ``values`` (columns are 1-based pixels)."""
+    xa, xb, neara, nearb = _segments(lo, hi)
+    span = int((nearb - neara).max(initial=0))
+
+    def at(k: Index) -> Array:
+        return values[:, np.clip(k, 1, values.shape[1]) - 1]
+
+    same = neara == nearb
+    if pixfrac >= _ONE:
+        deltaxa = xa - neara.astype(np.float32)
+        deltaxb = xb - nearb.astype(np.float32)
+        first = np.where(same, deltaxb - deltaxa, _HALF - deltaxa).astype(np.float32)
+        accum = first * at(neara)
+        waccum = np.broadcast_to(first, (values.shape[0], len(xa))).astype(np.float32)
+        for m in range(1, span):
+            inner = ~same & (neara + m <= nearb - 1)
+            accum = np.where(inner, accum + at(neara + m), accum)
+            waccum = np.where(inner, waccum + _ONE, waccum)
+        last = deltaxb + _HALF
+        accum = np.where(same, accum, accum + last * at(nearb))
+        waccum = np.where(same, waccum, waccum + last)
+    else:
+        half = pixfrac / _TWO
+        lo_edge = np.maximum(xa, neara.astype(np.float32) - half)
+        first = np.where(same, np.minimum(xb, nearb.astype(np.float32) + half) - lo_edge,
+                         (neara.astype(np.float32) + half) - lo_edge).astype(np.float32)
+        use = first > 0
+        accum = np.where(use, first * at(neara), F32(0.0)).astype(np.float32)
+        waccum = np.broadcast_to(np.where(use, first, F32(0.0)), accum.shape).astype(np.float32)
+        for m in range(1, span):
+            inner = ~same & (neara + m <= nearb - 1)
+            accum = np.where(inner, accum + pixfrac * at(neara + m), accum)
+            waccum = np.where(inner, waccum + pixfrac, waccum)
+        last = np.minimum(xb, nearb.astype(np.float32) + half) - (nearb.astype(np.float32) - half)
+        add = ~same & (last > 0)
+        accum = np.where(add, accum + last * at(nearb), accum)
+        waccum = np.where(add, waccum + last, waccum)
+    with np.errstate(divide="ignore", invalid="ignore"):  # empty intervals take badval
+        return np.where(waccum == 0, badval, accum / waccum).astype(np.float32)
+
+
+def _grid_drizzle(surface: Surface, x: Array, y: Array) -> Array:
+    """IRAF ``ii_grdriz``: ``x`` and ``y`` are (start, stop) pairs, shape (n, 2)."""
+    xfrac, yfrac = F32(surface.pixfrac[0]), F32(surface.pixfrac[1])
+    badval = F32(surface.badval)
+    nylmin = int(_int(np.minimum(y[:1, 0], y[:1, 1]) + _HALF)[0])
+    nylmax = int(_int(np.maximum(y[-1:, 0], y[-1:, 1]) + _HALF)[0])
+    rows = np.arange(nylmin, nylmax + 1)
+    columns = np.arange(1, surface.coeff.shape[1] + 1)
+    data = _take(surface, _grid_index(surface, rows, columns))
+    work = _drizzle_x(data, x[:, 0], x[:, 1], xfrac, badval)  # (rows, output columns)
+    ya, yb, neara, nearb = _segments(y[:, 0], y[:, 1])
+    half = yfrac / _TWO
+
+    def at(k: Index) -> Array:
+        return work[np.clip(k - nylmin, 0, len(rows) - 1)]
+
+    same = (neara == nearb)[:, None]
+    near_a, near_b = neara.astype(np.float32)[:, None], nearb.astype(np.float32)[:, None]
+    ya, yb = ya[:, None], yb[:, None]
+    first = np.where(same, np.minimum(yb, near_b + half) - np.maximum(ya, near_a - half),
+                     (near_a + half) - np.maximum(ya, near_a - half)).astype(np.float32)
+    use = first > 0
+    accum = np.where(use, first * at(neara), F32(0.0)).astype(np.float32)
+    waccum = np.broadcast_to(np.where(use, first, F32(0.0)), accum.shape).astype(np.float32)
+    for m in range(1, int((nearb - neara).max(initial=0))):
+        inner = ~same & (neara + m <= nearb - 1)[:, None]
+        accum = np.where(inner, accum + yfrac * at(neara + m), accum)
+        waccum = np.where(inner, waccum + yfrac, waccum)
+    last = np.minimum(yb, near_b + half) - (near_b - half)
+    add = ~same & (last > 0)
+    accum = np.where(add, accum + last * at(nearb), accum)
+    waccum = np.where(add, waccum + last, waccum)
+    with np.errstate(divide="ignore", invalid="ignore"):  # empty intervals give 0
+        return np.where(waccum <= 0, F32(0.0), accum / waccum).astype(np.float32)
+
+
+_GRID_EVALUATORS = {
+    "linear": _grid_linear, "poly3": _grid_poly3, "poly5": _grid_poly5, "spline3": _grid_spline3,
+    "lsinc": _grid_lsinc, "drizzle": _grid_drizzle,
+}
+
+
+# ----- imshift (pkg/images/imgeom/src/t_imshift.x) -------------------------------------------------
+
+_NYOUT = 16  # output lines computed per block
+_NMARGIN = 3  # input margin around a block
+_NMARGIN_SPLINE3 = 16
+
+
+def _fp_equal(a: float, b: float) -> bool:
+    """IRAF ``fp_equald``: equal, or equal to 32 epsilons after normalising to 1 <= |v| < 10."""
+    if a == b:
+        return True
+    if a == 0 or b == 0:
+        return False
+    ea, eb = math.floor(math.log10(abs(a))), math.floor(math.log10(abs(b)))
+    if ea != eb:
+        return False
+    return 1.0 + abs(a / 10.0 ** ea - b / 10.0 ** eb) <= 1.0 + 32 * sys.float_info.epsilon
+
+
+def _nint_double(value: float) -> int:
+    return int(math.copysign(math.floor(abs(value) + 0.5), value))
+
+
+def _check_shift(x_shift: float, y_shift: float, shape: tuple[int, ...]) -> None:
+    nlines, ncols = shape
+    if not -ncols <= x_shift <= ncols:
+        raise ValueError(f"x shift {x_shift} is out of bounds (the image is {ncols} columns wide)")
+    if not -nlines <= y_shift <= nlines:
+        raise ValueError(f"y shift {y_shift} is out of bounds (the image is {nlines} lines high)")
+
+
+def whole_shift(x_shift: float, y_shift: float, interpolant: str, shape: tuple[int, ...]) -> tuple[int, int] | None:
+    """Return the whole-pixel shift IRAF ``imshift`` copies pixels with, or None if it interpolates.
+
+    ``nearest`` always copies, shifted by the nearest whole pixels; other
+    interpolants copy when both shifts are whole numbers.
+    """
+    _check_shift(x_shift, y_shift, shape)
+    if interpolant == "nearest":
+        return _nint_double(x_shift), _nint_double(y_shift)
+    if _fp_equal(x_shift, float(int(x_shift))) and _fp_equal(y_shift, float(int(y_shift))):
+        return int(x_shift), int(y_shift)
+    return None
+
+
+def _subraster(data: Array, col1: int, col2: int, line1: int, line2: int, boundary: str,
+               constant: float) -> Array:
+    """IRAF ``imgs2r`` with boundary extension: 1-based inclusive columns and lines, float32."""
+    nlines, ncols = data.shape
+    rows = np.arange(line1 - 1, line2)
+    cols = np.arange(col1 - 1, col2)
+    block = data[Fixer.boundary_index(rows, nlines, boundary)[:, None],
+                 Fixer.boundary_index(cols, ncols, boundary)[None, :]].astype(np.float32)
+    if boundary == "constant":
+        outside = ((rows < 0) | (rows >= nlines))[:, None] | ((cols < 0) | (cols >= ncols))[None, :]
+        block[outside] = F32(constant)
+    return block
+
+
+def imshift(data: npt.ArrayLike, x_shift: float, y_shift: float, interpolant: str, boundary: str,
+            constant: float = 0.0) -> Array:
+    """Return ``data`` moved by a fractional shift exactly as IRAF ``imshift`` does (``ish_gshiftxy``).
+
+    Output lines are made in blocks of 16; each block's input lines and
+    columns, with a margin and the boundary extension, are fitted and then
+    evaluated on the shifted grid. ``sinc`` and ``lsinc`` use a one-entry
+    sinc table for the shift's fraction. Whole-pixel shifts (see
+    :func:`whole_shift`) are copies and do not come here. Returns float32.
+    """
+    image = np.asarray(data)
+    nlines, ncols = image.shape
+    _check_shift(x_shift, y_shift, image.shape)
+    if interpolant == "nearest":
+        raise ValueError("imshift copies pixels for nearest; use whole_shift")
+    if boundary == "wrap":
+        xshft, yshft = math.fmod(x_shift, float(ncols)), math.fmod(y_shift, float(nlines))
+    else:
+        xshft, yshft = float(x_shift), float(y_shift)
+    dx = abs(xshft - int(xshft))
+    deltax = 0.0 if _fp_equal(dx, 0.0) else (1.0 - dx if xshft > 0 else dx)
+    dy = abs(yshft - int(yshft))
+    deltay = 0.0 if _fp_equal(dy, 0.0) else (1.0 - dy if yshft > 0 else dy)
+
+    if interpolant in ("sinc", "lsinc"):
+        kind, margin = "lsinc", NSINC
+        table_shift = (float(F32(deltax - _nint_double(deltax))), float(F32(deltay - _nint_double(deltay))))
+    else:
+        kind, margin = interpolant, _NMARGIN_SPLINE3 if interpolant == "spline3" else _NMARGIN
+        table_shift = None
+    deltax += margin
+    deltay += margin
+    columns = np.arange(1, ncols + 1, dtype=np.float64)
+    lines = np.arange(1, _NYOUT + 1, dtype=np.float64)
+    if kind == "drizzle":
+        x = np.stack([columns + deltax - 0.5, columns + deltax + 0.5], axis=1).astype(np.float32)
+        y = np.stack([lines + deltay - 0.5, lines + deltay + 0.5], axis=1).astype(np.float32)
+    else:
+        x = (columns + deltax).astype(np.float32)
+        y = (lines + deltay).astype(np.float32)
+
+    cx = 1.0 - margin - xshft
+    cin1 = int(cx) - 1 if cx <= 0 and dx != 0 else int(cx)
+    cin2 = int(ncols - xshft + margin + 1)
+    out = np.empty((nlines, ncols), dtype=np.float32)
+    grid = _GRID_EVALUATORS[kind]
+    for lout1 in range(1, nlines + 1, _NYOUT):
+        lout2 = min(lout1 + _NYOUT - 1, nlines)
+        nyout = lout2 - lout1 + 1
+        ly = lout1 - margin - yshft
+        lin1 = int(ly) - 1 if ly <= 0 and dy != 0 else int(ly)
+        lin2 = int(lout2 - yshft + margin + 1)
+        block = _subraster(image, cin1, cin2, lin1, lin2, boundary, constant)
+        if kind == "lsinc":
+            surface = fit(block, "lsinc", nincr=1, shift=table_shift)
+        else:
+            surface = fit(block, kind)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out[lout1 - 1:lout2] = grid(surface, x, y[:nyout])
+    return out
