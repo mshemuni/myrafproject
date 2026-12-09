@@ -1,7 +1,7 @@
 name: release
 
 # Publishes to PyPI when a version tag (e.g. v4.0.0a1) is pushed, after the
-# wheel has been built and install-checked on Linux, Windows and macOS.
+# wheel has been built and install-checked on Linux and Windows (macOS later).
 # Uses PyPI trusted publishing: no API token is stored in the repository.
 on:
   push:
