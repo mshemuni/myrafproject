@@ -1,6 +1,5 @@
 """Photometry (IRAF phot style) and the tracking prediction step."""
 
-import logging
 
 import numpy as np
 import pytest
@@ -237,23 +236,6 @@ def test_fwhm_without_signal() -> None:
 
 
 # ----- time -----------------------------------------------------------------------------
-
-
-def test_mid_time_rules(caplog: pytest.LogCaptureFixture) -> None:
-    assert P.mid_time(fits.Header({"DATE-AVG": "2020-01-01T00:00:10", "DATE-OBS": "2019-01-01"}), 100).isot \
-        == "2020-01-01T00:00:10.000"
-    assert P.mid_time(fits.Header({"DATE-OBS": "2020-01-01T00:00:00"}), 20).isot == "2020-01-01T00:00:10.000"
-    assert P.mid_time(fits.Header({"DATE-OBS": "2020-01-01", "TIME-OBS": "01:00:00"}), 0).isot \
-        == "2020-01-01T01:00:00.000"
-    assert P.mid_time(fits.Header({"DATE-OBS": "2020-01-01", "UT": "02:00:00"}), None).isot \
-        == "2020-01-01T02:00:00.000"
-    assert P.mid_time(fits.Header({"DATE-OBS": "2020-01-01T00:00:00", "TIMESYS": "TT"}), 0).scale == "tt"
-    assert P.mid_time(fits.Header({"DATE-OBS": "2020-01-01T00:00:00", "TIMESYS": "XYZ"}), 0).scale == "utc"
-    assert P.mid_time(fits.Header({"OBJECT": "x"}), 1) is None
-    assert P.mid_time(None, 1) is None
-    with caplog.at_level(logging.WARNING, logger="myraflib._photometry"):
-        assert P.mid_time(fits.Header({"DATE-OBS": "yesterday"}), 1) is None
-    assert "cannot be read" in caplog.text
 
 
 def test_datetime_column() -> None:

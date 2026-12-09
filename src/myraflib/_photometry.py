@@ -34,6 +34,7 @@ from astropy.time import Time
 from astropy.wcs import WCS
 from photutils.aperture import CircularAnnulus, CircularAperture
 
+from myraflib import _timing
 from myraflib._version import __version__
 from myraflib.errors import HeaderKeyError
 from myraflib.utils import Checker, Fixer
@@ -82,37 +83,6 @@ def header_number(header: fits.Header | None, value: float | str, name: str) -> 
         return float(header[value])  # type: ignore[index]
     except (KeyError, TypeError, ValueError) as exc:
         raise HeaderKeyError(f"{name}: header keyword {value!r} is missing or not a number") from exc
-
-
-def mid_time(header: fits.Header | None, exposure: float | None) -> Time | None:
-    """Return the mid-exposure time, or ``None`` if the header has no date.
-
-    ``DATE-AVG`` if present; else ``DATE-OBS`` plus half the exposure. A
-    date-only ``DATE-OBS`` takes its time from ``TIME-OBS`` or ``UT``. The time
-    scale comes from ``TIMESYS``, else UTC.
-    """
-    if not header:
-        return None
-    scale = str(header.get("TIMESYS", "utc")).strip().lower()
-    if scale not in Time.SCALES:
-        scale = "utc"
-    try:
-        if "DATE-AVG" in header:
-            return Time(str(header["DATE-AVG"]).strip(), scale=scale)
-        if "DATE-OBS" not in header:
-            return None
-        start = str(header["DATE-OBS"]).strip()
-        if "T" not in start:
-            clock = header.get("TIME-OBS", header.get("UT"))
-            if clock:
-                start = f"{start}T{str(clock).strip()}"
-        moment = Time(start, scale=scale)
-    except ValueError:
-        logger.warning("the header's observation date cannot be read; datetime is left empty")
-        return None
-    if exposure:
-        moment = moment + exposure / 2 * u.s
-    return moment
 
 
 def _box(shape: tuple[int, ...], x: float, y: float, half: int) -> tuple[slice, slice, bool]:
@@ -395,7 +365,7 @@ def photometry(
 
     data = np.asarray(ccd.data, dtype=np.float64)
     mask = None if ccd.mask is None else np.asarray(ccd.mask, dtype=bool)
-    moment = mid_time(header, exposure)
+    moment = _timing.mid_time(header, exposure)
     rows: list[dict[str, Any]] = []
     for index, (x, y) in enumerate(zip(x_list, y_list, strict=True)):
         cx, cy, cier = centre(data, mask, x, y, calgorithm, cbox)

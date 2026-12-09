@@ -24,7 +24,7 @@ from astropy.table import QTable
 from photutils.background import Background2D
 
 from myraflib import (
-    _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _plotting, _storage,
+    _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _plotting, _storage, _timing,
 )
 from myraflib.errors import FileFormatError
 from myraflib.utils import POSITION_COLUMNS, Fixer
@@ -478,3 +478,51 @@ class Fits:
     def coordinate_picker(self, scale: bool = True) -> QTable:
         """Show the image and return the points clicked on it, as a table of ``x, y`` (0-based pixels)."""
         return _plotting.coordinate_picker(self.data(), scale=scale, title=self._label)
+
+    # ----- timing -------------------------------------------------------
+
+    def shift_time(self, amount: Any, unit: str | None = None, key: str = "DATE-OBS",
+                   output_key: str = _timing.KEYS["time"]) -> Fits:
+        """Return the image with header ``key`` moved by ``amount`` written to ``output_key``.
+
+        ``amount`` is a time ``Quantity`` (``30 * u.min``) or a number in
+        ``unit``: an astropy time unit name (seconds when ``None``), or
+        ``"month"``/``"year"`` for whole calendar steps. Give ``output_key=key``
+        to replace the time.
+        """
+        ccd = self.ccd()
+        ccd.meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
+        moment = _timing.shift_time(_timing.header_time(ccd.meta, key), amount, unit)
+        ccd.meta[output_key] = (moment.isot, _timing.COMMENTS["time"])
+        return self._derived(ccd, "shift_time", {"amount": amount, "unit": unit, "key": key,
+                                                 "output_key": output_key})
+
+    def timing(self, target: Any = None, location: Any = None, time: str = "mid",
+               exposure: float | str | None = "EXPTIME") -> _timing.Timing:
+        """Return JD (UTC), HJD (UTC), BJD (TDB), airmass and altitude of the observation.
+
+        ``target``: a ``SkyCoord``, a header keyword, a position string or an
+        object name (looked up online); ``None`` reads RA/DEC or OBJECT from the
+        header. ``location``: an ``EarthLocation``, ``(lat, lon, height_m)``, a
+        header keyword or an astropy site name; ``None`` reads OBSGEO/SITELAT
+        keywords. ``time="mid"`` uses mid-exposure (``exposure`` in seconds or a
+        header keyword), otherwise the header keyword named by ``time``.
+        """
+        header = self.pure_header()
+        moment = _timing.observation_time(header, time, exposure)
+        return _timing.timing(moment, _timing.resolve_target(target, header),
+                              _timing.resolve_location(location, header))
+
+    def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
+                   exposure: float | str | None = "EXPTIME") -> Fits:
+        """Return the image with JD, HJD, BJD and airmass written to the header (see ``timing``).
+
+        Keys: ``MY_JD``, ``MY_HJD``, ``MY_BJD``, ``MY_ARMSS`` (``_timing.KEYS``).
+        """
+        values = self.timing(target, location, time, exposure)
+        ccd = self.ccd()
+        ccd.meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
+        for name in ("jd", "hjd", "bjd", "airmass"):
+            ccd.meta[_timing.KEYS[name]] = (getattr(values, name), _timing.COMMENTS[name])
+        return self._derived(ccd, "set_timing", {"target": target, "location": location, "time": time,
+                                                 "exposure": exposure})
