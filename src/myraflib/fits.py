@@ -524,31 +524,33 @@ class Fits:
                                                  "output_key": output_key})
 
     def timing(self, target: Any = None, location: Any = None, time: str = "mid",
-               exposure: float | str | None = "EXPTIME") -> _timing.Timing:
+               exposure: float | str | None = "EXPTIME", west_longitude: bool = False) -> _timing.Timing:
         """Return JD (UTC), HJD (UTC), BJD (TDB), airmass and altitude of the observation.
 
         ``target``: a ``SkyCoord``, a header keyword, a position string or an
         object name (looked up online); ``None`` reads RA/DEC or OBJECT from the
         header. ``location``: an ``EarthLocation``, ``(lat, lon, height_m)``, a
         header keyword or an astropy site name; ``None`` reads OBSGEO/SITELAT
-        keywords. ``time="mid"`` uses mid-exposure (``exposure`` in seconds or a
+        keywords, east-positive (``west_longitude=True`` reads ``SITELONG`` and
+        ``LONG-OBS`` as west-positive, as DSS and IRAF-style headers write
+        them). ``time="mid"`` uses mid-exposure (``exposure`` in seconds or a
         header keyword), otherwise the header keyword named by ``time``.
         """
         header = self.pure_header()
         moment = _timing.observation_time(header, time, exposure)
         return _timing.timing(moment, _timing.resolve_target(target, header),
-                              _timing.resolve_location(location, header))
+                              _timing.resolve_location(location, header, west_longitude))
 
     def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
-                   exposure: float | str | None = "EXPTIME") -> Fits:
+                   exposure: float | str | None = "EXPTIME", west_longitude: bool = False) -> Fits:
         """Return the image with JD, HJD, BJD and airmass written to the header (see ``timing``).
 
         Keys: ``MY_JD``, ``MY_HJD``, ``MY_BJD``, ``MY_ARMSS`` (``_timing.KEYS``).
         """
-        values = self.timing(target, location, time, exposure)
+        values = self.timing(target, location, time, exposure, west_longitude)
         ccd = self.ccd()
         ccd.meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
         for name in ("jd", "hjd", "bjd", "airmass"):
             ccd.meta[_timing.KEYS[name]] = (getattr(values, name), _timing.COMMENTS[name])
         return self._derived(ccd, "set_timing", {"target": target, "location": location, "time": time,
-                                                 "exposure": exposure})
+                                                 "exposure": exposure, "west_longitude": west_longitude})

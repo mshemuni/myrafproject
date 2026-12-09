@@ -179,41 +179,49 @@ def resolve_target(target: Any, header: fits.Header | None = None) -> SkyCoord:
         raise CoordinateError(f"cannot find the target {text!r}: {exc}") from exc
 
 
-def location_from_header(header: fits.Header) -> EarthLocation | None:
+def location_from_header(header: fits.Header, west_longitude: bool = False) -> EarthLocation | None:
     """Return the observatory's place from the header, or ``None``.
 
     Reads ``OBSGEO-X/Y/Z`` (metres), ``OBSGEO-B/L/H``, ``SITELAT``/``SITELONG``
-    (+``SITEELEV``) or ``LAT-OBS``/``LONG-OBS`` (+``ALT-OBS``); longitudes east-positive.
+    (+``SITEELEV``) or ``LAT-OBS``/``LONG-OBS`` (+``ALT-OBS``). Longitudes are
+    east-positive; ``west_longitude=True`` reads ``SITELONG`` and ``LONG-OBS``
+    as west-positive. ``SITELONG`` has no standard sign: DSS and IRAF-style
+    headers write it west-positive, most capture software east-positive, and
+    the value cannot tell which. ``OBSGEO-L`` is east-positive by the FITS
+    standard and never flipped.
     """
     if all(key in header for key in ("OBSGEO-X", "OBSGEO-Y", "OBSGEO-Z")):
         return EarthLocation.from_geocentric(header["OBSGEO-X"], header["OBSGEO-Y"], header["OBSGEO-Z"], unit=u.m)
     for lat_key, lon_key, height_key in (("OBSGEO-B", "OBSGEO-L", "OBSGEO-H"), ("SITELAT", "SITELONG", "SITEELEV"),
                                          ("LAT-OBS", "LONG-OBS", "ALT-OBS")):
         if lat_key in header and lon_key in header:
-            return _location(header[lat_key], header[lon_key], header.get(height_key, 0.0))
+            west = west_longitude and lon_key != "OBSGEO-L"
+            return _location(header[lat_key], header[lon_key], header.get(height_key, 0.0), west)
     return None
 
 
-def _location(lat: Any, lon: Any, height: Any) -> EarthLocation:
-    from astropy.coordinates import Latitude, Longitude
+def _location(lat: Any, lon: Any, height: Any, west: bool = False) -> EarthLocation:
+    from astropy.coordinates import Angle, Latitude, Longitude
 
-    return EarthLocation.from_geodetic(Longitude(lon, unit=u.deg, wrap_angle=180 * u.deg),
+    east = -Angle(lon, unit=u.deg) if west else Angle(lon, unit=u.deg)
+    return EarthLocation.from_geodetic(Longitude(east, wrap_angle=180 * u.deg),
                                        Latitude(lat, unit=u.deg), float(height) * u.m)
 
 
-def resolve_location(location: Any, header: fits.Header | None = None) -> EarthLocation:
+def resolve_location(location: Any, header: fits.Header | None = None, west_longitude: bool = False) -> EarthLocation:
     """Return the observatory's place.
 
     ``location``: an ``EarthLocation``; ``(lat, lon, height_m)`` in degrees;
     a header keyword holding an observatory name; or an observatory name: one
     of the user's (``config.add_observatory``) or any astropy site. ``None``
-    reads the header (see :func:`location_from_header`).
+    reads the header (see :func:`location_from_header`; ``west_longitude``
+    applies there only).
     """
     header = header if header is not None else fits.Header()
     if isinstance(location, EarthLocation):
         return location
     if location is None:
-        found = location_from_header(header)
+        found = location_from_header(header, west_longitude)
         if found is None:
             raise HeaderKeyError("no observatory given and the header has no OBSGEO/SITELAT/LAT-OBS keywords")
         return found

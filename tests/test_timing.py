@@ -141,6 +141,30 @@ def test_location_from_header(header: dict[str, Any]) -> None:
     assert place.height.to_value(u.m) == pytest.approx(2396, abs=1e-3)
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        {"SITELAT": -31.277, "SITELONG": 210.934},  # sample.fits (DSS): Siding Spring, west-positive
+        {"SITELAT": -31.277, "SITELONG": "-149:03:57.6"},
+        {"LAT-OBS": -31.277, "LONG-OBS": 210.934},
+    ],
+)
+def test_location_from_header_west_longitude(header: dict[str, Any]) -> None:
+    place = T.location_from_header(fits.Header(header), west_longitude=True)
+    assert place is not None and place.lon.deg == pytest.approx(149.066, abs=1e-6)
+    default = T.location_from_header(fits.Header(header))
+    assert default is not None and default.lon.deg == pytest.approx(-149.066, abs=1e-6)
+
+
+def test_west_longitude_leaves_obsgeo_alone() -> None:
+    header = fits.Header({"OBSGEO-B": 28.76, "OBSGEO-L": -17.88, "SITELAT": 0.0, "SITELONG": 17.88})
+    place = T.location_from_header(header, west_longitude=True)  # OBSGEO-L comes first: FITS says east
+    assert place is not None and place.lon.deg == pytest.approx(-17.88)
+    assert T.resolve_location(None, fits.Header({"SITELAT": 28.76, "SITELONG": 17.88}),
+                              west_longitude=True).lon.deg == pytest.approx(-17.88)
+    assert T.resolve_location((28.76, -17.88, 2396), west_longitude=True).lon.deg == pytest.approx(-17.88)
+
+
 def test_resolve_location() -> None:
     assert T.resolve_location(LA_PALMA) is LA_PALMA
     assert T.resolve_location((28.76, -17.88, 2396)).lon.deg == pytest.approx(-17.88)
@@ -215,5 +239,14 @@ def test_fits_timing_and_set_timing() -> None:
     assert written["MY_ARMSS"] == pytest.approx(expected.airmass)
     assert written.comments["MY_BJD"].startswith("BJD (TDB)")
     assert image.set_timing().history()[0].startswith("set_timing(target=None, location=None, time='mid'")
+    west = _observed()
+    header = west.pure_header()
+    for key in ("OBSGEO-B", "OBSGEO-L", "OBSGEO-H"):
+        del header[key]
+    header.update({"SITELAT": 28.76, "SITELONG": 17.88, "SITEELEV": 2396})
+    west = Fits.from_data_header(west.data(), header)
+    assert west.timing(west_longitude=True).airmass == pytest.approx(expected.airmass)
+    assert west.timing().airmass != pytest.approx(expected.airmass)  # read east: a place 35 degrees away
+    assert "west_longitude=True" in west.set_timing(west_longitude=True).history()[0]
     start = image.timing(target=ORION, location=LA_PALMA, time="DATE-OBS")
     assert (values.jd - start.jd) * 86400 == pytest.approx(30, abs=1e-3)
