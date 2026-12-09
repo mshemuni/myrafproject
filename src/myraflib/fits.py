@@ -22,7 +22,7 @@ from astropy.nddata import CCDData
 from astropy.table import QTable
 from photutils.background import Background2D
 
-from myraflib import _arith, _calibration, _detection, _geometry, _header, _photometry, _storage
+from myraflib import _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _storage
 from myraflib.errors import FileFormatError
 
 logger = logging.getLogger(__name__)
@@ -399,3 +399,32 @@ class Fits:
             itime=itime, epadu=epadu, readnoise=readnoise, calgorithm=calgorithm, cbox=cbox,
             salgorithm=salgorithm, headers=headers, fwhm_gauss=fwhm_gauss, file=self._label,
         )
+
+    # ----- astrometry ---------------------------------------------------
+
+    def pixels_to_skys(self, xs: npt.ArrayLike, ys: npt.ArrayLike) -> QTable:
+        """Return ``image, x, y, sky`` for 0-based pixel positions, using the image's WCS."""
+        return _astrometry.pixels_to_skys(self._loaded(), xs, ys, self._label)
+
+    def skys_to_pixels(self, skys: Any = None, ra: Any = None, dec: Any = None) -> QTable:
+        """Return ``image, x, y, sky`` (0-based pixels) for sky positions.
+
+        Give ``skys`` (``SkyCoord``, or strings such as ``"05:41:00 -02:27:00"``)
+        or ``ra`` and ``dec`` (degrees, or sexagesimal strings: RA in hours).
+        """
+        return _astrometry.skys_to_pixels(self._loaded(), skys, ra, dec, self._label)
+
+    def map_to_sky(self) -> QTable:
+        """Return the Simbad objects inside the image: ``image, name, x, y, sky`` (needs a network)."""
+        return _astrometry.map_to_sky(self._loaded(), self._label)
+
+    def solve_field(self, api_key: str | None = None, timeout: int = 120, force_image_upload: bool = False) -> Fits:
+        """Return the image with a WCS from astrometry.net (needs a network and an API key).
+
+        Uploads only the clean sources found by MYRaf (or the bzip2-compressed
+        image when there are fewer than 10, or with ``force_image_upload``) and
+        downloads only the WCS. The API key is never written to the history.
+        """
+        result, uploaded = _astrometry.solve_field(self._loaded(), api_key, timeout, force_image_upload)
+        logger.info("%s solved from the uploaded %s", self._label, uploaded)
+        return self._derived(result, "solve_field", {"timeout": timeout, "force_image_upload": force_image_upload})

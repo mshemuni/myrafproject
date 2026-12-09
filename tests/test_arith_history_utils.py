@@ -177,6 +177,11 @@ def test_checker() -> None:
     Checker.shape((2, 3), (2, 3))
     with pytest.raises(ShapeMismatchError):
         Checker.shape((2, 3), (3, 2))
+    Checker.number("1.5e3")
+    Checker.number(7)
+    for bad in ("05:41:00", None, "abc"):
+        with pytest.raises(ValueError):
+            Checker.number(bad)
     Checker.choice("mode", "a", ["a", "b"])
     with pytest.raises(ValueError):
         Checker.choice("mode", "c", ["a", "b"])

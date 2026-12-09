@@ -1,0 +1,235 @@
+"""Astrometry: reading coordinates, pixels <-> sky, Simbad objects, plate solving.
+
+- ``parse_coords`` reads ``SkyCoord``, numbers in degrees and sexagesimal
+  strings (RA in hours, Dec in degrees).
+- ``pixels_to_skys`` / ``skys_to_pixels`` use the image's WCS (0-based pixels).
+- ``map_to_sky`` lists Simbad objects inside the image.
+- ``solve_field`` asks astrometry.net (API key required). It uploads only the
+  brightest clean sources (1-based x/y, as astrometry.net expects) when there
+  are at least :data:`MIN_SOURCES`; otherwise the image, bzip2-compressed. Only
+  the WCS comes back; it is merged into the header.
+
+Network calls go through astroquery, imported when needed.
+"""
+
+from __future__ import annotations
+
+import bz2
+import logging
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+from astropy import units as u
+from astropy.coordinates import SkyCoord
+from astropy.io import fits
+from astropy.nddata import CCDData
+from astropy.table import QTable
+from astropy.wcs import WCS
+
+from myraflib import _detection, _storage
+from myraflib.errors import ApiKeyError, CoordinateError, NotSolvedError, SolveError
+from myraflib.utils import Checker
+
+logger = logging.getLogger(__name__)
+
+MIN_SOURCES = 10
+MAX_UPLOADED_SOURCES = 200
+API_KEY_HELP = "https://nova.astrometry.net/api_help"
+
+type CoordInput = SkyCoord | str | float | int | Sequence[Any] | npt.NDArray[Any]
+
+
+# ----- coordinates ------------------------------------------------------------------
+
+
+def parse_coords(skys: CoordInput | None = None, ra: CoordInput | None = None,
+                 dec: CoordInput | None = None) -> SkyCoord:
+    """Return ``SkyCoord`` (ICRS) for ``skys`` or for ``ra`` and ``dec``.
+
+    ``skys``: a ``SkyCoord`` (one or many), a list of them, or strings holding
+    both values (``"05:41:00 -02:27:00"``, ``"85.25 -2.45"``).
+    ``ra``/``dec``: numbers in degrees, or strings: plain numbers are degrees,
+    sexagesimal RA is in hours (``"05:41:00"``, ``"5h41m"``), Dec in degrees.
+    """
+    if skys is not None and (ra is not None or dec is not None):
+        raise CoordinateError("give either skys, or ra and dec, not both")
+    try:
+        if skys is not None:
+            return _parse_skys(skys)
+        if ra is None or dec is None:
+            raise CoordinateError("give skys, or both ra and dec")
+        ras, decs = np.atleast_1d(np.asarray(ra, dtype=object)), np.atleast_1d(np.asarray(dec, dtype=object))
+        if ras.shape != decs.shape:
+            raise CoordinateError(f"{len(ras)} RA values but {len(decs)} Dec values")
+        ra_in_degrees = [not isinstance(value, str) or _is_number(value) for value in ras]
+        if any(ra_in_degrees) and not all(ra_in_degrees):
+            raise CoordinateError("RA values mix degrees and sexagesimal")
+        ra_unit = u.deg if all(ra_in_degrees) else u.hourangle
+        values_ra = [float(v) if ra_unit == u.deg else str(v).strip() for v in ras]
+        values_dec = [float(v) if not isinstance(v, str) or _is_number(v) else str(v).strip() for v in decs]
+        return SkyCoord(values_ra, values_dec, unit=(ra_unit, u.deg), frame="icrs")
+    except CoordinateError:
+        raise
+    except (ValueError, TypeError, u.UnitsError) as exc:
+        raise CoordinateError(f"cannot read the coordinates: {exc}") from exc
+
+
+def _is_number(text: str) -> bool:
+    """Return True if ``text`` reads as a number (see ``Checker.number``)."""
+    try:
+        Checker.number(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _parse_skys(skys: CoordInput) -> SkyCoord:
+    if isinstance(skys, SkyCoord):
+        return skys.icrs.reshape(-1) if skys.isscalar else skys.icrs.ravel()
+    items: list[Any] = [skys] if isinstance(skys, str) else list(skys)  # type: ignore[arg-type]
+    if items and all(isinstance(item, SkyCoord) for item in items):
+        return SkyCoord([item.icrs for item in items]).ravel()
+    if not all(isinstance(item, str) for item in items):
+        raise CoordinateError("skys must be SkyCoord or strings like '05:41:00 -02:27:00'")
+    texts = [str(item).strip() for item in items]
+    sexagesimal = [not all(_is_number(part) for part in text.replace(",", " ").split()) for text in texts]
+    if all(sexagesimal):
+        return SkyCoord(texts, unit=(u.hourangle, u.deg), frame="icrs")
+    if not any(sexagesimal):
+        pairs = [[float(part) for part in text.replace(",", " ").split()] for text in texts]
+        if any(len(pair) != 2 for pair in pairs):
+            raise CoordinateError("each sky position needs an RA and a Dec")
+        array = np.array(pairs)
+        return SkyCoord(array[:, 0], array[:, 1], unit=u.deg, frame="icrs")
+    raise CoordinateError("sky positions mix degrees and sexagesimal")
+
+
+def _celestial(ccd: CCDData) -> WCS:
+    if ccd.wcs is None or not ccd.wcs.has_celestial:
+        raise NotSolvedError("the image has no celestial WCS; plate solve it first (solve_field)")
+    return ccd.wcs
+
+
+def pixels_to_skys(ccd: CCDData, xs: npt.ArrayLike, ys: npt.ArrayLike, label: str = "") -> QTable:
+    """Return a table of ``image, x, y, sky`` for 0-based pixel positions."""
+    wcs = _celestial(ccd)
+    x_values = np.atleast_1d(np.asarray(xs, dtype=np.float64))
+    y_values = np.atleast_1d(np.asarray(ys, dtype=np.float64))
+    Checker.shape(x_values.shape, y_values.shape, "ys")
+    sky = wcs.pixel_to_world(x_values, y_values)
+    return _position_table(label, x_values, y_values, SkyCoord(sky).icrs)
+
+
+def skys_to_pixels(ccd: CCDData, skys: CoordInput | None = None, ra: CoordInput | None = None,
+                   dec: CoordInput | None = None, label: str = "") -> QTable:
+    """Return a table of ``image, x, y, sky`` (0-based pixels) for sky positions."""
+    wcs = _celestial(ccd)
+    coords = parse_coords(skys, ra, dec)
+    xs, ys = wcs.world_to_pixel(coords)
+    return _position_table(label, np.atleast_1d(xs), np.atleast_1d(ys), coords)
+
+
+def _position_table(label: str, xs: npt.NDArray[np.float64], ys: npt.NDArray[np.float64],
+                    sky: SkyCoord) -> QTable:
+    table = QTable()
+    table["image"] = np.full(len(xs), label)
+    table["x"] = np.asarray(xs, dtype=np.float64) * u.pix
+    table["y"] = np.asarray(ys, dtype=np.float64) * u.pix
+    table["sky"] = sky
+    return table
+
+
+# ----- Simbad -----------------------------------------------------------------------
+
+
+def map_to_sky(ccd: CCDData, label: str = "") -> QTable:
+    """Return the Simbad objects inside the image: ``image, name, x, y, sky``."""
+    from astroquery.simbad import Simbad
+
+    wcs = _celestial(ccd)
+    height, width = ccd.shape
+    corners = wcs.pixel_to_world(np.array([-0.5, -0.5, width - 0.5, width - 0.5]),
+                                 np.array([-0.5, height - 0.5, height - 0.5, -0.5]))
+    polygon = ", ".join(f"{c.icrs.ra.deg:.6f}, {c.icrs.dec.deg:.6f}" for c in corners)
+    query = ("SELECT main_id, ra, dec FROM basic "
+             f"WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), POLYGON('ICRS', {polygon}))")
+    result = Simbad.query_tap(query)
+    names = [str(name) for name in result["main_id"]] if len(result) else []
+    sky = SkyCoord(np.asarray(result["ra"], dtype=np.float64), np.asarray(result["dec"], dtype=np.float64),
+                   unit=u.deg, frame="icrs") if len(result) else SkyCoord([], [], unit=u.deg, frame="icrs")
+    xs, ys = (np.atleast_1d(v) for v in wcs.world_to_pixel(sky)) if len(result) else (np.array([]), np.array([]))
+    inside = (xs >= -0.5) & (xs < width - 0.5) & (ys >= -0.5) & (ys < height - 0.5)
+    table = _position_table(label, xs[inside], ys[inside], sky[inside])
+    table.add_column(np.asarray(names, dtype=str)[inside] if names else np.array([], dtype=str),
+                     name="name", index=1)
+    return table
+
+
+# ----- plate solving ----------------------------------------------------------------
+
+
+def _client(api_key: str | None) -> Any:
+    if not api_key:
+        raise ApiKeyError(f"an astrometry.net API key is needed: get a free one at {API_KEY_HELP}, "
+                          "then pass api_key= or set it in the settings")
+    from astroquery.astrometry_net import AstrometryNet
+
+    client = AstrometryNet()
+    client.api_key = api_key
+    return client
+
+
+def solve_field(ccd: CCDData, api_key: str | None, timeout: int = 120,
+                force_image_upload: bool = False) -> tuple[CCDData, str]:
+    """Return ``ccd`` with the WCS from astrometry.net, and what was uploaded (``"sources"`` or ``"image"``)."""
+    client = _client(api_key)
+    height, width = ccd.shape
+    sources = None if force_image_upload else _detection.clean_sources(ccd)
+    try:
+        if sources is not None and len(sources) >= MIN_SOURCES:
+            used = sources[:MAX_UPLOADED_SOURCES]
+            uploaded = "sources"
+            logger.info("solving from %d sources", len(used))
+            wcs_header = client.solve_from_source_list(
+                np.asarray(used["x_centroid"]) + 1, np.asarray(used["y_centroid"]) + 1, width, height,
+                solve_timeout=timeout, verbose=False)
+        else:
+            uploaded = "image"
+            logger.info("uploading the image (bzip2): %s", "forced" if force_image_upload else "too few sources")
+            with tempfile.TemporaryDirectory(prefix="myraf-solve-") as folder:
+                path = Path(folder) / "image.fits.bz2"
+                path.write_bytes(_compressed_fits(ccd))
+                wcs_header = client.solve_from_image(str(path), force_image_upload=True,
+                                                     solve_timeout=timeout, verbose=False)
+    except TimeoutError as exc:
+        raise SolveError(f"astrometry.net did not solve the image within {timeout} s") from exc
+    except (RuntimeError, OSError) as exc:
+        raise SolveError(f"astrometry.net failed: {exc}") from exc
+    if not wcs_header:
+        raise SolveError("astrometry.net could not solve the image")
+    return _with_wcs(ccd, fits.Header(wcs_header)), uploaded
+
+
+def _compressed_fits(ccd: CCDData) -> bytes:
+    """Return the image as a bzip2-compressed FITS file (lossless)."""
+    with tempfile.TemporaryDirectory(prefix="myraf-solve-") as folder:
+        path = Path(folder) / "image.fits"
+        _storage.save(CCDData(np.asarray(ccd.data), unit=ccd.unit, meta=_storage.full_header(ccd)), path)
+        return bz2.compress(path.read_bytes(), compresslevel=9)
+
+
+def _with_wcs(ccd: CCDData, wcs_header: fits.Header) -> CCDData:
+    """Return a copy of ``ccd`` whose WCS comes from ``wcs_header``."""
+    wcs = _storage._wcs_from_header(wcs_header)
+    if wcs is None:
+        raise SolveError("astrometry.net returned a header without a usable WCS")
+    wcs.pixel_shape = (ccd.shape[1], ccd.shape[0])
+    meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
+    for keyword in [key for key in meta if _storage._WCS_KEYWORD.match(key) or _storage._DSS_KEYWORD.match(key)]:
+        meta.remove(keyword, ignore_missing=True, remove_all=True)
+    return CCDData(np.asarray(ccd.data), unit=ccd.unit, meta=meta, wcs=wcs, mask=ccd.mask,
+                   uncertainty=ccd.uncertainty)

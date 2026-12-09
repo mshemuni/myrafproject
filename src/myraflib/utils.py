@@ -33,6 +33,14 @@ class Checker:
             raise ShapeMismatchError(f"{what} has shape {tuple(actual)}, expected {tuple(expected)}")
 
     @staticmethod
+    def number(value: object, name: str = "value") -> None:
+        """Raise ``ValueError`` unless ``value`` is a number or a string that reads as one."""
+        try:
+            float(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name}={value!r} is not a number") from exc
+
+    @staticmethod
     def choice(name: str, value: str, choices: Sequence[str]) -> None:
         """Raise ``ValueError`` unless ``value`` is one of ``choices``."""
         if value not in choices:

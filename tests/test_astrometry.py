@@ -1,0 +1,241 @@
+"""Astrometry: coordinates, pixels <-> sky, Simbad and plate solving (network mocked)."""
+
+import bz2
+from typing import Any
+from unittest import mock
+
+import numpy as np
+import pytest
+from astropy import units as u
+from astropy.coordinates import SkyCoord
+from astropy.io import fits
+from astropy.table import Table
+from astropy.wcs import WCS
+
+from myraflib import _astrometry as A
+from myraflib.errors import ApiKeyError, CoordinateError, NotSolvedError, ShapeMismatchError, SolveError
+from myraflib.fits import Fits
+
+
+def _solved_header() -> fits.Header:
+    """An astrometry.net-like WCS answer (TAN-SIP), as astroquery returns it."""
+    header = fits.Header()
+    header["WCSAXES"] = 2
+    header["CTYPE1"], header["CTYPE2"] = "RA---TAN-SIP", "DEC--TAN-SIP"
+    header["CRPIX1"], header["CRPIX2"] = 446.0, 447.0
+    header["CRVAL1"], header["CRVAL2"] = 85.27, -2.46
+    header["CD1_1"], header["CD1_2"], header["CD2_1"], header["CD2_2"] = -4.7e-4, 1e-6, -1e-6, 4.7e-4
+    header["A_ORDER"] = header["B_ORDER"] = 2
+    header["A_2_0"], header["B_0_2"] = 1e-7, -1e-7
+    header["IMAGEW"], header["IMAGEH"] = 891, 893
+    return header
+
+
+@pytest.fixture
+def plain() -> Fits:
+    """sample.fits without any WCS."""
+    header = Fits.sample().pure_header()
+    for key in [k for k in header if A._storage._WCS_KEYWORD.match(k) or A._storage._DSS_KEYWORD.match(k)]:
+        header.remove(key, remove_all=True)
+    return Fits.from_data_header(Fits.sample().data(), header)
+
+
+# ----- parse_coords -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "ra", "dec"),
+    [
+        ({"ra": "05:41:00", "dec": "-02:27:00"}, 85.25, -2.45),
+        ({"ra": "5h41m00s", "dec": "-2d27m00s"}, 85.25, -2.45),
+        ({"ra": 85.25, "dec": -2.45}, 85.25, -2.45),
+        ({"ra": "85.25", "dec": "-2.45"}, 85.25, -2.45),
+        ({"skys": "05:41:00 -02:27:00"}, 85.25, -2.45),
+        ({"skys": "85.25, -2.45"}, 85.25, -2.45),
+        ({"skys": SkyCoord(85.25, -2.45, unit="deg")}, 85.25, -2.45),
+        ({"skys": SkyCoord(85.25 * u.deg, -2.45 * u.deg, frame="fk5")}, None, None),
+    ],
+)
+def test_parse_coords_forms(kwargs: dict[str, Any], ra: float | None, dec: float | None) -> None:
+    coords = A.parse_coords(**kwargs)
+    assert coords.shape == (1,) and coords.frame.name == "icrs"
+    if ra is not None:
+        assert coords.ra.deg[0] == pytest.approx(ra) and coords.dec.deg[0] == pytest.approx(dec)
+
+
+def test_parse_coords_lists() -> None:
+    assert A.parse_coords(ra=[1, 2], dec=[3, 4]).shape == (2,)
+    assert A.parse_coords(["05:41:00 -02:27:00", "05:42:00 -02:28:00"]).shape == (2,)
+    both = A.parse_coords([SkyCoord(1, 2, unit="deg"), SkyCoord(3, 4, unit="deg")])
+    assert both.ra.deg.tolist() == pytest.approx([1, 3])
+    assert A.parse_coords(SkyCoord([1, 2], [3, 4], unit="deg")).shape == (2,)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"ra": "x", "dec": 1},
+        {"skys": "1 2 3"},
+        {"skys": [1, 2]},
+        {"skys": ["05:41:00 -02:27:00", "85 2"]},
+        {"ra": [1, "05:00:00"], "dec": [1, 2]},
+        {"ra": 1},
+        {},
+        {"skys": "1 2", "ra": 1, "dec": 2},
+        {"ra": [1, 2], "dec": [1]},
+        {"ra": 1, "dec": 100},
+    ],
+)
+def test_parse_coords_errors(kwargs: dict[str, Any]) -> None:
+    with pytest.raises(CoordinateError):
+        A.parse_coords(**kwargs)
+
+
+# ----- pixels <-> sky ---------------------------------------------------------------
+
+
+def test_round_trip_on_sample(sample: Fits) -> None:
+    forward = sample.pixels_to_skys([0, 445.5, 890], [0, 446.25, 892])
+    assert forward.colnames == ["image", "x", "y", "sky"]
+    assert forward["image"][0] == sample.label and forward["x"].unit == u.pix
+    back = sample.skys_to_pixels(forward["sky"])
+    assert np.allclose(back["x"].value, [0, 445.5, 890], atol=1e-6)
+    assert np.allclose(back["y"].value, [0, 446.25, 892], atol=1e-6)
+    ra, dec = WCS(sample.pure_header()).pixel_to_world_values(445.5, 446.25)
+    assert forward["sky"][1].ra.deg == pytest.approx(ra) and forward["sky"][1].dec.deg == pytest.approx(dec)
+
+
+def test_skys_to_pixels_with_strings(sample: Fits) -> None:
+    sky = sample.pixels_to_skys(100, 200)["sky"][0]
+    text = sky.to_string("hmsdms", sep=":", precision=4)
+    table = sample.skys_to_pixels(text)
+    assert table["x"][0].value == pytest.approx(100, abs=0.01)
+    table = sample.skys_to_pixels(ra=sky.ra.deg, dec=sky.dec.deg)
+    assert table["y"][0].value == pytest.approx(200, abs=1e-6)
+
+
+def test_not_solved(plain: Fits) -> None:
+    with pytest.raises(NotSolvedError):
+        plain.pixels_to_skys(1, 1)
+    with pytest.raises(NotSolvedError):
+        plain.skys_to_pixels(ra=1, dec=1)
+    with pytest.raises(NotSolvedError):
+        plain.map_to_sky()
+
+
+def test_pixel_lengths_must_match(sample: Fits) -> None:
+    with pytest.raises(ShapeMismatchError):
+        sample.pixels_to_skys([1, 2], [1])
+
+
+# ----- Simbad ---------------------------------------------------------------------
+
+
+def test_map_to_sky_keeps_objects_inside(sample: Fits) -> None:
+    inside = sample.pixels_to_skys([100, 700], [200, 800])["sky"]
+    outside = sample.pixels_to_skys([-200], [-200])["sky"]
+    answer = Table({
+        "main_id": ["Star A", "Star B", "Far away"],
+        "ra": [inside[0].ra.deg, inside[1].ra.deg, outside[0].ra.deg],
+        "dec": [inside[0].dec.deg, inside[1].dec.deg, outside[0].dec.deg],
+    })
+    with mock.patch("astroquery.simbad.Simbad.query_tap", return_value=answer) as query:
+        table = sample.map_to_sky()
+    sql = query.call_args.args[0]
+    assert "SELECT main_id, ra, dec FROM basic" in sql and "POLYGON('ICRS'" in sql
+    assert table.colnames == ["image", "name", "x", "y", "sky"]
+    assert table["name"].tolist() == ["Star A", "Star B"]
+    assert np.allclose(table["x"].value, [100, 700], atol=1e-6)
+
+
+def test_map_to_sky_nothing_found(sample: Fits) -> None:
+    with mock.patch("astroquery.simbad.Simbad.query_tap", return_value=Table(names=("main_id", "ra", "dec"))):
+        assert len(sample.map_to_sky()) == 0
+
+
+# ----- plate solving ----------------------------------------------------------------
+
+
+class FakeAstrometry:
+    """Stands in for astroquery's AstrometryNet; records what was sent."""
+
+    answer: Any = None
+    error: Exception | None = None
+    calls: list[tuple[str, Any]] = []
+
+    def __init__(self) -> None:
+        self.api_key = ""
+
+    def solve_from_source_list(self, x: Any, y: Any, width: int, height: int, **options: Any) -> Any:
+        FakeAstrometry.calls.append(("sources", (np.asarray(x), np.asarray(y), width, height, options,
+                                                 self.api_key)))
+        return self._reply()
+
+    def solve_from_image(self, path: str, **options: Any) -> Any:
+        with open(path, "rb") as handle:
+            FakeAstrometry.calls.append(("image", (path, handle.read(), options, self.api_key)))
+        return self._reply()
+
+    def _reply(self) -> Any:
+        if FakeAstrometry.error is not None:
+            raise FakeAstrometry.error
+        return FakeAstrometry.answer
+
+
+@pytest.fixture
+def fake_astrometry() -> Any:
+    FakeAstrometry.answer, FakeAstrometry.error, FakeAstrometry.calls = _solved_header(), None, []
+    with mock.patch("astroquery.astrometry_net.AstrometryNet", FakeAstrometry):
+        yield FakeAstrometry
+
+
+def test_solve_from_sources(plain: Fits, fake_astrometry: Any) -> None:
+    solved = plain.solve_field(api_key="secret", timeout=30)
+    kind, (xs, ys, width, height, options, key) = fake_astrometry.calls[0]
+    assert kind == "sources" and key == "secret"
+    assert (width, height) == (891, 893)
+    assert options["solve_timeout"] == 30
+    assert 10 <= len(xs) <= A.MAX_UPLOADED_SOURCES
+    assert xs.min() >= 1 and ys.min() >= 1  # 1-based, as astrometry.net expects
+    header = solved.pure_header()
+    assert header["CTYPE1"] == "RA---TAN-SIP" and header["A_2_0"] == pytest.approx(1e-7)
+    assert "IMAGEW" not in header  # only the WCS is merged in
+    assert solved.history()[0].startswith("solve_field(timeout=30, force_image_upload=False)")
+    assert "secret" not in "".join(solved.history(myraf_only=False))
+    assert plain.ccd().wcs is None
+
+
+def test_solve_replaces_old_wcs(sample: Fits, fake_astrometry: Any) -> None:
+    solved = sample.solve_field(api_key="k", force_image_upload=True)
+    header = solved.pure_header()
+    assert header["CRVAL1"] == 85.27 and "AMDX1" not in header and "PLTSCALE" not in header
+    kind, (path, content, options, _) = fake_astrometry.calls[0]
+    assert kind == "image" and path.endswith(".fits.bz2") and options["force_image_upload"]
+    assert np.array_equal(fits.HDUList.fromstring(bz2.decompress(content))[0].data, sample.data())
+
+
+def test_solve_uploads_image_when_few_sources(fake_astrometry: Any) -> None:
+    blank = Fits.from_data_header(np.random.default_rng(0).normal(100, 1, (64, 64)))
+    blank.solve_field(api_key="k")
+    assert fake_astrometry.calls[0][0] == "image"
+
+
+def test_solve_needs_key(plain: Fits) -> None:
+    with pytest.raises(ApiKeyError, match="nova.astrometry.net"):
+        plain.solve_field()
+
+
+@pytest.mark.parametrize(
+    ("answer", "error", "message"),
+    [
+        ({}, None, "could not solve"),
+        (None, TimeoutError("slow"), "within 120 s"),
+        (None, RuntimeError("Post of job failed"), "Post of job failed"),
+        (fits.Header({"OBJECT": "no wcs"}), None, "without a usable WCS"),
+    ],
+)
+def test_solve_failures(plain: Fits, fake_astrometry: Any, answer: Any, error: Exception | None,
+                        message: str) -> None:
+    fake_astrometry.answer, fake_astrometry.error = answer, error
+    with pytest.raises(SolveError, match=message):
+        plain.solve_field(api_key="k", force_image_upload=True)

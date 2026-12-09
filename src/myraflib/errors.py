@@ -35,3 +35,19 @@ class HeaderKeyError(MYRafError, KeyError):
 
 class MatchError(MYRafError, RuntimeError):
     """Two star lists could not be matched (too few stars, or no transform found)."""
+
+
+class CoordinateError(MYRafError, ValueError):
+    """Sky coordinates could not be read."""
+
+
+class NotSolvedError(MYRafError, ValueError):
+    """The image has no celestial WCS (it is not plate solved)."""
+
+
+class SolveError(MYRafError, RuntimeError):
+    """astrometry.net could not solve the image (or timed out)."""
+
+
+class ApiKeyError(MYRafError, ValueError):
+    """No astrometry.net API key was given or set."""
