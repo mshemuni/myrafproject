@@ -99,6 +99,18 @@ class Checker:
             raise NotSolvedError(f"the {name} has no celestial WCS; plate solve it first (solve_field)")
 
     @staticmethod
+    def shift_bounds(x_shift: float, y_shift: float, shape: tuple[int, ...]) -> None:
+        """Raise ``ValueError`` if a shift is larger than the image, as IRAF ``imshift`` does.
+
+        ``shape`` is (lines, columns).
+        """
+        nlines, ncols = shape
+        if not -ncols <= x_shift <= ncols:
+            raise ValueError(f"x shift {x_shift} is out of bounds (the image is {ncols} columns wide)")
+        if not -nlines <= y_shift <= nlines:
+            raise ValueError(f"y shift {y_shift} is out of bounds (the image is {nlines} lines high)")
+
+    @staticmethod
     def api_key(key: str | None) -> None:
         """Raise :class:`ApiKeyError` if no astrometry.net API key is given."""
         if not key:

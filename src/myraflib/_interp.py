@@ -841,21 +841,13 @@ def _nint_double(value: float) -> int:
     return int(math.copysign(math.floor(abs(value) + 0.5), value))
 
 
-def _check_shift(x_shift: float, y_shift: float, shape: tuple[int, ...]) -> None:
-    nlines, ncols = shape
-    if not -ncols <= x_shift <= ncols:
-        raise ValueError(f"x shift {x_shift} is out of bounds (the image is {ncols} columns wide)")
-    if not -nlines <= y_shift <= nlines:
-        raise ValueError(f"y shift {y_shift} is out of bounds (the image is {nlines} lines high)")
-
-
 def whole_shift(x_shift: float, y_shift: float, interpolant: str, shape: tuple[int, ...]) -> tuple[int, int] | None:
     """Return the whole-pixel shift IRAF ``imshift`` copies pixels with, or None if it interpolates.
 
     ``nearest`` always copies, shifted by the nearest whole pixels; other
     interpolants copy when both shifts are whole numbers.
     """
-    _check_shift(x_shift, y_shift, shape)
+    Checker.shift_bounds(x_shift, y_shift, shape)
     if interpolant == "nearest":
         return _nint_double(x_shift), _nint_double(y_shift)
     if _fp_equal(x_shift, float(int(x_shift))) and _fp_equal(y_shift, float(int(y_shift))):
@@ -889,7 +881,7 @@ def imshift(data: npt.ArrayLike, x_shift: float, y_shift: float, interpolant: st
     """
     image = np.asarray(data)
     nlines, ncols = image.shape
-    _check_shift(x_shift, y_shift, image.shape)
+    Checker.shift_bounds(x_shift, y_shift, image.shape)
     if interpolant == "nearest":
         raise ValueError("imshift copies pixels for nearest; use whole_shift")
     if boundary == "wrap":

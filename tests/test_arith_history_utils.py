@@ -240,6 +240,14 @@ def test_checker_api_key() -> None:
             Checker.api_key(missing)
 
 
+def test_checker_shift_bounds() -> None:
+    Checker.shift_bounds(30.0, -20.0, (20, 30))  # the whole width and height are allowed
+    with pytest.raises(ValueError, match="x shift 30.5 is out of bounds"):
+        Checker.shift_bounds(30.5, 0.0, (20, 30))
+    with pytest.raises(ValueError, match="y shift -21 is out of bounds"):
+        Checker.shift_bounds(0.0, -21, (20, 30))
+
+
 def test_fixer_to_list() -> None:
     assert Fixer.to_list(3) == [3]
     assert Fixer.to_list("abc") == ["abc"]
