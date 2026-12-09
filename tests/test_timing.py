@@ -195,7 +195,43 @@ def test_timing_matches_astropy() -> None:
     assert abs(result.hjd - result.jd) < 500 / 86400  # light needs at most ~500 s across 1 au
     assert 69 < (result.bjd - result.hjd) * 86400 < 69 + 10  # TDB - UTC is about 69 s in 2020
     altaz = ORION.transform_to(AltAz(obstime=NIGHT, location=LA_PALMA))
-    assert result.airmass == pytest.approx(float(altaz.secz)) and result.altitude == pytest.approx(altaz.alt.deg)
+    assert result.altitude == pytest.approx(altaz.alt.deg)
+    # No exposure: every airmass type is IRAF's formula at that moment; scale=None gives sec z.
+    assert result.airmass == pytest.approx(T.airmass_of(altaz.alt.deg))
+    assert T.timing(NIGHT, ORION, LA_PALMA, scale=None).airmass == pytest.approx(float(altaz.secz))
+
+
+def test_airmass_of_iraf_formula() -> None:
+    assert T.airmass_of(90.0) == pytest.approx(1.0)
+    assert T.airmass_of(30.0) == pytest.approx(1.9960, abs=1e-4)  # z = 60 degrees: 0.2% below sec z
+    assert T.airmass_of(10.0) == pytest.approx(5.6405, abs=1e-4)
+    assert T.airmass_of(30.0, None) == pytest.approx(2.0)
+    assert T.airmass_of(30.0, 1e9) == pytest.approx(2.0, rel=1e-6)  # a flat atmosphere is sec z
+    assert np.allclose(T.airmass_of(np.array([90.0, 30.0]), None), [1, 2])
+
+
+def test_effective_airmass_weights_one_four_one() -> None:
+    hour = 3600.0
+    begin, middle, end = (T.timing(NIGHT + shift * u.min, ORION, LA_PALMA).airmass for shift in (-30, 0, 30))
+    kinds = {kind: T.timing(NIGHT, ORION, LA_PALMA, exposure=hour, airmass=kind).airmass
+             for kind in T.AIRMASS_TYPES}
+    assert kinds["beginning"] == pytest.approx(begin) and kinds["end"] == pytest.approx(end)
+    assert kinds["middle"] == pytest.approx(middle)
+    assert kinds["effective"] == pytest.approx((begin + 4 * middle + end) / 6)
+    later = NIGHT + 2 * u.hour
+    centred = T.timing(NIGHT, ORION, LA_PALMA, exposure=hour, airmass="middle", middle=later)
+    assert centred.airmass == pytest.approx(T.timing(later, ORION, LA_PALMA).airmass)
+    assert centred.jd == pytest.approx(NIGHT.jd, abs=1e-9)  # the times stay at the moment
+    with pytest.raises(ValueError, match="airmass="):
+        T.timing(NIGHT, ORION, LA_PALMA, airmass="mean")
+    with pytest.raises(ValueError, match="scale="):
+        T.timing(NIGHT, ORION, LA_PALMA, scale=0)
+
+
+def test_airmass_comment() -> None:
+    assert T.airmass_comment() == "airmass, IRAF effective (MYRaf)" == T.COMMENTS["airmass"]
+    assert T.airmass_comment("middle", None) == "airmass, sec z middle (MYRaf)"
+    assert T.airmass_comment("end", 800) == "airmass, IRAF scale 800 end (MYRaf)"
 
 
 def test_timing_other_scales_and_below_horizon(caplog: pytest.LogCaptureFixture) -> None:
@@ -205,6 +241,9 @@ def test_timing_other_scales_and_below_horizon(caplog: pytest.LogCaptureFixture)
     with caplog.at_level(logging.WARNING, logger="myraflib._timing"):
         result = T.timing(noon, ORION, LA_PALMA)
     assert result.altitude < 0 and np.isnan(result.airmass) and "below the horizon" in caplog.text
+    rising = ORION.transform_to(AltAz(obstime=NIGHT, location=LA_PALMA))  # above the horizon at NIGHT
+    assert rising.alt.deg > 0
+    assert np.isnan(T.timing(NIGHT, ORION, LA_PALMA, exposure=86400.0).airmass)  # its ends lie in daytime
 
 
 # ----- Fits -------------------------------------------------------------------------
@@ -229,7 +268,7 @@ def test_fits_shift_time() -> None:
 
 def test_fits_timing_and_set_timing() -> None:
     image = _observed()
-    expected = T.timing(NIGHT, ORION, LA_PALMA)  # mid-exposure is 22:00:00
+    expected = T.timing(NIGHT, ORION, LA_PALMA, exposure=60.0)  # mid-exposure is 22:00:00
     values = image.timing()
     assert values.jd == pytest.approx(expected.jd, abs=1e-9) and values.airmass == pytest.approx(expected.airmass)
     written = image.set_timing().pure_header()
@@ -238,6 +277,12 @@ def test_fits_timing_and_set_timing() -> None:
     assert written["MY_BJD"] == pytest.approx(expected.bjd, abs=1e-9)
     assert written["MY_ARMSS"] == pytest.approx(expected.airmass)
     assert written.comments["MY_BJD"].startswith("BJD (TDB)")
+    assert written.comments["MY_ARMSS"] == "airmass, IRAF effective (MYRaf)"
+    secant = image.set_timing(airmass="middle", scale=None)
+    assert secant.pure_header()["MY_ARMSS"] == pytest.approx(
+        T.timing(NIGHT, ORION, LA_PALMA, scale=None).airmass)
+    assert secant.pure_header().comments["MY_ARMSS"] == "airmass, sec z middle (MYRaf)"
+    assert "airmass='middle', scale=None" in secant.history()[0]
     assert image.set_timing().history()[0].startswith("set_timing(target=None, location=None, time='mid'")
     west = _observed()
     header = west.pure_header()
@@ -250,3 +295,7 @@ def test_fits_timing_and_set_timing() -> None:
     assert "west_longitude=True" in west.set_timing(west_longitude=True).history()[0]
     start = image.timing(target=ORION, location=LA_PALMA, time="DATE-OBS")
     assert (values.jd - start.jd) * 86400 == pytest.approx(30, abs=1e-3)
+    assert start.airmass == pytest.approx(values.airmass)  # the airmass stays about mid-exposure
+    no_date = Fits.from_data_header(image.data(), fits.Header({"MY-T": "2020-01-01T22:00:00", "EXPTIME": 60.0}))
+    assert no_date.timing(target=ORION, location=LA_PALMA, time="MY-T").airmass == pytest.approx(
+        values.airmass)  # no DATE-OBS: the exposure is centred on the given time

@@ -193,6 +193,10 @@ def test_checker() -> None:
         Checker.display()  # tests run on Agg
     with mock.patch("matplotlib.get_backend", return_value="QtAgg"):
         Checker.display()
+    Checker.positive(0.5)
+    for bad in (0, -1.0, float("nan"), float("inf"), "2"):
+        with pytest.raises(ValueError, match="above zero"):
+            Checker.positive(bad)  # type: ignore[arg-type]
     Checker.choice("mode", "a", ["a", "b"])
     with pytest.raises(ValueError):
         Checker.choice("mode", "c", ["a", "b"])

@@ -53,6 +53,12 @@ class Checker:
             raise ValueError(f"{name}={value!r} is not a number") from exc
 
     @staticmethod
+    def positive(value: float, name: str = "value") -> None:
+        """Raise ``ValueError`` unless ``value`` is a finite number above zero."""
+        if not (isinstance(value, (int, float)) and np.isfinite(value) and value > 0):
+            raise ValueError(f"{name}={value!r} must be a number above zero")
+
+    @staticmethod
     def display() -> None:
         """Raise ``DisplayError`` unless matplotlib can open a window (an interactive backend is in use)."""
         import matplotlib

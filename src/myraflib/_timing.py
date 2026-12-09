@@ -4,7 +4,9 @@
 - ``observation_time``: the time of an image: mid-exposure (``DATE-AVG``, else
   ``DATE-OBS`` plus half the exposure) or the value of one header keyword.
 - ``timing``: JD, HJD (UTC), BJD (TDB) and airmass for a target seen from a
-  place at a time.
+  place at a time. The airmass is IRAF ``setairmass``'s by default: the
+  effective airmass over the exposure (start, middle and end weighted 1:4:1)
+  from Allen's spherical-atmosphere formula with scale height 750.
 - ``resolve_target`` / ``resolve_location``: read the target and the place
   from arguments or from the header.
 
@@ -27,6 +29,7 @@ from astropy.time import Time
 
 from myraflib import _astrometry
 from myraflib.errors import CoordinateError, HeaderKeyError
+from myraflib.utils import Checker
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +47,11 @@ COMMENTS = {
     "jd": "JD (UTC) (MYRaf)",
     "hjd": "HJD (UTC) (MYRaf)",
     "bjd": "BJD (TDB) (MYRaf)",
-    "airmass": "airmass, sec z (MYRaf)",
+    "airmass": "airmass, IRAF effective (MYRaf)",
 }
+
+AIRMASS_TYPES = ("effective", "beginning", "middle", "end")
+IRAF_SCALE = 750.0  # IRAF setairmass's atmospheric scale height
 
 # Header keywords holding the target's position, then its name.
 TARGET_KEYS = (("OBJCTRA", "OBJCTDEC"), ("RA", "DEC"), ("RA_OBJ", "DEC_OBJ"), ("CAT-RA", "CAT-DEC"))
@@ -108,18 +114,21 @@ def observation_time(header: fits.Header, time: str = "mid", exposure: float | s
     """
     if time != "mid":
         return header_time(header, time)
-    seconds = None
-    if isinstance(exposure, str):
-        try:
-            seconds = float(header[exposure])
-        except (KeyError, ValueError, TypeError):
-            logger.warning("no exposure in %r: using the start time", exposure)
-    elif exposure is not None:
-        seconds = float(exposure)
-    moment = mid_time(header, seconds)
+    moment = mid_time(header, exposure_seconds(header, exposure))
     if moment is None:
         raise HeaderKeyError("the header has no readable DATE-AVG or DATE-OBS")
     return moment
+
+
+def exposure_seconds(header: fits.Header, exposure: float | str | None = "EXPTIME") -> float | None:
+    """Return the exposure in seconds: ``exposure`` itself, or the header keyword it names (``None`` if missing)."""
+    if isinstance(exposure, str):
+        try:
+            return float(header[exposure])
+        except (KeyError, ValueError, TypeError):
+            logger.warning("no exposure in %r: using the start time", exposure)
+            return None
+    return None if exposure is None else float(exposure)
 
 
 def shift_time(moment: Time, amount: float | u.Quantity, unit: str | None = None) -> Time:
@@ -249,15 +258,55 @@ class Timing:
     altitude: float
 
 
-def timing(moment: Time, target: SkyCoord, location: EarthLocation) -> Timing:
-    """Return JD (UTC), HJD (UTC), BJD (TDB) and airmass (sec z; NaN below the horizon)."""
+def airmass_of(altitude: Any, scale: float | None = IRAF_SCALE) -> Any:
+    """Return the airmass at ``altitude`` (degrees): IRAF's formula for ``scale``, or sec z for ``None``.
+
+    IRAF (Allen 1973): ``sqrt((s cos z)^2 + 2s + 1) - s cos z`` with ``s`` the
+    atmospheric scale height (750 in ``setairmass``).
+    """
+    cos_z = np.sin(np.radians(altitude))
+    if scale is None:
+        return 1.0 / cos_z
+    x = scale * cos_z
+    return np.sqrt(x * x + 2 * scale + 1) - x
+
+
+def airmass_comment(airmass: str = "effective", scale: float | None = IRAF_SCALE) -> str:
+    """The header comment for an airmass of this kind."""
+    formula = "sec z" if scale is None else ("IRAF" if scale == IRAF_SCALE else f"IRAF scale {scale:g}")
+    return f"airmass, {formula} {airmass} (MYRaf)"
+
+
+def timing(moment: Time, target: SkyCoord, location: EarthLocation, exposure: float | None = None,
+           airmass: str = "effective", scale: float | None = IRAF_SCALE, middle: Time | None = None) -> Timing:
+    """Return JD (UTC), HJD (UTC), BJD (TDB), airmass and altitude for ``moment``.
+
+    The airmass is IRAF ``setairmass``'s: ``airmass`` is ``effective``
+    (``(beginning + 4 middle + end) / 6``), ``beginning``, ``middle`` or
+    ``end`` of the exposure of ``exposure`` seconds centred on ``middle``
+    (default ``moment``); ``scale`` is the atmospheric scale height of IRAF's
+    formula, ``None`` for sec z. It is NaN when the target is below the
+    horizon at any time used. The altitude is at ``moment``.
+    """
+    Checker.choice("airmass", airmass, AIRMASS_TYPES)
+    if scale is not None:
+        Checker.positive(scale, "scale")
     utc = Time(moment, location=location).utc
     hjd = utc + utc.light_travel_time(target, kind="heliocentric", location=location)
     bjd = utc.tdb + utc.light_travel_time(target, kind="barycentric", location=location)
-    altaz = target.transform_to(AltAz(obstime=utc, location=location))
-    altitude = float(altaz.alt.deg)
-    airmass = float(altaz.secz) if altitude > 0 else np.nan
-    if altitude <= 0:
-        logger.warning("the target is below the horizon at %s: airmass is NaN", utc.isot)
-    return Timing(jd=float(utc.jd), hjd=float(hjd.utc.jd), bjd=float(bjd.tdb.jd), airmass=airmass,
+    altitude = float(target.transform_to(AltAz(obstime=utc, location=location)).alt.deg)
+
+    centre = Time(middle if middle is not None else moment, location=location).utc
+    half = (exposure or 0.0) / 2 * u.s
+    times = centre + [-1, 0, 1] * half  # beginning, middle, end
+    heights = np.asarray(target.transform_to(AltAz(obstime=times, location=location)).alt.deg)
+    used = {"effective": [0, 1, 2], "beginning": [0], "middle": [1], "end": [2]}[airmass]
+    if np.any(heights[used] <= 0):
+        logger.warning("the target is below the horizon during %s: airmass is NaN", centre.isot)
+        value = np.nan
+    else:
+        begin, mid, end = airmass_of(heights, scale)
+        value = float({"effective": (begin + 4 * mid + end) / 6, "beginning": begin, "middle": mid,
+                       "end": end}[airmass])
+    return Timing(jd=float(utc.jd), hjd=float(hjd.utc.jd), bjd=float(bjd.tdb.jd), airmass=value,
                   altitude=altitude)

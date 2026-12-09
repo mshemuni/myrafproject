@@ -26,7 +26,7 @@ from photutils.background import Background2D
 from myraflib import (
     _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _plotting, _storage, _timing,
 )
-from myraflib.errors import FileFormatError
+from myraflib.errors import FileFormatError, HeaderKeyError
 from myraflib.utils import POSITION_COLUMNS, Fixer
 
 logger = logging.getLogger(__name__)
@@ -524,7 +524,8 @@ class Fits:
                                                  "output_key": output_key})
 
     def timing(self, target: Any = None, location: Any = None, time: str = "mid",
-               exposure: float | str | None = "EXPTIME", west_longitude: bool = False) -> _timing.Timing:
+               exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
+               airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE) -> _timing.Timing:
         """Return JD (UTC), HJD (UTC), BJD (TDB), airmass and altitude of the observation.
 
         ``target``: a ``SkyCoord``, a header keyword, a position string or an
@@ -535,22 +536,37 @@ class Fits:
         ``LONG-OBS`` as west-positive, as DSS and IRAF-style headers write
         them). ``time="mid"`` uses mid-exposure (``exposure`` in seconds or a
         header keyword), otherwise the header keyword named by ``time``.
+
+        The airmass is IRAF ``setairmass``'s over the exposure, which is
+        centred on mid-exposure whatever ``time`` names: ``airmass`` is
+        ``effective`` (start, middle and end weighted 1:4:1), ``beginning``,
+        ``middle`` or ``end``; ``scale`` is IRAF's atmospheric scale height
+        (750), ``None`` for plain sec z.
         """
         header = self.pure_header()
         moment = _timing.observation_time(header, time, exposure)
+        seconds = _timing.exposure_seconds(header, exposure)
+        try:
+            middle = moment if time == "mid" else _timing.observation_time(header, "mid", seconds)
+        except HeaderKeyError:
+            middle = moment
         return _timing.timing(moment, _timing.resolve_target(target, header),
-                              _timing.resolve_location(location, header, west_longitude))
+                              _timing.resolve_location(location, header, west_longitude), exposure=seconds,
+                              airmass=airmass, scale=scale, middle=middle)
 
     def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
-                   exposure: float | str | None = "EXPTIME", west_longitude: bool = False) -> Fits:
+                   exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
+                   airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE) -> Fits:
         """Return the image with JD, HJD, BJD and airmass written to the header (see ``timing``).
 
         Keys: ``MY_JD``, ``MY_HJD``, ``MY_BJD``, ``MY_ARMSS`` (``_timing.KEYS``).
         """
-        values = self.timing(target, location, time, exposure, west_longitude)
+        values = self.timing(target, location, time, exposure, west_longitude, airmass, scale)
         ccd = self.ccd()
         ccd.meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
-        for name in ("jd", "hjd", "bjd", "airmass"):
+        for name in ("jd", "hjd", "bjd"):
             ccd.meta[_timing.KEYS[name]] = (getattr(values, name), _timing.COMMENTS[name])
+        ccd.meta[_timing.KEYS["airmass"]] = (values.airmass, _timing.airmass_comment(airmass, scale))
         return self._derived(ccd, "set_timing", {"target": target, "location": location, "time": time,
-                                                 "exposure": exposure, "west_longitude": west_longitude})
+                                                 "exposure": exposure, "west_longitude": west_longitude,
+                                                 "airmass": airmass, "scale": scale})
