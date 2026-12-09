@@ -416,9 +416,10 @@ Decide these before writing code. Each one names the place in this plan it affec
 59. **Bringing macOS back to CI** (Phase 1 CI). When and how: a specific image (e.g. `macos-15`) instead of `macos-latest`, macOS only on `main`/tags, or a scheduled nightly run?
 60. **Lookup-table distortions in transforms** (Phase 3, `_geometry`). WCS with `CPDIS`/`D2IM` lookup tables cannot be carried through crop/bin/shift/rotate yet; `transform_wcs` refuses them with a clear error. Support them (resample the tables with the image), drop them with a warning, or keep refusing?
 61. **IRAF boundary and binning details** (Phase 3, `_geometry`; check in Phase 0). Assumed for now: `reflect` mirrors about the edge pixel (scipy `mirror`), and `bin` keeps partial edge blocks, averaging the pixels they have (as `blkavg` is believed to). Confirm both against IRAF `imshift`/`rotate` and `blkavg` outputs.
+62. **IRAF combine details** (Phase 3, `_calibration`; check in Phase 0). IRAF `flatcombine` uses `reject=avsigclip` and `scale=mode`; ccdproc has neither, so for now the flat preset uses sigma clipping (about the median) and median scaling. Also assumed: IRAF's scale factors are relative to the first image. Implement `avsigclip` and IRAF's `mode` exactly, or keep the approximations? Confirm scaling and every preset against IRAF `imcombine`/`zerocombine`/`darkcombine`/`flatcombine` outputs.
 
 ## Version
-The document is at **v0.0.59**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.60**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -481,3 +482,4 @@ The document is at **v0.0.59**. This is the version of this design document, not
 | v0.0.57 | 2026-12-09 | macOS removed from CI for now (slow runner queues). Added open question 59. |
 | v0.0.58 | 2026-12-09 | `_validate.py` renamed `utils.py`, with two classes of static methods: `Checker` (only checks, raises on failure) and `Fixer` (returns a fixed value). |
 | v0.0.59 | 2026-12-09 | Added open questions 60 (lookup-table distortions in transforms) and 61 (IRAF `reflect` boundary and `blkavg` edge blocks, to confirm in Phase 0). |
+| v0.0.60 | 2026-12-09 | Added open question 62 (IRAF `avsigclip`, `mode` scaling and combine presets, to confirm in Phase 0). |
