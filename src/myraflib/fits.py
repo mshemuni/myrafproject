@@ -19,7 +19,7 @@ import pandas as pd
 from astropy.io import fits
 from astropy.nddata import CCDData
 
-from myraflib import _arith, _geometry, _header, _storage
+from myraflib import _arith, _calibration, _geometry, _header, _storage
 from myraflib.errors import FileFormatError
 
 logger = logging.getLogger(__name__)
@@ -282,3 +282,68 @@ class Fits:
             "angle": angle, "interpolant": interpolant, "boundary": boundary,
             "constant": constant, "match_iraf": match_iraf,
         })
+
+    # ----- calibration --------------------------------------------------
+
+    def zero_correction(self, zero: Fits, force: bool = False) -> Fits:
+        """Return the image minus the master zero (bias), like IRAF ``ccdproc``.
+
+        Sets ``ZEROCOR``; an image that already has it is refused unless ``force=True``.
+        """
+        result = _calibration.zero_correction(self._loaded(), zero._loaded(), zero.label, force)
+        return self._derived(result, "zero_correction", {"zero": zero, "force": force})
+
+    def dark_correction(self, dark: Fits, exposure: str | None = "auto", force: bool = False) -> Fits:
+        """Return the image minus the master dark scaled by exposure, like IRAF ``ccdproc``.
+
+        ``exposure="auto"`` scales by ``DARKTIME`` (else ``EXPTIME``) of the image
+        over that of the dark; a keyword name uses that keyword; ``None`` does not
+        scale. Sets ``DARKCOR``; refused again unless ``force=True``.
+        """
+        result = _calibration.dark_correction(self._loaded(), dark._loaded(), dark.label, exposure, force)
+        return self._derived(result, "dark_correction", {"dark": dark, "exposure": exposure, "force": force})
+
+    def flat_correction(self, flat: Fits, force: bool = False) -> Fits:
+        """Return the image divided by the master flat normalised to its mean, like IRAF ``ccdproc``.
+
+        Sets ``FLATCOR``; refused again unless ``force=True``.
+        """
+        result = _calibration.flat_correction(self._loaded(), flat._loaded(), flat.label, force)
+        return self._derived(result, "flat_correction", {"flat": flat, "force": force})
+
+    def ccdproc(self, zero: Fits | None = None, dark: Fits | None = None, flat: Fits | None = None,
+                exposure: str | None = "auto", force: bool = False) -> Fits:
+        """Return the image with the given corrections applied in IRAF's order: zero, dark, flat."""
+        if zero is None and dark is None and flat is None:
+            raise ValueError("give at least one of zero, dark or flat")
+        ccd = self._loaded()
+        if zero is not None:
+            ccd = _calibration.zero_correction(ccd, zero._loaded(), zero.label, force)
+        if dark is not None:
+            ccd = _calibration.dark_correction(ccd, dark._loaded(), dark.label, exposure, force)
+        if flat is not None:
+            ccd = _calibration.flat_correction(ccd, flat._loaded(), flat.label, force)
+        return self._derived(ccd, "ccdproc", {
+            "zero": zero, "dark": dark, "flat": flat, "exposure": exposure, "force": force,
+        })
+
+    def cosmic_clean(
+        self, sigclip: float = 4.5, sigfrac: float = 0.3, objlim: float = 5.0, gain: float = 1.0,
+        readnoise: float = 6.5, satlevel: float = 65535.0, niter: int = 4,
+        sepmed: bool = True, cleantype: str = "meanmask", fsmode: str = "median", psfmodel: str = "gauss",
+        psffwhm: float = 2.5, psfsize: int = 7, psfk: npt.ArrayLike | None = None, psfbeta: float = 4.765,
+        gain_apply: bool = True,
+    ) -> Fits:
+        """Return the image with cosmic rays removed by L.A.Cosmic (astroscrappy via ccdproc).
+
+        Parameters and defaults are those of ``ccdproc.cosmicray_lacosmic``. The
+        cleaned pixels are added to the mask.
+        """
+        params: dict[str, Any] = {
+            "sigclip": sigclip, "sigfrac": sigfrac, "objlim": objlim, "gain": gain, "readnoise": readnoise,
+            "satlevel": satlevel, "niter": niter, "sepmed": sepmed, "cleantype": cleantype,
+            "fsmode": fsmode, "psfmodel": psfmodel, "psffwhm": psffwhm, "psfsize": psfsize,
+            "psfk": None if psfk is None else np.asarray(psfk), "psfbeta": psfbeta, "gain_apply": gain_apply,
+        }
+        result = _calibration.cosmic_clean(self._loaded(), **params)
+        return self._derived(result, "cosmic_clean", params)

@@ -23,3 +23,11 @@ class UnitMismatchError(MYRafError, ValueError):
 
 class OperatorError(MYRafError, ValueError):
     """An arithmetic operator is not supported."""
+
+
+class OverCorrectionError(MYRafError, ValueError):
+    """The image already had this correction; pass ``force=True`` to apply it again."""
+
+
+class HeaderKeyError(MYRafError, KeyError):
+    """A header keyword the operation needs is missing or unusable."""

@@ -1,0 +1,260 @@
+"""Calibration: zero, dark, flat, ccdproc, cosmic_clean and combine."""
+
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+import numpy as np
+import pytest
+from astropy.io import fits
+from astropy.nddata import CCDData, StdDevUncertainty
+from astropy.wcs import WCS
+
+from myraflib import _calibration
+from myraflib.errors import HeaderKeyError, OverCorrectionError, ShapeMismatchError
+from myraflib.fits import Fits
+
+
+def _image(value: float | np.ndarray, dtype: type = np.float64, **keys: Any) -> Fits:
+    data = np.broadcast_to(np.asarray(value, dtype=dtype), (4, 6)).copy()
+    return Fits.from_data_header(data, fits.Header(keys) if keys else None)
+
+
+@pytest.fixture
+def science(small_header: fits.Header) -> Fits:
+    small_header["EXPTIME"] = 10.0
+    small_header["DARKTIME"] = 12.0
+    return Fits.from_data_header(np.full((10, 10), 1000, np.uint16), small_header)
+
+
+# ----- zero ---------------------------------------------------------------------
+
+
+def test_zero_correction(science: Fits) -> None:
+    zero = Fits.from_data_header(np.full((10, 10), 100.0))
+    out = science.zero_correction(zero)
+    assert out.data().dtype == np.float32
+    assert np.all(out.data() == 900)
+    assert out.pure_header()["ZEROCOR"] == f"Zero level correction image is {zero.label}"
+    assert out.history()[0].startswith(f"zero_correction(zero=Fits({zero.label!r}), force=False)")
+    assert out.pure_header()["OBJECT"] == "test"
+    assert WCS(out.pure_header()).wcs.crval.tolist() == [10.0, 20.0]
+    assert np.all(science.data() == 1000)
+
+
+def test_zero_correction_twice_needs_force(science: Fits) -> None:
+    zero = Fits.from_data_header(np.full((10, 10), 100.0))
+    once = science.zero_correction(zero)
+    with pytest.raises(OverCorrectionError):
+        once.zero_correction(zero)
+    assert np.all(once.zero_correction(zero, force=True).data() == 800)
+
+
+def test_iraf_calibrated_image_is_recognised(science: Fits) -> None:
+    header = science.pure_header()
+    header["ZEROCOR"] = "Dec  9 14:02 Zero level correction image is Zero"
+    iraf = Fits.from_data_header(science.data(), header)
+    with pytest.raises(OverCorrectionError):
+        iraf.zero_correction(Fits.from_data_header(np.zeros((10, 10))))
+
+
+def test_shape_must_match(science: Fits) -> None:
+    other = Fits.from_data_header(np.zeros((3, 3)))
+    for method in (science.zero_correction, science.dark_correction, science.flat_correction):
+        with pytest.raises(ShapeMismatchError):
+            method(other)
+
+
+# ----- dark ---------------------------------------------------------------------
+
+
+def test_dark_scaled_by_darktime_first(science: Fits) -> None:
+    dark = Fits.from_data_header(np.full((10, 10), 6.0), fits.Header({"DARKTIME": 4.0, "EXPTIME": 1.0}))
+    out = science.dark_correction(dark)
+    assert np.allclose(out.data(), 1000 - 6 * 12 / 4)
+    assert out.pure_header()["DARKCOR"] == f"Dark current image is {dark.label} scaled by 3"
+
+
+def test_dark_scaled_by_exptime_when_no_darktime(science: Fits) -> None:
+    dark = Fits.from_data_header(np.full((10, 10), 6.0), fits.Header({"EXPTIME": 5.0}))
+    assert np.allclose(science.dark_correction(dark).data(), 1000 - 6 * 2)
+
+
+def test_dark_not_scaled(science: Fits, caplog: pytest.LogCaptureFixture) -> None:
+    dark = Fits.from_data_header(np.full((10, 10), 6.0))
+    assert np.allclose(science.dark_correction(dark).data(), 994)
+    assert "not scaled" in caplog.text
+    assert np.allclose(science.dark_correction(dark, exposure=None).data(), 994)
+    assert science.dark_correction(dark, exposure=None).pure_header()["DARKCOR"].endswith(dark.label)
+
+
+def test_dark_with_named_keyword(science: Fits) -> None:
+    dark = Fits.from_data_header(np.full((10, 10), 6.0), fits.Header({"EXPTIME": 20.0}))
+    assert np.allclose(science.dark_correction(dark, exposure="EXPTIME").data(), 1000 - 3)
+    with pytest.raises(HeaderKeyError):
+        science.dark_correction(dark, exposure="NOPE")
+
+
+def test_dark_twice_needs_force(science: Fits) -> None:
+    dark = Fits.from_data_header(np.full((10, 10), 1.0))
+    with pytest.raises(OverCorrectionError):
+        science.dark_correction(dark).dark_correction(dark)
+
+
+# ----- flat ---------------------------------------------------------------------
+
+
+def test_flat_normalised_by_mean(science: Fits) -> None:
+    flat_data = np.tile([1.0, 3.0], (10, 5))
+    flat = Fits.from_data_header(flat_data)
+    out = science.flat_correction(flat)
+    assert np.allclose(out.data()[0, :2], [1000 / 0.5, 1000 / 1.5])
+    assert out.pure_header()["FLATCOR"] == f"Flat field image is {flat.label}"
+    with pytest.raises(OverCorrectionError):
+        out.flat_correction(flat)
+
+
+# ----- ccdproc ------------------------------------------------------------------
+
+
+def test_ccdproc_order_and_single_history_entry(science: Fits) -> None:
+    zero = Fits.from_data_header(np.full((10, 10), 100.0))
+    dark = Fits.from_data_header(np.full((10, 10), 10.0), fits.Header({"DARKTIME": 6.0}))
+    flat = Fits.from_data_header(np.tile([1.0, 3.0], (10, 5)))
+    out = science.ccdproc(zero=zero, dark=dark, flat=flat)
+    expected = (1000 - 100 - 10 * 2) / np.tile([0.5, 1.5], (10, 5))
+    assert np.allclose(out.data(), expected)
+    header = out.pure_header()
+    assert {"ZEROCOR", "DARKCOR", "FLATCOR"} <= set(header)
+    assert len(out.history()) == 1 and out.history()[0].startswith("ccdproc(zero=Fits(")
+
+
+def test_ccdproc_needs_something(science: Fits) -> None:
+    with pytest.raises(ValueError):
+        science.ccdproc()
+
+
+def test_ccdproc_partial(science: Fits) -> None:
+    out = science.ccdproc(flat=Fits.from_data_header(np.full((10, 10), 2.0)))
+    assert np.allclose(out.data(), 1000)
+    assert "ZEROCOR" not in out.pure_header()
+
+
+def test_ccdproc_saves_and_keeps_keywords(tmp_path: Path, science: Fits) -> None:
+    saved = science.zero_correction(Fits.from_data_header(np.full((10, 10), 1.5))).save(tmp_path / "z.fits")
+    assert saved.data().dtype.kind == "f"
+    with pytest.raises(OverCorrectionError):
+        saved.zero_correction(Fits.from_data_header(np.zeros((10, 10))))
+
+
+def test_uncertainty_is_propagated_as_float32() -> None:
+    sci = CCDData(np.full((2, 2), 10.0), unit="adu", uncertainty=StdDevUncertainty(np.full((2, 2), 3.0)))
+    zero = CCDData(np.full((2, 2), 1.0), unit="adu", uncertainty=StdDevUncertainty(np.full((2, 2), 4.0)))
+    out = _calibration.zero_correction(sci, zero, "zero")
+    assert out.uncertainty.array.dtype == np.float32
+    assert np.allclose(out.uncertainty.array, 5.0)
+
+
+# ----- cosmic_clean -------------------------------------------------------------
+
+
+def test_cosmic_clean_passes_every_parameter(science: Fits) -> None:
+    fake = CCDData(np.full((10, 10), 7.0), unit="adu", mask=np.eye(10, dtype=bool))
+    kernel = np.ones((3, 3))
+    with mock.patch("ccdproc.cosmicray_lacosmic", return_value=fake) as call:
+        out = science.cosmic_clean(sigclip=5.0, objlim=4.0, gain=2.0, readnoise=3.0, psfk=kernel, gain_apply=False)
+    kwargs = call.call_args.kwargs
+    assert kwargs["sigclip"] == 5.0 and kwargs["objlim"] == 4.0 and kwargs["gain"] == 2.0
+    assert kwargs["readnoise"] == 3.0 and kwargs["gain_apply"] is False
+    assert np.array_equal(kwargs["psfk"], kernel)
+    assert set(kwargs) == {
+        "sigclip", "sigfrac", "objlim", "gain", "readnoise", "satlevel", "niter", "sepmed",
+        "cleantype", "fsmode", "psfmodel", "psffwhm", "psfsize", "psfk", "psfbeta", "gain_apply",
+    }
+    assert out.data().dtype == np.float32 and np.all(out.data() == 7)
+    assert np.array_equal(out.ccd().mask, np.eye(10, dtype=bool))
+    assert out.pure_header()["OBJECT"] == "test"
+    assert WCS(out.pure_header()).wcs.crval.tolist() == [10.0, 20.0]
+    assert out.history()[0].startswith("cosmic_clean(sigclip=5.0, ")
+    assert "psfk=array(shape=(3, 3), dtype='float64')" in out.history()[0]
+    assert np.all(science.data() == 1000)
+
+
+def test_cosmic_clean_really_runs() -> None:
+    data = np.random.default_rng(3).normal(100, 5, (40, 40))
+    data[20, 20] = 5000.0
+    out = Fits.from_data_header(data).cosmic_clean(gain_apply=False)
+    assert out.data()[20, 20] < 200
+    assert out.ccd().mask[20, 20]
+
+
+# ----- combine ------------------------------------------------------------------
+
+
+def _ccds(*values: float, **keys: list[float]) -> list[CCDData]:
+    out = []
+    for index, value in enumerate(values):
+        header = fits.Header({key: vals[index] for key, vals in keys.items()})
+        out.append(CCDData(np.full((3, 4), value, np.uint16), unit="adu", meta=header))
+    return out
+
+
+@pytest.mark.parametrize(("method", "expected"), [("average", 20.0), ("median", 20.0), ("sum", 60.0)])
+def test_combine_methods(method: str, expected: float) -> None:
+    out = _calibration.combine(_ccds(10, 20, 30), method=method)
+    assert out.data.dtype == np.float32
+    assert np.allclose(out.data, expected)
+    assert out.meta["NCOMBINE"] == 3
+
+
+def test_combine_minmax_rejection() -> None:
+    images = _ccds(10, 20, 30, 1000)
+    assert np.allclose(_calibration.combine(images, reject="minmax", nlow=0, nhigh=1).data, 20)
+    assert np.allclose(_calibration.combine(images, reject="minmax", nlow=1, nhigh=1).data, 25)
+    with pytest.raises(ValueError):
+        _calibration.combine(images, reject="minmax", nlow=2, nhigh=2)
+
+
+def test_combine_sigclip_rejection() -> None:
+    images = _ccds(*([100.0] * 9 + [101.0] * 9 + [5000.0]))
+    assert np.allclose(_calibration.combine(images, reject="sigclip").data, 100.5)
+
+
+def test_combine_scaling() -> None:
+    by_level = _calibration.combine(_ccds(10, 20, 40), scale="median")
+    assert np.allclose(by_level.data, 10)
+    by_mean = _calibration.combine(_ccds(10, 20, 40), scale="mean")
+    assert np.allclose(by_mean.data, 10)
+    by_exposure = _calibration.combine(_ccds(10, 20, 40, EXPTIME=[1.0, 2.0, 4.0]), scale="exposure")
+    assert np.allclose(by_exposure.data, 10)
+    assert by_exposure.meta["EXPTIME"] == 1.0
+    with pytest.raises(HeaderKeyError):
+        _calibration.combine(_ccds(10, 20), scale="exposure")
+    with pytest.raises(ValueError):
+        _calibration.combine(_ccds(0, 20), scale="median")
+
+
+def test_combine_keeps_first_header_and_wcs(small_header: fits.Header) -> None:
+    first = CCDData(np.ones((10, 10)), unit="adu", meta=small_header,
+                    wcs=WCS(small_header))
+    second = CCDData(np.ones((10, 10)) * 3, unit="adu")
+    out = _calibration.combine([first, second])
+    assert out.meta["OBJECT"] == "test"
+    assert out.wcs is not None and out.wcs.wcs.crval.tolist() == [10.0, 20.0]
+    assert out.mask is None
+
+
+def test_combine_errors() -> None:
+    with pytest.raises(ValueError):
+        _calibration.combine([])
+    with pytest.raises(ShapeMismatchError):
+        _calibration.combine([CCDData(np.ones((2, 2)), unit="adu"), CCDData(np.ones((3, 3)), unit="adu")])
+    for option in ({"method": "mode"}, {"reject": "ccdclip"}, {"scale": "mode"}):
+        with pytest.raises(ValueError):
+            _calibration.combine(_ccds(1, 2), **option)
+
+
+def test_presets_use_known_options() -> None:
+    for name, preset in _calibration.PRESETS.items():
+        out = _calibration.combine(_ccds(10, 20, 30, 40, EXPTIME=[1.0, 1.0, 1.0, 1.0]), **preset)
+        assert out.data.shape == (3, 4), name
