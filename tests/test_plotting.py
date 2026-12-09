@@ -7,7 +7,6 @@ from unittest import mock
 import matplotlib
 import numpy as np
 import pytest
-from astropy.table import QTable
 from PIL import Image
 
 from myraflib import _plotting as P
@@ -41,25 +40,6 @@ def test_limits() -> None:
     assert P.limits(np.ones((3, 3)), scale=False) == (1.0, 2.0)  # flat image still gets a range
 
 
-@pytest.mark.parametrize(
-    "sources",
-    [
-        QTable({"x_centroid": [1.0, 2.0], "y_centroid": [3.0, 4.0]}),
-        QTable({"x": [1.0, 2.0], "y": [3.0, 4.0]}),
-        [(1.0, 3.0), (2.0, 4.0)],
-    ],
-)
-def test_positions(sources: Any) -> None:
-    xs, ys = P._positions(sources)
-    assert xs.tolist() == [1, 2] and ys.tolist() == [3, 4]
-
-
-def test_positions_errors_and_none() -> None:
-    assert P._positions(None)[0].size == 0
-    with pytest.raises(ValueError, match="sources"):
-        P._positions([1, 2, 3])
-
-
 def test_show_to_file(sample: Fits, tmp_path: Path) -> None:
     sources = sample.extract(threshold=8)
     path = sample.show(sources=sources, output=tmp_path / "deep" / "preview.png")
@@ -67,13 +47,14 @@ def test_show_to_file(sample: Fits, tmp_path: Path) -> None:
     with Image.open(path) as image:
         assert image.size == (800, 800)
     assert sample.show(scale=False, output=tmp_path / "plain.pdf").stat().st_size > 0
+    assert sample.show(sources=[(1.0, 2.0), (3.0, 4.0)], output=tmp_path / "pairs.png").exists()
 
 
 def test_draw_origin_lower_and_marks(sample: Fits) -> None:
     from matplotlib.figure import Figure
 
     ax = Figure().add_subplot()
-    artist = P.draw(ax, sample.data(), sources=[(10.0, 20.0)], title="t")
+    artist = P.draw(ax, sample.data(), xs=[10.0], ys=[20.0], title="t")
     assert artist.origin == "lower" and ax.get_title() == "t"
     assert ax.collections[0].get_offsets().tolist() == [[10.0, 20.0]]
 

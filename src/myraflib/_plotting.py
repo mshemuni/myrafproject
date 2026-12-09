@@ -40,28 +40,12 @@ def limits(data: npt.ArrayLike, scale: bool = True) -> tuple[float, float]:
     return float(low), float(high) if high > low else float(low) + 1.0
 
 
-def _positions(sources: Any) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Return x and y from a table (``x_centroid``/``y_centroid`` or ``x``/``y``) or an (N, 2) array."""
-    if sources is None:
-        return np.array([]), np.array([])
-    columns = getattr(sources, "colnames", None) or list(getattr(sources, "columns", []))
-    for x_name, y_name in (("x_centroid", "y_centroid"), ("x", "y"), ("xcentroid", "ycentroid")):
-        if x_name in columns and y_name in columns:
-            return (np.asarray(getattr(sources[x_name], "value", sources[x_name]), dtype=np.float64),
-                    np.asarray(getattr(sources[y_name], "value", sources[y_name]), dtype=np.float64))
-    array = np.asarray(sources, dtype=np.float64)
-    if array.ndim != 2 or array.shape[1] != 2:
-        raise ValueError("sources must be a table with x_centroid/y_centroid (or x/y) columns, or (x, y) pairs")
-    return array[:, 0], array[:, 1]
-
-
-def draw(ax: Any, data: npt.ArrayLike, scale: bool = True, sources: Any = None, title: str | None = None,
-         cmap: str = CMAP) -> Any:
-    """Draw ``data`` on the matplotlib axes ``ax`` and mark ``sources``; return the image artist."""
+def draw(ax: Any, data: npt.ArrayLike, scale: bool = True, xs: npt.ArrayLike | None = None,
+         ys: npt.ArrayLike | None = None, title: str | None = None, cmap: str = CMAP) -> Any:
+    """Draw ``data`` on the matplotlib axes ``ax``, circle the points ``(xs, ys)``; return the image artist."""
     low, high = limits(data, scale)
     image = ax.imshow(np.asarray(data), origin="lower", cmap=cmap, vmin=low, vmax=high, interpolation="nearest")
-    xs, ys = _positions(sources)
-    if xs.size:
+    if xs is not None and ys is not None and np.size(xs):
         ax.scatter(xs, ys, s=80, facecolors="none", edgecolors="tab:red", linewidths=1)
     if title:
         ax.set_title(title, fontsize=9)
@@ -70,8 +54,9 @@ def draw(ax: Any, data: npt.ArrayLike, scale: bool = True, sources: Any = None, 
     return image
 
 
-def show(data: npt.ArrayLike, scale: bool = True, sources: Any = None, title: str | None = None,
-         output: str | Path | None = None, dpi: int = 100) -> Path | None:
+def show(data: npt.ArrayLike, scale: bool = True, xs: npt.ArrayLike | None = None,
+         ys: npt.ArrayLike | None = None, title: str | None = None, output: str | Path | None = None,
+         dpi: int = 100) -> Path | None:
     """Show ``data`` in a window, or write it to ``output`` (PNG, PDF, ... by extension) and return the path."""
     if output is not None:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -80,7 +65,7 @@ def show(data: npt.ArrayLike, scale: bool = True, sources: Any = None, title: st
         path = Path(output)
         figure = Figure(figsize=(8, 8), dpi=dpi, layout="constrained")
         FigureCanvasAgg(figure)
-        draw(figure.add_subplot(), data, scale, sources, title)
+        draw(figure.add_subplot(), data, scale, xs, ys, title)
         path.parent.mkdir(parents=True, exist_ok=True)
         figure.savefig(path)
         logger.info("image written to %s", path)
@@ -89,7 +74,7 @@ def show(data: npt.ArrayLike, scale: bool = True, sources: Any = None, title: st
 
     Checker.display()
     figure, ax = plt.subplots(figsize=(8, 8), layout="constrained")
-    draw(ax, data, scale, sources, title)
+    draw(ax, data, scale, xs, ys, title)
     plt.show()
     plt.close(figure)
     return None

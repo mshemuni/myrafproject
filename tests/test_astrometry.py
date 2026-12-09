@@ -9,7 +9,7 @@ import pytest
 from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
-from astropy.table import Table
+from astropy.table import QTable, Table
 from astropy.wcs import WCS
 
 from myraflib import _astrometry as A
@@ -103,6 +103,15 @@ def test_round_trip_on_sample(sample: Fits) -> None:
     assert np.allclose(back["y"].value, [0, 446.25, 892], atol=1e-6)
     ra, dec = WCS(sample.pure_header()).pixel_to_world_values(445.5, 446.25)
     assert forward["sky"][1].ra.deg == pytest.approx(ra) and forward["sky"][1].dec.deg == pytest.approx(dec)
+
+
+def test_pixels_to_skys_takes_tables(sample: Fits) -> None:
+    sources = sample.extract(threshold=8)[:3]
+    from_table = sample.pixels_to_skys(sources)
+    assert np.allclose(from_table["x"].value, sources["x_centroid"])
+    picked = QTable({"x": [10.0, 20.0] * u.pix, "y": [30.0, 40.0] * u.pix})
+    assert sample.pixels_to_skys(picked)["y"].value.tolist() == [30, 40]
+    assert len(sample.pixels_to_skys([(1, 2), (3, 4)])) == 2
 
 
 def test_skys_to_pixels_with_strings(sample: Fits) -> None:

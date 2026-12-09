@@ -351,3 +351,11 @@ def test_prediction_by_wcs_then_none(small_header: fits.Header) -> None:
     assert unmatched.how == "none"
     assert np.allclose(unmatched.xs, wanted[:, 0])
     assert unmatched.flags == [P.FLAG_NOT_MATCHED, P.FLAG_NOT_MATCHED]
+
+
+def test_fits_photometry_takes_tables(sample: Fits) -> None:
+    sources = sample.extract(threshold=8)[:3]
+    from_table = sample.photometry(sources)
+    from_lists = sample.photometry(list(sources["x_centroid"]), list(sources["y_centroid"]))
+    assert np.allclose(from_table["flux"].value, from_lists["flux"].value)
+    assert len(sample.photometry([(100.0, 200.0), (300.0, 400.0)])) == 2

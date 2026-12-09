@@ -8,13 +8,17 @@ static.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import TypeVar
+from typing import Any, TypeVar
+
+import numpy as np
+import numpy.typing as npt
 
 from myraflib.errors import DisplayError, OperatorError, ShapeMismatchError
 
 T = TypeVar("T")
 
 OPERATORS = ("+", "-", "*", "/", "**")
+POSITION_COLUMNS = (("x_centroid", "y_centroid"), ("x", "y"), ("xcentroid", "ycentroid"))
 
 
 class Checker:
@@ -67,3 +71,36 @@ class Fixer:
         if isinstance(value, (str, bytes)) or not isinstance(value, Iterable):
             return [value]
         return list(value)
+
+    @staticmethod
+    def positions(xs: Any, ys: Any = None) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+        """Return pixel positions as two float arrays.
+
+        Accepts ``xs`` and ``ys`` (numbers or lists), or ``xs`` alone as a table
+        with ``x_centroid``/``y_centroid``, ``x``/``y`` or ``xcentroid``/``ycentroid``
+        columns (``extract``, ``daofind``, ``coordinate_picker``, ``photometry``),
+        or as (x, y) pairs.
+        """
+        columns = getattr(xs, "colnames", None) or list(getattr(xs, "columns", []))
+        if columns:
+            if ys is not None:
+                raise ValueError("give a table of positions, or xs and ys, not both")
+            for x_name, y_name in POSITION_COLUMNS:
+                if x_name in columns and y_name in columns:
+                    return Fixer._floats(xs[x_name]), Fixer._floats(xs[y_name])
+            names = ", ".join(f"{x}/{y}" for x, y in POSITION_COLUMNS)
+            raise ValueError(f"the table has no position columns ({names})")
+        if ys is not None:
+            x_values, y_values = Fixer._floats(xs), Fixer._floats(ys)
+            Checker.shape(x_values.shape, y_values.shape, "ys")
+            return x_values, y_values
+        pairs = np.asarray(xs, dtype=np.float64)
+        if pairs.ndim == 1 and pairs.size == 2:
+            pairs = pairs.reshape(1, 2)
+        if pairs.ndim != 2 or pairs.shape[1] != 2:
+            raise ValueError("give xs and ys, a table with x/y columns, or (x, y) pairs")
+        return pairs[:, 0].copy(), pairs[:, 1].copy()
+
+    @staticmethod
+    def _floats(values: Any) -> npt.NDArray[np.float64]:
+        return np.atleast_1d(np.asarray(getattr(values, "value", values), dtype=np.float64)).ravel()

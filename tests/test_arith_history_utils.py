@@ -2,12 +2,15 @@
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import numpy as np
+import pandas as pd
 import pytest
 from astropy import units as u
 from astropy.io import fits
+from astropy.table import QTable
 from astropy.nddata import CCDData, StdDevUncertainty, VarianceUncertainty
 
 from myraflib import _arith, _header
@@ -196,3 +199,33 @@ def test_fixer_to_list() -> None:
     assert Fixer.to_list(3) == [3]
     assert Fixer.to_list("abc") == ["abc"]
     assert Fixer.to_list((1, 2)) == [1, 2]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"xs": QTable({"x_centroid": [1.0, 2.0], "y_centroid": [3.0, 4.0]})},
+        {"xs": QTable({"x": [1.0, 2.0] * u.pix, "y": [3.0, 4.0] * u.pix})},
+        {"xs": pd.DataFrame({"xcentroid": [1.0, 2.0], "ycentroid": [3.0, 4.0]})},
+        {"xs": [(1.0, 3.0), (2.0, 4.0)]},
+        {"xs": [1, 2], "ys": [3, 4]},
+        {"xs": np.array([1.0, 2.0]), "ys": np.array([3.0, 4.0])},
+    ],
+)
+def test_fixer_positions(kwargs: dict[str, Any]) -> None:
+    xs, ys = Fixer.positions(**kwargs)
+    assert xs.tolist() == [1, 2] and ys.tolist() == [3, 4] and xs.dtype == np.float64
+
+
+def test_fixer_positions_single_and_errors() -> None:
+    assert [a.tolist() for a in Fixer.positions(5, 6)] == [[5], [6]]
+    assert [a.tolist() for a in Fixer.positions((5, 6))] == [[5], [6]]
+    table = QTable({"x": [1.0], "y": [2.0]})
+    with pytest.raises(ValueError, match="not both"):
+        Fixer.positions(table, [1])
+    with pytest.raises(ValueError, match="no position columns"):
+        Fixer.positions(QTable({"a": [1.0]}))
+    with pytest.raises(ValueError, match="pairs"):
+        Fixer.positions([1, 2, 3])
+    with pytest.raises(ShapeMismatchError):
+        Fixer.positions([1, 2], [1])

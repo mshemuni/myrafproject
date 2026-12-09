@@ -26,6 +26,7 @@ from myraflib import (
     _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _plotting, _storage,
 )
 from myraflib.errors import FileFormatError
+from myraflib.utils import Fixer
 
 logger = logging.getLogger(__name__)
 
@@ -384,29 +385,38 @@ class Fits:
     # ----- photometry ---------------------------------------------------
 
     def photometry(
-        self, xs: npt.ArrayLike, ys: npt.ArrayLike, apertures: float | Sequence[float] = 3.0, annulus: float = 10.0,
+        self, xs: Any, ys: npt.ArrayLike | None = None, apertures: float | Sequence[float] = 3.0, annulus: float = 10.0,
         dannulus: float = 10.0, zmag: float = 25.0, itime: float | str = 1.0, epadu: float | str = 1.0,
         readnoise: float = 0.0, calgorithm: str = "none", cbox: float = 5.0, salgorithm: str = "mode",
         headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
     ) -> QTable:
         """Return aperture photometry of the stars at ``(xs, ys)`` (0-based pixels), like IRAF ``phot``.
 
+        ``xs`` alone may be a table of positions (from ``extract``, ``daofind``,
+        ``coordinate_picker``...) or (x, y) pairs; see ``Fixer.positions``.
+
         Defaults are IRAF's. ``itime`` and ``epadu`` take a number or a header
         keyword (e.g. ``"EXPTIME"``). ``headers`` adds header values as columns
         named ``<KEY>_hea``. ``fwhm_gauss=True`` also fits a 2-D Gaussian per
         star (slow). One row per star and aperture; see ``_photometry.COLUMNS``.
         """
+        x_values, y_values = Fixer.positions(xs, ys)
         return _photometry.photometry(
-            self._loaded(), xs, ys, apertures=apertures, annulus=annulus, dannulus=dannulus, zmag=zmag,
+            self._loaded(), x_values, y_values, apertures=apertures, annulus=annulus, dannulus=dannulus, zmag=zmag,
             itime=itime, epadu=epadu, readnoise=readnoise, calgorithm=calgorithm, cbox=cbox,
             salgorithm=salgorithm, headers=headers, fwhm_gauss=fwhm_gauss, file=self._label,
         )
 
     # ----- astrometry ---------------------------------------------------
 
-    def pixels_to_skys(self, xs: npt.ArrayLike, ys: npt.ArrayLike) -> QTable:
-        """Return ``image, x, y, sky`` for 0-based pixel positions, using the image's WCS."""
-        return _astrometry.pixels_to_skys(self._loaded(), xs, ys, self._label)
+    def pixels_to_skys(self, xs: Any, ys: npt.ArrayLike | None = None) -> QTable:
+        """Return ``image, x, y, sky`` for 0-based pixel positions, using the image's WCS.
+
+        ``xs`` alone may be a table of positions (from ``extract``, ``daofind``,
+        ``coordinate_picker``...) or (x, y) pairs; see ``Fixer.positions``.
+        """
+        x_values, y_values = Fixer.positions(xs, ys)
+        return _astrometry.pixels_to_skys(self._loaded(), x_values, y_values, self._label)
 
     def skys_to_pixels(self, skys: Any = None, ra: Any = None, dec: Any = None) -> QTable:
         """Return ``image, x, y, sky`` (0-based pixels) for sky positions.
@@ -440,7 +450,8 @@ class Fits:
         (or ``x``/``y``) columns, such as ``extract()`` returns, or (x, y) pairs.
         Writing a file needs no display; a window needs Qt (``myraf[gui]``) or Tk.
         """
-        return _plotting.show(self.data(), scale=scale, sources=sources, title=self._label, output=output)
+        xs, ys = Fixer.positions(sources) if sources is not None else (None, None)
+        return _plotting.show(self.data(), scale=scale, xs=xs, ys=ys, title=self._label, output=output)
 
     def coordinate_picker(self, scale: bool = True) -> QTable:
         """Show the image and return the points clicked on it, as a table of ``x, y`` (0-based pixels)."""
