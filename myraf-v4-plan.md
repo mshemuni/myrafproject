@@ -145,6 +145,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
 - Holds a list of `Fits` objects, which load lazily. One private helper `_each(func, *args, desc=...)` applies a method to every image, with an optional tqdm progress bar. Every per-image method uses it, so there are no copied loops.
 - Parallel batches: `_each` spreads frames over worker processes that MYRaf starts itself with `python -m myraflib._worker` (not `multiprocessing`/`ProcessPoolExecutor`, whose spawn start method re-imports the user's script on Windows and macOS). Workers import only `myraflib`; each task is a small message (method name, parameters, frame path). Processes, not threads: much of the work is Python code that holds the GIL, and the free-threaded build is not supported by most dependencies yet.
   - `workers` defaults to half the CPUs (at least 1); set it with `workers=`, `--workers` in the CLI, `im config set workers N`, or the GUI settings.
+  - Frozen apps (PyInstaller and similar, where `sys.frozen` is set and `sys.executable` is the app, not Python) are not supported in 4.0, which ships through pip only. As a safety net, a frozen MYRaf runs batches in the calling process, as with `workers=1`, and logs one line saying so, instead of starting copies of the app as workers.
   - Frames are split into equal chunks, one per worker; each worker receives its chunk as a `FitsArray`. No frame is split across workers, so no memory is shared. A frame from a file travels as its path and the worker opens it itself; a frame that exists only in memory travels with its data, header, WCS, mask and uncertainty. While a worker holds such a frame it is in memory twice, so the memory budget counts it twice. With `workers=1` the batch runs in the calling process and nothing is sent.
   - Workers write the results themselves (`save_to` or temporary files); only paths and small tables travel back.
   - The memory budget (below) is split across the workers.
@@ -416,7 +417,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 50. ~~**Coverage target**~~ Decided in v0.0.53: enforced minimums of 90% for `myraflib` and `myrafcli`, 70% for `myrafgui`.
 51. ~~**One rule for defaults**~~ Decided in v0.0.54: defaults follow IRAF wherever IRAF has an equivalent.
 52. ~~**Saturation without `SATURATE`**~~ Decided in v0.0.54: integer data uses the type's maximum; float/calibrated data flags nothing and logs once; `saturation=` overrides.
-53. ~~**Worker processes on Windows/macOS**~~ Decided in v0.0.54: MYRaf starts its own workers (`python -m myraflib._worker`) that import only `myraflib`, so user scripts need no `__main__` guard on any OS.
+53. ~~**Worker processes on Windows/macOS**~~ Decided in v0.0.54: MYRaf starts its own workers (`python -m myraflib._worker`) that import only `myraflib`, so user scripts need no `__main__` guard on any OS. Frozen apps: see question 72.
 54. ~~**Cancelling**~~ Decided in v0.0.54: Ctrl+C / GUI Cancel stop the workers, keep finished frames, and handle temporary files per `temp.auto_clean`.
 55. ~~**Releasing to PyPI**~~ Decided in v0.0.54: GitHub Actions publishes on a version tag via trusted publishing, after wheel builds and install checks on all three OSs.
 56. ~~**GUI broken between phases**~~ Dropped in v0.0.55: with the restart there is no old GUI to keep running; the GUI is built fresh in phase 7.
@@ -435,9 +436,10 @@ Decide these before writing code. Each one names the place in this plan it affec
 69. ~~**What restore does**~~ Decided in v0.0.73 (issue #12): `FitsArray.restore(session)`, `im analyze --restore` and the GUI's Restore reopen the finished frames only. Unfinished frames are not rerun; the user runs the batch again. So nothing depends on history entries being exact, and no arguments file (a pickle a shared temp folder could plant) is kept. Questions 37, 40 and 68 updated.
 70. ~~**One table type**~~ Decided in v0.0.74 (issue #13): `QTable` for every result, `header()` and `imstat()` included (they were pandas `DataFrame`s, as in v3). Object columns keep mixed-type header keywords stackable; the CLI printer and the GUI tables handle one type; pandas and `pandas-stubs` are dropped. See Shared contract.
 71. ~~**How frames reach workers**~~ Decided in v0.0.75 (issue #14): the `FitsArray` is split into one chunk per worker, never splitting a frame, so no memory is shared. Frames from files travel as paths; frames only in memory travel with their data, header, WCS, mask and uncertainty, counted twice in the memory budget while a worker holds them. `workers=1` runs in the calling process. See FitsArray, Parallel batches.
+72. ~~**Workers in a frozen app**~~ Decided in v0.0.76 (issue #15): frozen or bundled builds are out of scope for 4.0 (pip only). Safety net: when `sys.frozen` is set, batches run in the calling process (as `workers=1`) with a one-line log, so `python -m myraflib._worker` (question 53) never relaunches the app. Real worker support (e.g. a `--myraf-worker` argument on the entry points) waits until an installer is planned. See FitsArray, Parallel batches.
 
 ## Version
-The document is at **v0.0.75**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.76**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -516,3 +518,4 @@ The document is at **v0.0.75**. This is the version of this design document, not
 | v0.0.73 | 2026-12-09 | Restore reopens finished frames only (issue #12, question 69); no rerun and no arguments file. Questions 37, 40 and 68 updated; Core design, CLI and GUI say so. |
 | v0.0.74 | 2026-12-09 | One table type (issue #13, question 70): every result is a `QTable`, `header()` and `imstat()` included; pandas dropped from the dependencies; migration page notes it. |
 | v0.0.75 | 2026-12-09 | How frames reach workers (issue #14, question 71): one `FitsArray` chunk per worker; file frames as paths, in-memory frames with their data and header (counted twice in the budget); `workers=1` runs in process. |
+| v0.0.76 | 2026-12-09 | Frozen apps out of scope for 4.0 (issue #15, question 72); safety net: a frozen MYRaf runs batches in process with a log line instead of starting workers. |
