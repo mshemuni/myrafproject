@@ -22,7 +22,7 @@ from astropy import units as u
 from astropy.io import fits
 from astropy.nddata import CCDData
 
-from myraflib.errors import HeaderKeyError, OverCorrectionError
+from myraflib.errors import HeaderKeyError
 from myraflib.utils import Checker
 
 logger = logging.getLogger(__name__)
@@ -47,12 +47,6 @@ PRESETS: dict[str, dict[str, Any]] = {
 # ----- corrections ---------------------------------------------------------------
 
 
-def _check_not_done(ccd: CCDData, key: str, what: str, force: bool) -> None:
-    if ccd.meta and key in ccd.meta and not force:
-        raise OverCorrectionError(f"the image is already {what} corrected ({key} = {ccd.meta[key]!r}); "
-                                  "pass force=True to correct it again")
-
-
 def _finish(result: CCDData, science: CCDData, key: str, note: str) -> CCDData:
     """Return ``result`` as float32 with the science image's header and WCS, and IRAF's keyword set."""
     header = fits.Header(science.meta) if science.meta else fits.Header()
@@ -75,7 +69,7 @@ def _as_float(ccd: CCDData) -> CCDData:
 
 def zero_correction(ccd: CCDData, zero: CCDData, zero_name: str, force: bool = False) -> CCDData:
     """Return ``ccd - zero``."""
-    _check_not_done(ccd, ZERO_KEY, "zero", force)
+    Checker.not_corrected(ccd.meta, ZERO_KEY, "zero", force)
     Checker.shape(ccd.shape, zero.shape, "zero")
     result = ccdproc.subtract_bias(_as_float(ccd), _as_float(zero))
     return _finish(result, ccd, ZERO_KEY, f"Zero level correction image is {zero_name}")
@@ -110,7 +104,7 @@ def dark_scale(ccd: CCDData, dark: CCDData, exposure: str | None) -> float:
 def dark_correction(ccd: CCDData, dark: CCDData, dark_name: str, exposure: str | None = "auto",
                     force: bool = False) -> CCDData:
     """Return ``ccd - dark × scale`` (see :func:`dark_scale`)."""
-    _check_not_done(ccd, DARK_KEY, "dark", force)
+    Checker.not_corrected(ccd.meta, DARK_KEY, "dark", force)
     Checker.shape(ccd.shape, dark.shape, "dark")
     scale = dark_scale(ccd, dark, exposure)
     result = ccdproc.subtract_dark(_as_float(ccd), _as_float(dark), dark_exposure=1 * u.s,
@@ -121,7 +115,7 @@ def dark_correction(ccd: CCDData, dark: CCDData, dark_name: str, exposure: str |
 
 def flat_correction(ccd: CCDData, flat: CCDData, flat_name: str, force: bool = False) -> CCDData:
     """Return ``ccd / (flat / mean(flat))``."""
-    _check_not_done(ccd, FLAT_KEY, "flat", force)
+    Checker.not_corrected(ccd.meta, FLAT_KEY, "flat", force)
     Checker.shape(ccd.shape, flat.shape, "flat")
     result = ccdproc.flat_correct(_as_float(ccd), _as_float(flat))
     return _finish(result, ccd, FLAT_KEY, f"Flat field image is {flat_name}")

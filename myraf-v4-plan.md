@@ -42,7 +42,7 @@ src/myraflib/
   utils.py           two classes of static methods: Checker (operator, shape, choice, length and clipping checks; raises on failure) and Fixer (returns a fixed value, e.g. to_list)
   _header.py         Header -> DataFrame, hedit, hselect, group_by keys, MYRaf history cards (write, join, parse)
   _arith.py          + - * / ** with a number or another image
-  _geometry.py       shift, rotate, crop, bin, align: method="stars" (photutils + _matching + skimage warp) or "wcs" (reproject)
+  _geometry.py       shift, rotate, crop, bin, align: method="stars" (clean sources + _matching, an affine map) or "wcs" (every pixel looked up through RA/Dec); both resample with the same code as shift/rotate (no reproject)
   _interp.py         IRAF-identical interpolants (nearest, linear, poly3, poly5, spline3, sinc, lsinc, drizzle) and boundary modes, used when match_iraf=True
   _calibration.py    zero/dark/flat correction, ccdproc, cosmic_clean, combine helpers (ccdproc.Combiner)
   _detection.py      background (Background2D, box_size=64, filter_size=3), daofind, extract (SourceFinder + SourceCatalog); photutils only
@@ -423,7 +423,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 66. **Header keys for timing** (Phase 3, `_timing`). `shift_time` and `set_timing` write v3's keys `MY-DATE`, `MY_HJD`, `MY_BJD`, `MY_ARMSS`, plus the new `MY_JD`. v3 wrote HJD under `MY_BJD` and BJD under `MY_HJD`; v4 fixes that. Keep v3's names for compatibility, or use IRAF's `JD`/`HJD`/`AIRMASS` (`setjd`, `setairmass`)?
 
 ## Version
-The document is at **v0.0.62**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.63**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -489,3 +489,4 @@ The document is at **v0.0.62**. This is the version of this design document, not
 | v0.0.60 | 2026-12-09 | Added open question 62 (IRAF `avsigclip`, `mode` scaling and combine presets, to confirm in Phase 0). |
 | v0.0.61 | 2026-12-09 | Added open question 63 (`extract()` speed at SExtractor's defaults). |
 | v0.0.62 | 2026-12-09 | Added open questions 64 (longitude sign in headers), 65 (effective airmass) and 66 (header keys for timing). |
+| v0.0.63 | 2026-12-09 | `align`: `method="wcs"` looks up every pixel through RA/Dec with MYRaf's own resampler instead of reproject (not a dependency; keeps `interpolant`, `boundary`, masks and uncertainties the same as `shift`/`rotate`); `method="stars"` uses the same resampler instead of a scikit-image warp. |

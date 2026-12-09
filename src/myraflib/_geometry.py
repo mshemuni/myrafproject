@@ -1,10 +1,14 @@
-"""Geometry: crop, bin, shift and rotate, with the WCS carried along exactly.
+"""Geometry: crop, bin, shift, rotate and align, with the WCS carried along exactly.
 
 Pixel positions are 0-based ``(x, y)`` = (column, row). Every operation is an
 affine map of pixel coordinates, ``p' = M p + t``. The image is resampled by
 looking up, for each output pixel, the input position ``M⁻¹ (p' - t)``; the
 WCS is updated with the same map (see :func:`transform_wcs`), so a sky
 position keeps its RA/Dec through any transform.
+
+``align`` resamples an image onto another image's pixel grid, found by
+matching star patterns (an affine map, as above) or through the two WCSs
+(any map, looked up pixel by pixel through RA/Dec).
 
 When every looked-up position is a whole pixel (crop, integer shift, 90°
 rotation) pixels are copied exactly and keep their type; otherwise they are
@@ -14,27 +18,33 @@ interpolated and the result is float32.
 from __future__ import annotations
 
 import logging
+from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
 from astropy.nddata import CCDData, StdDevUncertainty
+from astropy.table import QTable
 from astropy.wcs import WCS, Sip
+from astropy.wcs.utils import wcs_to_celestial_frame
 from scipy import ndimage
 from scipy.signal import convolve2d
 
-from myraflib.errors import MYRafError
-from myraflib.utils import Checker
+from myraflib import _detection, _matching
+from myraflib.errors import MatchError, MYRafError
+from myraflib.utils import Checker, Fixer
 
 logger = logging.getLogger(__name__)
 
-INTERPOLANTS = ("nearest", "linear", "poly3", "poly5", "spline3", "sinc", "lsinc", "drizzle")
-BOUNDARIES = ("nearest", "constant", "reflect", "wrap")
 BIN_METHODS = ("average", "sum")
+ALIGN_METHODS = ("stars", "wcs")
 
 # Fast path: scipy spline order for each interpolant it can do.
-_SPLINE_ORDER = {"nearest": 0, "linear": 1, "spline3": 3}
+_SPLINE_ORDER: dict[str, Literal[0, 1, 3]] = {"nearest": 0, "linear": 1, "spline3": 3}
 # Boundary names (IRAF) -> scipy modes. IRAF's "reflect" mirrors about the edge pixel.
-_SCIPY_MODE = {"nearest": "nearest", "constant": "grid-constant", "reflect": "mirror", "wrap": "grid-wrap"}
+_ScipyMode = Literal["nearest", "grid-constant", "mirror", "grid-wrap"]
+_SCIPY_MODE: dict[str, _ScipyMode] = {
+    "nearest": "nearest", "constant": "grid-constant", "reflect": "mirror", "wrap": "grid-wrap",
+}
 # Positions closer than this to a whole pixel count as whole (exact copy).
 _WHOLE_PIXEL = 1e-9
 
@@ -102,38 +112,13 @@ def transform_wcs(wcs: WCS, matrix: Matrix, offset: npt.ArrayLike, shape: tuple[
 # ----- resampling --------------------------------------------------------------
 
 
-def _check_resampling(interpolant: str, boundary: str, match_iraf: bool) -> None:
-    Checker.choice("interpolant", interpolant, INTERPOLANTS)
-    Checker.choice("boundary", boundary, BOUNDARIES)
-    if match_iraf:
-        raise NotImplementedError("match_iraf=True needs the IRAF interpolants (_interp.py), not written yet")
-    if interpolant not in _SPLINE_ORDER:
-        raise ValueError(
-            f"interpolant={interpolant!r} has no fast equivalent; use one of "
-            f"{', '.join(map(repr, _SPLINE_ORDER))}, or match_iraf=True"
-        )
-
-
-def _boundary_index(index: npt.NDArray[np.int64], size: int, boundary: str) -> npt.NDArray[np.int64]:
-    """Map whole-pixel indices outside ``0..size-1`` back inside, as the boundary mode says."""
-    if boundary == "wrap":
-        return np.mod(index, size)
-    if boundary == "reflect":
-        if size == 1:
-            return np.zeros_like(index)
-        period = 2 * (size - 1)
-        folded = np.mod(index, period)
-        return np.where(folded < size, folded, period - folded)
-    return np.clip(index, 0, size - 1)  # nearest; constant pixels are filled afterwards
-
-
 def _gather(
     array: npt.NDArray[np.generic], rows: npt.NDArray[np.int64], cols: npt.NDArray[np.int64],
     boundary: str, constant: float,
 ) -> npt.NDArray[np.generic]:
     """Copy pixels at whole positions, applying the boundary mode."""
     height, width = array.shape
-    out = array[_boundary_index(rows, height, boundary), _boundary_index(cols, width, boundary)]
+    out = array[Fixer.boundary_index(rows, height, boundary), Fixer.boundary_index(cols, width, boundary)]
     if boundary == "constant":
         outside = (rows < 0) | (rows >= height) | (cols < 0) | (cols >= width)
         if np.any(outside):
@@ -145,15 +130,28 @@ def _gather(
     return out
 
 
-def _resample(ccd: CCDData, matrix: Matrix, offset: npt.ArrayLike, shape: tuple[int, int],
-              interpolant: str, boundary: str, constant: float) -> CCDData:
-    """Return ``ccd`` moved by ``p' = M p + t`` onto an output grid of ``shape``."""
+def _affine_lookup(matrix: Matrix, offset: npt.ArrayLike,
+                   shape: tuple[int, int]) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Return the input ``(x, y)`` that each output pixel of ``shape`` comes from, for ``p' = M p + t``."""
     inverse = np.linalg.inv(matrix)
     shift = np.asarray(offset, dtype=np.float64)
     out_rows, out_cols = np.indices(shape, dtype=np.float64)
     out_xy = np.stack([out_cols.ravel(), out_rows.ravel()]) - shift[:, None]
     in_x, in_y = inverse @ out_xy
-    in_x, in_y = in_x.reshape(shape), in_y.reshape(shape)
+    return in_x.reshape(shape), in_y.reshape(shape)
+
+
+def _resample(ccd: CCDData, matrix: Matrix, offset: npt.ArrayLike, shape: tuple[int, int],
+              interpolant: str, boundary: str, constant: float) -> CCDData:
+    """Return ``ccd`` moved by ``p' = M p + t`` onto an output grid of ``shape``."""
+    in_x, in_y = _affine_lookup(matrix, offset, shape)
+    wcs = transform_wcs(ccd.wcs, matrix, offset, shape) if ccd.wcs is not None else None
+    return _sample(ccd, in_x, in_y, wcs, interpolant, boundary, constant)
+
+
+def _sample(ccd: CCDData, in_x: npt.NDArray[np.float64], in_y: npt.NDArray[np.float64], wcs: WCS | None,
+            interpolant: str, boundary: str, constant: float) -> CCDData:
+    """Return a new image whose pixel ``(row, col)`` is ``ccd`` at ``(in_x[row, col], in_y[row, col])``."""
     near_x, near_y = np.rint(in_x), np.rint(in_y)
     whole = np.all(np.abs(in_x - near_x) < _WHOLE_PIXEL) and np.all(np.abs(in_y - near_y) < _WHOLE_PIXEL)
     rows, cols = near_y.astype(np.int64), near_x.astype(np.int64)
@@ -176,7 +174,6 @@ def _resample(ccd: CCDData, matrix: Matrix, offset: npt.ArrayLike, shape: tuple[
     mask = None
     if ccd.mask is not None:
         mask = np.asarray(_gather(np.asarray(ccd.mask, bool), rows, cols, boundary, False), dtype=bool)
-    wcs = transform_wcs(ccd.wcs, matrix, shift, shape) if ccd.wcs is not None else None
     return _new_ccd(ccd, data, wcs, mask, std)
 
 
@@ -250,7 +247,7 @@ def bin_image(ccd: CCDData, factor_x: int, factor_y: int, method: str = "average
 def shift(ccd: CCDData, x_shift: float, y_shift: float, interpolant: str = "linear",
           boundary: str = "nearest", constant: float = 0.0, match_iraf: bool = False) -> CCDData:
     """Return ``ccd`` moved by ``(x_shift, y_shift)`` pixels; the size stays the same."""
-    _check_resampling(interpolant, boundary, match_iraf)
+    Checker.resampling(interpolant, boundary, match_iraf)
     return _resample(ccd, np.eye(2), (x_shift, y_shift), ccd.shape, interpolant, boundary, constant)
 
 
@@ -271,9 +268,89 @@ def rotate(ccd: CCDData, angle: float, interpolant: str = "linear", boundary: st
 
     The output has the same size as the input.
     """
-    _check_resampling(interpolant, boundary, match_iraf)
+    Checker.resampling(interpolant, boundary, match_iraf)
     matrix = rotation_matrix(angle)
     height, width = ccd.shape
     centre = np.array([(width - 1) / 2, (height - 1) / 2])
     offset = centre - matrix @ centre
     return _resample(ccd, matrix, offset, ccd.shape, interpolant, boundary, constant)
+
+
+# ----- alignment ---------------------------------------------------------------
+
+
+def _positions(table: QTable) -> Matrix:
+    return np.column_stack([np.asarray(table["x_centroid"], dtype=np.float64),
+                            np.asarray(table["y_centroid"], dtype=np.float64)])
+
+
+def star_transform(ccd: CCDData, reference: CCDData) -> tuple[Matrix, Matrix]:
+    """Return ``(M, t)`` taking pixel positions on ``ccd`` to the same stars on ``reference``.
+
+    Stars are the clean sources of each image (brightest first), matched by
+    their pattern (``_matching``); shift, rotation and scale are found.
+    Raises :class:`MatchError` when the patterns cannot be matched.
+    """
+    source = _positions(_detection.clean_sources(ccd))
+    target = _positions(_detection.clean_sources(reference))
+    try:
+        found, (matched, _) = _matching.find_transform(source, target, kind="similarity")
+    except MatchError as exc:
+        raise MatchError(f"cannot align by stars ({exc}; source = image, target = reference); "
+                         "try method='wcs' if both images are plate solved") from exc
+    matrix, offset = _matching.affine_parts(found)
+    logger.info("aligned by %d stars: rotation %.4f deg, scale %.6f, shift (%.3f, %.3f)", len(matched),
+                np.rad2deg(found.rotation), found.scale, offset[0], offset[1])
+    return matrix, offset
+
+
+def _same_celestial(wcs: WCS, reference_wcs: WCS) -> bool:
+    return bool(wcs.to_header_string(relax=True) == reference_wcs.to_header_string(relax=True))
+
+
+def _wcs_lookup(wcs: WCS, reference_wcs: WCS,
+                shape: tuple[int, int]) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Return the ``(x, y)`` on the image (``wcs``) of every pixel of the reference grid, through RA/Dec.
+
+    Exact for any WCS, distortions included; the two may use different
+    celestial frames (the sky positions are converted).
+    """
+    rows, cols = np.indices(shape, dtype=np.float64)
+    if _same_celestial(wcs, reference_wcs):
+        return cols, rows
+    sky = reference_wcs.pixel_to_world(cols.ravel(), rows.ravel())
+    sky = sky.transform_to(wcs_to_celestial_frame(wcs))
+    world: list[npt.NDArray[np.float64]] = [np.empty(0), np.empty(0)]
+    world[wcs.wcs.lng] = np.asarray(sky.spherical.lon.deg, dtype=np.float64)
+    world[wcs.wcs.lat] = np.asarray(sky.spherical.lat.deg, dtype=np.float64)
+    in_x, in_y = wcs.all_world2pix(world[0], world[1], 0, quiet=True)
+    return np.asarray(in_x, dtype=np.float64).reshape(shape), np.asarray(in_y, dtype=np.float64).reshape(shape)
+
+
+def align(ccd: CCDData, reference: CCDData, method: str = "stars", interpolant: str = "linear",
+          boundary: str = "nearest", constant: float = 0.0, match_iraf: bool = False) -> CCDData:
+    """Return ``ccd`` resampled onto the pixel grid of ``reference`` (same size, same stars at the same pixels).
+
+    ``method="stars"`` matches the star patterns of the two images (shift,
+    rotation and scale); ``method="wcs"`` maps every pixel through RA/Dec and
+    needs both images plate solved. The result takes the reference's WCS
+    (or, by stars with an unsolved reference, the image's own WCS moved).
+    """
+    Checker.resampling(interpolant, boundary, match_iraf)
+    Checker.choice("method", method, ALIGN_METHODS)
+    shape = (int(reference.shape[0]), int(reference.shape[1]))
+    own: WCS | None = None
+    if method == "stars":
+        matrix, offset = star_transform(ccd, reference)
+        in_x, in_y = _affine_lookup(matrix, offset, shape)
+        if reference.wcs is None and ccd.wcs is not None:
+            own = transform_wcs(ccd.wcs, matrix, offset, shape)
+    else:
+        Checker.solved(ccd, "image")
+        Checker.solved(reference, "reference")
+        in_x, in_y = _wcs_lookup(ccd.wcs, reference.wcs, shape)
+    wcs = own
+    if reference.wcs is not None:
+        wcs = reference.wcs.deepcopy()
+        wcs.pixel_shape = (shape[1], shape[0])
+    return _sample(ccd, in_x, in_y, wcs, interpolant, boundary, constant)

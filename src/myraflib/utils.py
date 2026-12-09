@@ -7,17 +7,25 @@ static.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, TypeVar
 
 import numpy as np
 import numpy.typing as npt
 
-from myraflib.errors import DisplayError, OperatorError, ShapeMismatchError
+from myraflib.errors import (
+    ApiKeyError, DisplayError, NotSolvedError, OperatorError, OverCorrectionError, ShapeMismatchError,
+)
 
 T = TypeVar("T")
 
 OPERATORS = ("+", "-", "*", "/", "**")
+# Resampling (shift, rotate, align): IRAF's interpolant and boundary names, and those the fast
+# (scipy) path can do; the rest need match_iraf=True.
+INTERPOLANTS = ("nearest", "linear", "poly3", "poly5", "spline3", "sinc", "lsinc", "drizzle")
+FAST_INTERPOLANTS = ("nearest", "linear", "spline3")
+BOUNDARIES = ("nearest", "constant", "reflect", "wrap")
+API_KEY_HELP = "https://nova.astrometry.net/api_help"
 POSITION_COLUMNS = (("x_centroid", "y_centroid"), ("x", "y"), ("xcentroid", "ycentroid"))
 
 
@@ -61,6 +69,45 @@ class Checker:
         if value not in choices:
             raise ValueError(f"{name}={value!r} is not valid; use one of {', '.join(map(repr, choices))}")
 
+    @staticmethod
+    def resampling(interpolant: str, boundary: str, match_iraf: bool) -> None:
+        """Raise unless ``interpolant`` and ``boundary`` can be used, with or without ``match_iraf``.
+
+        ``ValueError`` for an unknown name, or an interpolant with no fast
+        equivalent when ``match_iraf`` is False; ``NotImplementedError`` for
+        ``match_iraf=True`` until the IRAF interpolants are written.
+        """
+        Checker.choice("interpolant", interpolant, INTERPOLANTS)
+        Checker.choice("boundary", boundary, BOUNDARIES)
+        if match_iraf:
+            raise NotImplementedError("match_iraf=True needs the IRAF interpolants (_interp.py), not written yet")
+        if interpolant not in FAST_INTERPOLANTS:
+            raise ValueError(
+                f"interpolant={interpolant!r} has no fast equivalent; use one of "
+                f"{', '.join(map(repr, FAST_INTERPOLANTS))}, or match_iraf=True"
+            )
+
+    @staticmethod
+    def not_corrected(header: Mapping[str, Any] | None, key: str, what: str, force: bool) -> None:
+        """Raise :class:`OverCorrectionError` if ``header`` has ``key`` (e.g. ``ZEROCOR``) and ``force`` is False."""
+        if header and key in header and not force:
+            raise OverCorrectionError(f"the image is already {what} corrected ({key} = {header[key]!r}); "
+                                      "pass force=True to correct it again")
+
+    @staticmethod
+    def solved(ccd: Any, name: str = "image") -> None:
+        """Raise :class:`NotSolvedError` unless ``ccd`` has a celestial WCS; ``name`` says which image."""
+        wcs = getattr(ccd, "wcs", None)
+        if wcs is None or not wcs.has_celestial:
+            raise NotSolvedError(f"the {name} has no celestial WCS; plate solve it first (solve_field)")
+
+    @staticmethod
+    def api_key(key: str | None) -> None:
+        """Raise :class:`ApiKeyError` if no astrometry.net API key is given."""
+        if not key:
+            raise ApiKeyError(f"an astrometry.net API key is needed: get a free one at {API_KEY_HELP}, "
+                              "then pass api_key= or set it in the settings")
+
 
 class Fixer:
     """Helpers that return a corrected value."""
@@ -100,6 +147,24 @@ class Fixer:
         if pairs.ndim != 2 or pairs.shape[1] != 2:
             raise ValueError("give xs and ys, a table with x/y columns, or (x, y) pairs")
         return pairs[:, 0].copy(), pairs[:, 1].copy()
+
+    @staticmethod
+    def boundary_index(index: npt.NDArray[np.int64], size: int, boundary: str) -> npt.NDArray[np.int64]:
+        """Return whole-pixel indices outside ``0..size-1`` moved back inside, as the boundary mode says.
+
+        ``wrap`` wraps around, ``reflect`` mirrors about the edge pixel, and
+        ``nearest`` (also used for ``constant``, whose pixels are filled
+        afterwards) takes the closest edge pixel.
+        """
+        if boundary == "wrap":
+            return np.mod(index, size)
+        if boundary == "reflect":
+            if size == 1:
+                return np.zeros_like(index)
+            period = 2 * (size - 1)
+            folded = np.mod(index, period)
+            return np.where(folded < size, folded, period - folded)
+        return np.clip(index, 0, size - 1)
 
     @staticmethod
     def _floats(values: Any) -> npt.NDArray[np.float64]:

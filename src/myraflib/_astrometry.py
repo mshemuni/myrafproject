@@ -31,14 +31,13 @@ from astropy.table import QTable
 from astropy.wcs import WCS
 
 from myraflib import _detection, _storage
-from myraflib.errors import ApiKeyError, CoordinateError, NotSolvedError, SolveError
+from myraflib.errors import CoordinateError, SolveError
 from myraflib.utils import Checker
 
 logger = logging.getLogger(__name__)
 
 MIN_SOURCES = 10
 MAX_UPLOADED_SOURCES = 200
-API_KEY_HELP = "https://nova.astrometry.net/api_help"
 
 type CoordInput = SkyCoord | str | float | int | Sequence[Any] | npt.NDArray[Any]
 
@@ -109,8 +108,8 @@ def _parse_skys(skys: CoordInput) -> SkyCoord:
 
 
 def _celestial(ccd: CCDData) -> WCS:
-    if ccd.wcs is None or not ccd.wcs.has_celestial:
-        raise NotSolvedError("the image has no celestial WCS; plate solve it first (solve_field)")
+    """Return the image's celestial WCS (raises :class:`NotSolvedError` if there is none)."""
+    Checker.solved(ccd)
     return ccd.wcs
 
 
@@ -173,9 +172,7 @@ def map_to_sky(ccd: CCDData, label: str = "") -> QTable:
 
 
 def _client(api_key: str | None) -> Any:
-    if not api_key:
-        raise ApiKeyError(f"an astrometry.net API key is needed: get a free one at {API_KEY_HELP}, "
-                          "then pass api_key= or set it in the settings")
+    Checker.api_key(api_key)
     from astroquery.astrometry_net import AstrometryNet
 
     client = AstrometryNet()

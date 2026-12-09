@@ -309,6 +309,23 @@ class Fits:
             "constant": constant, "match_iraf": match_iraf,
         })
 
+    def align(self, reference: Fits, method: str = "stars", interpolant: str = "linear", boundary: str = "nearest",
+              constant: float = 0.0, match_iraf: bool = False) -> Fits:
+        """Return the image resampled onto ``reference``'s pixel grid, so the same stars sit on the same pixels.
+
+        ``method="stars"`` matches the star patterns of both images (shift,
+        rotation and scale; the images need not be plate solved).
+        ``method="wcs"`` maps every pixel through RA/Dec and needs both images
+        plate solved. The result has the reference's size and WCS. Other
+        options are as for :meth:`shift`.
+        """
+        result = _geometry.align(self._loaded(), reference._loaded(), method, interpolant, boundary, constant,
+                                 match_iraf)
+        return self._derived(result, "align", {
+            "reference": reference, "method": method, "interpolant": interpolant, "boundary": boundary,
+            "constant": constant, "match_iraf": match_iraf,
+        })
+
     # ----- calibration --------------------------------------------------
 
     def zero_correction(self, zero: Fits, force: bool = False) -> Fits:

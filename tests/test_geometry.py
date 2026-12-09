@@ -11,7 +11,7 @@ from astropy.wcs import WCS, DistortionLookupTable
 from scipy import ndimage
 
 from myraflib import _geometry
-from myraflib.errors import MYRafError
+from myraflib.errors import MatchError, MYRafError, NotSolvedError
 from myraflib.fits import Fits
 
 Array = npt.NDArray[np.float64]
@@ -288,3 +288,100 @@ def test_original_unchanged(small: Fits) -> None:
     small.rotate(45).shift(1.5, 2).bin(2).crop(0, 0, 2, 2)
     assert np.array_equal(small.data(), before)
     assert small.history() == []
+
+
+# ----- align --------------------------------------------------------------------
+
+
+def test_star_transform_recovers_rotation_and_shift(sample: Fits) -> None:
+    angle, shift = 7.0, np.array([4.5, -3.25])
+    moved = sample.rotate(angle).shift(*shift)
+    matrix, offset = _geometry.star_transform(moved.ccd(), sample.ccd())
+    height, width = sample.data().shape
+    centre = np.array([(width - 1) / 2, (height - 1) / 2])
+    back = _geometry.rotation_matrix(angle).T
+    assert np.allclose(matrix, back, atol=5e-4)  # rotation within ~0.03°, scale within 5e-4
+    assert np.allclose(offset, centre - back @ (shift + centre), atol=0.1)
+
+
+def test_align_by_stars(sample: Fits) -> None:
+    moved = sample.rotate(7).shift(4.5, -3.25)
+    out = moved.align(sample)
+    assert out.data().shape == sample.data().shape and out.data().dtype == np.float32
+    assert out.pure_header()["CRPIX1"] == sample.pure_header()["CRPIX1"]  # the reference's WCS
+    # Star positions agree with the reference to a fraction of a pixel.
+    matrix, offset = _geometry.star_transform(out.ccd(), sample.ccd())
+    assert np.allclose(matrix, np.eye(2), atol=5e-4) and np.allclose(offset, 0, atol=0.1)
+
+
+def test_align_by_stars_onto_another_size(sample: Fits) -> None:
+    reference = sample.crop(60, 40, 760, 800)  # the stars must largely overlap (brightest 50 are matched)
+    out = sample.shift(2.5, 1).align(reference)
+    assert out.data().shape == (800, 760)
+    assert out.pure_header()["CRPIX1"] == reference.pure_header()["CRPIX1"]
+
+
+def test_align_by_stars_unsolved_reference_keeps_own_wcs(sample: Fits) -> None:
+    reference = Fits.from_data_header(sample.data())
+    assert reference.ccd().wcs is None
+    out = sample.shift(3, 2).align(reference)
+    x, y = _grid(sample.data().shape)
+    expected = np.array(WCS(sample.pure_header()).pixel_to_world_values(x, y))
+    got = np.array(WCS(out.pure_header()).pixel_to_world_values(x, y))
+    assert np.allclose(got, expected, rtol=0, atol=1e-5)
+    assert Fits.from_data_header(sample.data()).align(reference).ccd().wcs is None
+
+
+@pytest.mark.parametrize("image_name", ["sample", "sip_image"])
+def test_align_by_wcs_looks_up_exact_positions(image_name: str, request: pytest.FixtureRequest) -> None:
+    image: Fits = request.getfixturevalue(image_name)
+    angle, dx, dy = 30.0, 2.25, -1.5
+    moved = image.rotate(angle).shift(dx, dy)
+    shape = image.data().shape
+    in_x, in_y = _geometry._wcs_lookup(moved.ccd().wcs, image.ccd().wcs, shape)
+    rows, cols = np.indices(shape, dtype=np.float64)
+    expected_x, expected_y = _rotation_forward(shape, angle)(cols.ravel(), rows.ravel())
+    assert np.allclose(in_x.ravel(), expected_x + dx, rtol=0, atol=1e-6)
+    assert np.allclose(in_y.ravel(), expected_y + dy, rtol=0, atol=1e-6)
+    # One interpolation at those positions: the same as resampling with the known map.
+    out = moved.align(image, method="wcs")
+    by_hand = ndimage.map_coordinates(moved.data().astype(np.float64), [in_y, in_x], order=1, mode="nearest")
+    assert np.allclose(out.data(), by_hand, rtol=1e-6)
+
+
+def test_align_by_wcs_same_grid_copies_pixels(sample: Fits) -> None:
+    out = sample.align(sample, method="wcs")
+    assert out.data().dtype == sample.data().dtype
+    assert np.array_equal(out.data(), sample.data())
+
+
+def test_align_by_wcs_onto_a_crop(sample: Fits) -> None:
+    reference = sample.crop(10, 20, 300, 200)
+    out = sample.align(reference, method="wcs")
+    assert out.data().shape == (200, 300)
+    assert np.allclose(out.data(), reference.data(), rtol=1e-6, atol=1e-3)
+
+
+def test_align_errors(sample: Fits) -> None:
+    flat = Fits.from_data_header(np.full((50, 50), 100.0))
+    with pytest.raises(MatchError, match="method='wcs'"):
+        flat.align(sample)
+    with pytest.raises(NotSolvedError, match="the image has no celestial WCS"):
+        flat.align(sample, method="wcs")
+    with pytest.raises(NotSolvedError, match="the reference has no celestial WCS"):
+        sample.align(flat, method="wcs")
+    with pytest.raises(ValueError):
+        sample.align(sample, method="pixels")
+    with pytest.raises(NotImplementedError):
+        sample.align(sample, match_iraf=True)
+
+
+def test_align_history_and_original_unchanged(sample: Fits) -> None:
+    moved = sample.shift(1.5, 0)
+    before = moved.data().copy()
+    out = moved.align(sample, method="wcs", boundary="constant")
+    assert out.history()[-1].startswith(
+        f"align(reference=Fits({sample.label!r}), method='wcs', interpolant='linear', boundary='constant', "
+        "constant=0.0, match_iraf=False)"
+    )
+    assert np.array_equal(moved.data(), before) and moved.history() == out.history()[:-1]

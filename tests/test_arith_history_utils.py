@@ -13,10 +13,13 @@ from astropy.io import fits
 from astropy.table import QTable
 from astropy.nddata import CCDData, StdDevUncertainty, VarianceUncertainty
 
-from myraflib import _arith, _header
-from myraflib.errors import DisplayError, OperatorError, ShapeMismatchError, UnitMismatchError
+from myraflib import _arith, _geometry, _header
+from myraflib.errors import (
+    ApiKeyError, DisplayError, NotSolvedError, OperatorError, OverCorrectionError, ShapeMismatchError,
+    UnitMismatchError,
+)
 from myraflib.fits import Fits
-from myraflib.utils import Checker, Fixer
+from myraflib.utils import FAST_INTERPOLANTS, Checker, Fixer
 
 # ----- arithmetic ----------------------------------------------------------
 
@@ -195,6 +198,46 @@ def test_checker() -> None:
         Checker.choice("mode", "c", ["a", "b"])
 
 
+def test_checker_resampling() -> None:
+    for interpolant in ("nearest", "linear", "spline3"):
+        Checker.resampling(interpolant, "constant", False)
+    with pytest.raises(ValueError, match="no fast equivalent"):
+        Checker.resampling("poly5", "nearest", False)
+    with pytest.raises(ValueError, match="interpolant="):
+        Checker.resampling("cubic", "nearest", False)
+    with pytest.raises(ValueError, match="boundary="):
+        Checker.resampling("linear", "edge", False)
+    with pytest.raises(NotImplementedError, match="_interp.py"):
+        Checker.resampling("linear", "nearest", True)
+    # The fast names are exactly the ones _geometry can resample.
+    assert tuple(_geometry._SPLINE_ORDER) == FAST_INTERPOLANTS
+
+
+def test_checker_not_corrected() -> None:
+    header = fits.Header({"ZEROCOR": "done"})
+    Checker.not_corrected(header, "DARKCOR", "dark", False)
+    Checker.not_corrected(None, "ZEROCOR", "zero", False)
+    Checker.not_corrected(header, "ZEROCOR", "zero", True)
+    with pytest.raises(OverCorrectionError, match="already zero corrected .*force=True"):
+        Checker.not_corrected(header, "ZEROCOR", "zero", False)
+
+
+def test_checker_solved(small: Fits) -> None:
+    Checker.solved(small.ccd())
+    unsolved = Fits.from_data_header(np.zeros((3, 3))).ccd()
+    with pytest.raises(NotSolvedError, match="the image has no celestial WCS"):
+        Checker.solved(unsolved)
+    with pytest.raises(NotSolvedError, match="the reference has no celestial WCS"):
+        Checker.solved(unsolved, "reference")
+
+
+def test_checker_api_key() -> None:
+    Checker.api_key("abc123")
+    for missing in (None, ""):
+        with pytest.raises(ApiKeyError, match="nova.astrometry.net"):
+            Checker.api_key(missing)
+
+
 def test_fixer_to_list() -> None:
     assert Fixer.to_list(3) == [3]
     assert Fixer.to_list("abc") == ["abc"]
@@ -239,3 +282,20 @@ def test_fixer_flatten_and_merge() -> None:
     assert merged == {"a": {"b": 9, "c": 2, "x": 0}, "d": [5], "y": {"z": 1}}
     assert base == {"a": {"b": 1, "c": 2}, "d": [1]}  # the base is not changed
     assert Fixer.merge({"a": {"b": 1}}, {"a": 5}) == {"a": 5}
+
+
+@pytest.mark.parametrize(("boundary", "expected"), [
+    ("nearest", [0, 0, 0, 1, 2, 3, 3, 3]),
+    ("constant", [0, 0, 0, 1, 2, 3, 3, 3]),  # filled with the constant afterwards
+    ("wrap", [2, 3, 0, 1, 2, 3, 0, 1]),
+    ("reflect", [2, 1, 0, 1, 2, 3, 2, 1]),  # mirrored about the edge pixel
+])
+def test_fixer_boundary_index(boundary: str, expected: list[int]) -> None:
+    index = np.arange(-2, 6, dtype=np.int64)
+    assert Fixer.boundary_index(index, 4, boundary).tolist() == expected
+
+
+def test_fixer_boundary_index_single_pixel_axis() -> None:
+    index = np.array([-3, 0, 4], dtype=np.int64)
+    for boundary in ("nearest", "wrap", "reflect"):
+        assert Fixer.boundary_index(index, 1, boundary).tolist() == [0, 0, 0]
