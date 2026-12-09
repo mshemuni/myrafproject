@@ -1,5 +1,6 @@
 """Arithmetic, history entries and the utils helpers."""
 
+import ast
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -9,8 +10,10 @@ import numpy as np
 import pandas as pd
 import pytest
 from astropy import units as u
+from astropy.coordinates import EarthLocation, SkyCoord
 from astropy.io import fits
 from astropy.table import QTable
+from astropy.time import Time
 from astropy.nddata import CCDData, StdDevUncertainty, VarianceUncertainty
 
 from myraflib import _arith, _geometry, _header
@@ -135,6 +138,72 @@ def test_make_entry_format() -> None:
 def test_format_value_of_fits(small: Fits) -> None:
     assert _header.format_value(small) == f"Fits({small.label!r})"
     assert _header.format_value((1, 2)) == "(1, 2)"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (list(np.linspace(1, 800, 2000)), "[1.0, 1.3996998499249624, 1.7993996998499249, ..., 800.0]"),
+        (tuple(range(10)), "(0, 1, 2, ..., 9)"),
+        ([1, 2, 3, 4], "[1, 2, 3, 4]"),
+        (np.float64(2.5), "2.5"),
+        (np.int16(3), "3"),
+        (np.zeros((20, 30), np.float32), "array(shape=(20, 30), dtype='float32')"),
+        (30 * u.min, "Quantity(30.0, 'min')"),
+        (np.arange(3.0) * u.s, "Quantity(array(shape=(3,), dtype='float64'), 's')"),
+        (SkyCoord(85.25 * u.deg, -2.45 * u.deg), "SkyCoord(85.25, -2.45, unit='deg', frame='icrs')"),
+        (SkyCoord([1, 2] * u.deg, [3, 4] * u.deg), "SkyCoord(shape=(2,), frame='icrs')"),
+        (Time("2020-01-01T22:00:00", scale="utc"), "Time('2020-01-01T22:00:00.000', scale='utc')"),
+        (Time(["2020-01-01", "2020-01-02"]), "Time(shape=(2,), scale='utc')"),
+        (QTable({"x": [1.0, 2.0], "y": [3.0, 4.0]}), "QTable(length=2, names=['x', 'y'])"),
+        ({"a": 1, "b": [1, 2, 3, 4, 5]}, "{'a': 1, 'b': [1, 2, 3, ..., 5]}"),
+        ({str(i): i for i in range(6)}, "{'0': 0, '1': 1, '2': 2, ...: ...}"),
+        ("/data/Gökçe/a.fits", r"'/data/G\xf6k\xe7e/a.fits'"),
+        (None, "None"),
+        (object, "type(...)"),
+    ],
+)
+def test_format_value_is_short_valid_ascii_python(value: Any, expected: str) -> None:
+    text = _header.format_value(value)
+    assert text == expected
+    assert text.isascii() and text.isprintable()
+    ast.parse(text)  # valid Python
+
+
+def test_format_value_of_earth_location() -> None:
+    place = EarthLocation.from_geodetic(-17.88 * u.deg, 28.76 * u.deg, 2396 * u.m)
+    text = _header.format_value(place)
+    assert text.startswith("EarthLocation.from_geodetic(lon=-17.88")
+    rebuilt = eval(text, {"EarthLocation": EarthLocation})  # the summary rebuilds the place
+    assert rebuilt.lat.deg == pytest.approx(28.76) and rebuilt.height.to_value(u.m) == pytest.approx(2396)
+    many = EarthLocation.from_geodetic([1, 2] * u.deg, [3, 4] * u.deg)
+    assert _header.format_value(many) == "EarthLocation(shape=(2,))"
+
+
+def test_long_entries_are_capped() -> None:
+    many = [f"/data/night/frame_{index:05d}_with_a_long_name.fits" for index in range(4)]
+    entry = _header.make_entry("combine", {"files": many, "path": "x" * 900, "method": "average"})
+    assert len(entry) <= 8 * _header._CHUNK
+    assert "path=..." in entry and "files=['/data/night/frame_00000" in entry and "method='average'" in entry
+    ast.parse(_header.split_entry(entry)[0])
+    header = fits.Header()
+    _header.add_entry(header, entry)
+    assert len(_header.history_cards(header)) <= 9  # 8 cards, plus one if a split had to avoid a space
+    assert _header.myraf_entries(header) == [entry]
+    hopeless = _header.make_entry("f", {f"argument_{i}": "y" * 100 for i in range(20)})
+    assert hopeless.startswith("f(argument_0=..., argument_1=...")  # longest (then first) values go; names stay
+    assert len(hopeless) <= 8 * _header._CHUNK
+
+
+def test_history_of_astropy_arguments(tmp_path: Path) -> None:
+    header = fits.Header({"DATE-OBS": "2020-01-01T21:59:30", "EXPTIME": 60.0})
+    image = Fits.from_data_header(np.zeros((8, 8), np.float32), header)
+    place = EarthLocation.from_geodetic(-17.88 * u.deg, 28.76 * u.deg, 2396 * u.m)
+    timed = image.set_timing(target=SkyCoord(85.25 * u.deg, -2.45 * u.deg), location=place)  # raised before
+    saved = timed.save(tmp_path / "t.fits")
+    assert saved.history()[-1].startswith("set_timing(target=SkyCoord(85.25, -2.45, unit='deg', frame='icrs'), "
+                                          "location=EarthLocation.from_geodetic(lon=-17.88")
+    assert image.shift_time(30 * u.min).history()[-1].startswith("shift_time(amount=Quantity(30.0, 'min')")
 
 
 def test_long_entries_continue_and_join() -> None:
