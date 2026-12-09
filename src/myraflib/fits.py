@@ -16,7 +16,6 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.nddata import CCDData
@@ -165,8 +164,8 @@ class Fits:
         """Return the header, with the current WCS and unit written in."""
         return _storage.full_header(self._loaded())
 
-    def header(self) -> pd.DataFrame:
-        """Return the header as a one-row table indexed by :attr:`label`."""
+    def header(self) -> QTable:
+        """Return the header as a one-row ``QTable``: ``image`` (:attr:`label`), then one column per keyword."""
         return _header.header_table(self.pure_header(), self._label)
 
     def history(self, myraf_only: bool = True) -> list[str]:
@@ -186,8 +185,8 @@ class Fits:
             raise IndexError(f"pixel outside the image ({width} x {height})")
         return self._loaded().data[ys, xs]
 
-    def imstat(self) -> pd.DataFrame:
-        """Return IRAF ``imstatistics``-style statistics: npix, mean, stddev, min, max.
+    def imstat(self) -> QTable:
+        """Return IRAF ``imstatistics``-style statistics as a one-row ``QTable``: image, npix, mean, stddev, min, max.
 
         Masked pixels are left out. ``stddev`` is the sample standard deviation.
         """
@@ -197,13 +196,14 @@ class Fits:
             pixels = pixels[~np.asarray(ccd.mask, bool)]
         pixels = pixels.ravel()
         row = {
+            "image": self._label,
             "npix": pixels.size,
             "mean": float(pixels.mean()) if pixels.size else np.nan,
             "stddev": float(pixels.std(ddof=1)) if pixels.size > 1 else np.nan,
             "min": float(pixels.min()) if pixels.size else np.nan,
             "max": float(pixels.max()) if pixels.size else np.nan,
         }
-        return pd.DataFrame([row], index=pd.Index([self._label], name="image"))
+        return QTable(rows=[row])
 
     # ----- writing ------------------------------------------------------
 

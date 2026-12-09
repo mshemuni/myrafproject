@@ -22,8 +22,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
-import pandas as pd
 from astropy.io import fits
+from astropy.table import Column, QTable
 
 from myraflib._version import __version__
 
@@ -191,9 +191,11 @@ def split_entry(entry: str) -> tuple[str, str]:
     return entry.strip(), ""
 
 
-def header_table(header: fits.Header, label: str) -> pd.DataFrame:
-    """Return the header as a one-row table indexed by ``label``.
+def header_table(header: fits.Header, label: str) -> QTable:
+    """Return the header as a one-row ``QTable``: an ``image`` column (``label``), then one column per keyword.
 
+    Keyword columns hold objects, so tables of several images stack even when a
+    keyword's type differs between them (``EXPTIME = 30`` and ``'30s'``).
     ``HISTORY`` and ``COMMENT`` cards are joined with newlines into one column each.
     """
     row: dict[str, Any] = {}
@@ -204,4 +206,9 @@ def header_table(header: fits.Header, label: str) -> pd.DataFrame:
             row[keyword] = "\n".join(str(value) for value in header[keyword])
         else:
             row[keyword] = header[keyword]
-    return pd.DataFrame([row], index=pd.Index([label], name="image"))
+    table = QTable({"image": [label]})
+    for keyword, value in row.items():
+        column = Column(length=1, dtype=object, name=keyword)
+        column[0] = value  # set after creation, so numpy never turns a value into an array
+        table[keyword] = column
+    return table

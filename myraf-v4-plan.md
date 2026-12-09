@@ -40,7 +40,7 @@ src/myraflib/
   errors.py          exceptions (from error.py)
   _storage.py        lazy loading path -> CCDData, unit from BUNIT else ADU, WCS keywords put back into the header, save() and dtype choice
   utils.py           two classes of static methods: Checker (operator, shape, choice, length and clipping checks; raises on failure) and Fixer (returns a fixed value, e.g. to_list)
-  _header.py         Header -> DataFrame, hedit, hselect, group_by keys, MYRaf history cards (write, join, parse)
+  _header.py         Header -> QTable, hedit, hselect, group_by keys, MYRaf history cards (write, join, parse)
   _arith.py          + - * / ** with a number or another image
   _geometry.py       shift, rotate, crop, bin, align: method="stars" (clean sources + _matching, an affine map) or "wcs" (every pixel looked up through RA/Dec); both resample with the same code as shift/rotate (no reproject)
   _interp.py         IRAF-identical interpolants (nearest, linear, poly3, poly5, spline3, sinc, lsinc, drizzle) and boundary modes, used when match_iraf=True
@@ -164,6 +164,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - Disk check (at GUI start and before spilling): MYRaf measures how much space its leftover temporary files use on the temp folder's disk. It notifies only when free space is low (default < 10% free) **and** cleanup would make a real difference (MYRaf leftovers use ≥ 5% of the disk); both thresholds are settings. The message shows the effect, e.g. "Disk 90% full. MYRaf leftovers use 10% (48 GB). Cleaning would bring free space from 10% to 20%." If MYRaf uses little or nothing, there is no notice. The CLI and Python log the same message.
 
 ### Shared contract
+- Every result table is an astropy `QTable`: `header()`, `imstat()`, `hselect`, `group_by`, photometry, `extract`, `daofind`, `pixels_to_skys`, `skys_to_pixels`, `coordinate_picker`. Per-image tables start with an `image` column (the label). Header values go in object columns, so a keyword with different types in different files (`EXPTIME = 30` and `'30s'`) stacks, and a missing keyword is masked. `to_pandas()` gives pandas. Inputs may still be any table with the right column names, pandas included. pandas is not a dependency.
 - Pixel positions are 0-based everywhere: library, CLI and GUI, as in v3 and as numpy, astropy and photutils count. `x` is the column and `y` the row; a pixel's centre is on the whole number, so the first pixel is `(0, 0)` with its centre at `(0.0, 0.0)`. IRAF, DS9, WCSTools, SExtractor and the FITS standard count from 1: their position is MYRaf's plus 1, fractions included. The CLI's shared `--one-based` flag reads and writes 1-based positions instead (for comparing with DS9 or IRAF by hand), and every CLI output that holds positions states its origin in its header line. The GUI shows 0-based positions and labels them. IRAF ports (`_interp`, `_imcombine`) work 1-based inside and convert at their edges.
 - `protocol.py` declares the shared method names and signatures once, as a `typing.Protocol`. mypy checks that `Fits` and `FitsArray` both satisfy it. `models.py` (`Data`/`DataArray`) is deleted. The CLI parity test reads its method list from the same Protocol.
 
@@ -325,7 +326,7 @@ src/myrafgui/
 
      | Install | Adds |
      |---|---|
-     | `myraf` | library and `im` CLI: astropy, astroquery, ccdproc, photutils, scikit-image, numpy, scipy, pandas, matplotlib, mpl_point_clicker, opencv-python-headless, tqdm, argcomplete, psutil |
+     | `myraf` | library and `im` CLI: astropy, astroquery, ccdproc, photutils, scikit-image, numpy, scipy, matplotlib, mpl_point_clicker, opencv-python-headless, tqdm, argcomplete, psutil |
      | `myraf[gui]` | PySide6, ginga, qt-themes |
      | `myraf[test]` | `myraf[gui]`, pytest, pytest-cov, pytest-qt, mypy, flake8, tox, nbconvert |
      | `myraf[docs]` | sphinx, furo, sphinx-typo3-theme, sphinx-copybutton, nbsphinx, nbconvert |
@@ -345,6 +346,7 @@ src/myrafgui/
 8. **Docs.**
    - Write the docs fresh: an overview of the in-memory model, per-method API pages (generated), the CLI with tab-completion setup, the GUI, and example notebooks.
    - Add a v3 to v4 migration page and a changelog. Both, and the README, state that v3 is discontinued.
+   - The migration page says that v3's pandas results (`header()`, `imstat()`, ...) are astropy `QTable`s now, with `image` as a column, not the index; `.to_pandas()` converts.
    - The migration page states the pixel origin: positions stay 0-based, as in v3; IRAF, DS9 and WCSTools positions are MYRaf's plus 1, and the CLI's `--one-based` flag uses theirs.
 
 ## Verification
@@ -430,9 +432,10 @@ Decide these before writing code. Each one names the place in this plan it affec
 67. ~~**Pixel origin**~~ Decided in v0.0.71 (issue #10): 0-based everywhere, library, CLI and GUI, as v3's library and numpy/astropy/photutils count; the CLI's `--one-based` flag reads and writes IRAF/DS9-style 1-based positions, and CLI output states its origin. Golden tests subtract 1 from 1-based tools' positions; the migration page says positions are unchanged from v3. See Shared contract.
 68. ~~**Length of history entries**~~ Decided in v0.0.72 (issue #11): history entries in the header, `history()` and table `meta` are short summaries (long lists shortened, astropy objects as rebuilding calls, at most 8 cards per entry; see Fits, History); the temporary session keeps the exact arguments in a binary file for restore (dropped in v0.0.73: restore does not rerun, question 69). This also fixed two bugs: a `SkyCoord` or table argument was written with its multi-line `repr`, which FITS refuses (`set_timing(target=SkyCoord(...))` raised `ValueError`), and a `Quantity` or `EarthLocation` was written as `array(shape=())`, losing its value.
 69. ~~**What restore does**~~ Decided in v0.0.73 (issue #12): `FitsArray.restore(session)`, `im analyze --restore` and the GUI's Restore reopen the finished frames only. Unfinished frames are not rerun; the user runs the batch again. So nothing depends on history entries being exact, and no arguments file (a pickle a shared temp folder could plant) is kept. Questions 37, 40 and 68 updated.
+70. ~~**One table type**~~ Decided in v0.0.74 (issue #13): `QTable` for every result, `header()` and `imstat()` included (they were pandas `DataFrame`s, as in v3). Object columns keep mixed-type header keywords stackable; the CLI printer and the GUI tables handle one type; pandas and `pandas-stubs` are dropped. See Shared contract.
 
 ## Version
-The document is at **v0.0.73**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.74**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -509,3 +512,4 @@ The document is at **v0.0.73**. This is the version of this design document, not
 | v0.0.71 | 2026-12-09 | Pixel origin specified (issue #10, question 67): 0-based everywhere; CLI `--one-based` flag; golden tests convert 1-based tools' positions; migration page states it. |
 | v0.0.72 | 2026-12-09 | History entries summarised and capped at 8 cards (issue #11, question 68); exact arguments for restore kept by the temporary session in a binary file (question 37 updated). |
 | v0.0.73 | 2026-12-09 | Restore reopens finished frames only (issue #12, question 69); no rerun and no arguments file. Questions 37, 40 and 68 updated; Core design, CLI and GUI say so. |
+| v0.0.74 | 2026-12-09 | One table type (issue #13, question 70): every result is a `QTable`, `header()` and `imstat()` included; pandas dropped from the dependencies; migration page notes it. |

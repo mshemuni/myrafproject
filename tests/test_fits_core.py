@@ -4,10 +4,10 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import pandas as pd
 import pytest
 from astropy.io import fits
 from astropy.nddata import CCDData
+from astropy.table import QTable, vstack
 
 import myraflib
 from myraflib.errors import FileFormatError
@@ -113,10 +113,20 @@ def test_ccd_returns_a_copy(sample: Fits) -> None:
 def test_header_table(small: Fits) -> None:
     result = small + 1
     table = result.header()
-    assert isinstance(table, pd.DataFrame)
-    assert table.index.tolist() == [result.label]
-    assert table["OBJECT"].iloc[0] == "test"
-    assert "MYRaf: imarith" in table["HISTORY"].iloc[0]
+    assert isinstance(table, QTable) and len(table) == 1
+    assert table.colnames[0] == "image" and table["image"][0] == result.label
+    assert table["OBJECT"][0] == "test"
+    assert "MYRaf: imarith" in table["HISTORY"][0]
+
+
+def test_header_tables_stack_with_mixed_types() -> None:
+    first = Fits.from_data_header(np.zeros((2, 2)), fits.Header({"EXPTIME": 30, "FILTER": "V", "FLAG": True}))
+    second = Fits.from_data_header(np.zeros((2, 2)), fits.Header({"EXPTIME": "30s", "GAIN": 1.5}))
+    table = vstack([first.header(), second.header()])  # FitsArray.header() will stack like this
+    assert table["EXPTIME"].tolist() == [30, "30s"]
+    assert table["FILTER"][0] == "V" and table["FILTER"].mask.tolist() == [False, True]
+    assert table["GAIN"][1] == 1.5 and table["FLAG"][0] is True
+    assert table.to_pandas()["EXPTIME"].tolist() == [30, "30s"]
 
 
 def test_history_all_cards(small_header: fits.Header) -> None:
@@ -137,8 +147,9 @@ def test_value(small: Fits) -> None:
 
 def test_imstat(small: Fits) -> None:
     stats = small.imstat()
-    row = stats.iloc[0]
-    assert stats.index[0] == small.label
+    row = stats[0]
+    assert isinstance(stats, QTable) and stats.colnames == ["image", "npix", "mean", "stddev", "min", "max"]
+    assert row["image"] == small.label
     assert row["npix"] == 100 and row["min"] == 0 and row["max"] == 99
     assert row["mean"] == pytest.approx(49.5)
     assert row["stddev"] == pytest.approx(np.std(np.arange(100), ddof=1))
@@ -148,13 +159,13 @@ def test_imstat_leaves_out_masked_pixels() -> None:
     ccd_data = np.array([[1.0, 2.0], [3.0, 100.0]])
     image = Fits.from_data_header(ccd_data)
     image._loaded().mask = ccd_data > 50
-    assert image.imstat().iloc[0]["max"] == 3.0
+    assert image.imstat()[0]["max"] == 3.0
 
 
 def test_imstat_of_fully_masked_image() -> None:
     image = Fits.from_data_header(np.ones((2, 2)))
     image._loaded().mask = np.ones((2, 2), bool)
-    row = image.imstat().iloc[0]
+    row = image.imstat()[0]
     assert row["npix"] == 0 and np.isnan(row["mean"]) and np.isnan(row["stddev"])
 
 

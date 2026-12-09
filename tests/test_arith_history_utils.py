@@ -7,7 +7,6 @@ from typing import Any
 from unittest import mock
 
 import numpy as np
-import pandas as pd
 import pytest
 from astropy import units as u
 from astropy.coordinates import EarthLocation, SkyCoord
@@ -327,12 +326,20 @@ def test_fixer_to_list() -> None:
     assert Fixer.to_list((1, 2)) == [1, 2]
 
 
+class _PandasLike(dict):  # type: ignore[type-arg]
+    """A table found by its ``columns`` attribute, as a pandas DataFrame is (pandas is not a dependency)."""
+
+    @property
+    def columns(self) -> list[str]:
+        return list(self)
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
         {"xs": QTable({"x_centroid": [1.0, 2.0], "y_centroid": [3.0, 4.0]})},
         {"xs": QTable({"x": [1.0, 2.0] * u.pix, "y": [3.0, 4.0] * u.pix})},
-        {"xs": pd.DataFrame({"xcentroid": [1.0, 2.0], "ycentroid": [3.0, 4.0]})},
+        {"xs": _PandasLike({"xcentroid": [1.0, 2.0], "ycentroid": [3.0, 4.0]})},
         {"xs": [(1.0, 3.0), (2.0, 4.0)]},
         {"xs": [1, 2], "ys": [3, 4]},
         {"xs": np.array([1.0, 2.0]), "ys": np.array([3.0, 4.0])},
