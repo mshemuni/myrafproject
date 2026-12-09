@@ -18,8 +18,10 @@ import numpy.typing as npt
 import pandas as pd
 from astropy.io import fits
 from astropy.nddata import CCDData
+from astropy.table import QTable
+from photutils.background import Background2D
 
-from myraflib import _arith, _calibration, _geometry, _header, _storage
+from myraflib import _arith, _calibration, _detection, _geometry, _header, _storage
 from myraflib.errors import FileFormatError
 
 logger = logging.getLogger(__name__)
@@ -347,3 +349,31 @@ class Fits:
         }
         result = _calibration.cosmic_clean(self._loaded(), **params)
         return self._derived(result, "cosmic_clean", params)
+
+    # ----- detection ----------------------------------------------------
+
+    def background(self, box_size: int = 64, filter_size: int = 3) -> Background2D:
+        """Return the 2-D background and its RMS (photutils ``Background2D``, SExtractor's defaults)."""
+        return _detection.background(self._loaded(), box_size, filter_size)
+
+    def extract(self, threshold: float = 1.5, n_pixels: int = 5, deblend: bool = True, n_levels: int = 32,
+                contrast: float = 0.005, box_size: int = 64, filter_size: int = 3) -> QTable:
+        """Return the sources in the image, SExtractor style, with photutils ``SourceCatalog``'s default columns.
+
+        Defaults are SExtractor's: ``threshold`` 1.5 x background RMS on the
+        filtered image, at least ``n_pixels`` 5 connected pixels, deblending with
+        ``n_levels`` 32 and ``contrast`` 0.005.
+        """
+        return _detection.extract(self._loaded(), threshold, n_pixels, deblend, n_levels, contrast,
+                                  box_size, filter_size)
+
+    def daofind(self, fwhm: float = 2.5, threshold: float = 4.0, sigma: float | None = None, ratio: float = 1.0,
+                theta: float = 0.0, sigma_radius: float = 1.5, sharpness: tuple[float, float] = (0.2, 1.0),
+                roundness: tuple[float, float] = (-1.0, 1.0), exclude_border: bool = False) -> QTable:
+        """Return the stars found by DAOFIND (photutils ``DAOStarFinder``) with IRAF's defaults.
+
+        ``threshold`` is in units of ``sigma`` (the background noise; measured
+        from the background map when not given).
+        """
+        return _detection.daofind(self._loaded(), fwhm, threshold, sigma, ratio, theta, sigma_radius,
+                                  sharpness, roundness, exclude_border)
