@@ -61,6 +61,15 @@ def test_iraf_error_and_magnitude_formulas() -> None:
     assert std == pytest.approx(5.0, rel=0.15)
 
 
+def test_readnoise_is_recorded_but_not_in_the_error() -> None:
+    ccd = _ccd(_star_image(noise=5.0))
+    plain = P.photometry(ccd, 50.3, 40.7, apertures=5.0)
+    noisy = P.photometry(ccd, 50.3, 40.7, apertures=5.0, readnoise=12.0)
+    assert noisy["flux_error"][0] == plain["flux_error"][0]  # as IRAF phot for stars (apcopmags)
+    assert noisy["mag_err"][0] == plain["mag_err"][0]
+    assert noisy.meta["readnoise"] == 12.0 and plain.meta["readnoise"] == 0.0
+
+
 def test_header_numbers() -> None:
     header = fits.Header({"EXPTIME": "30"})
     assert P.header_number(header, "EXPTIME", "itime") == 30.0

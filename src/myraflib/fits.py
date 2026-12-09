@@ -439,7 +439,9 @@ class Fits:
         or a table with a ``sky`` column (placed with this image's WCS).
 
         Defaults are IRAF's. ``itime`` and ``epadu`` take a number or a header
-        keyword (e.g. ``"EXPTIME"``). ``headers`` adds header values as columns
+        keyword (e.g. ``"EXPTIME"``). ``readnoise`` is recorded in ``table.meta``
+        only: as in IRAF ``phot`` for stars, it does not change ``flux_error`` or
+        ``mag_err``. ``headers`` adds header values as columns
         named ``<KEY>_hea``. ``fwhm_gauss=True`` also fits a 2-D Gaussian per
         star (slow). One row per star and aperture; see ``_photometry.COLUMNS``.
         """

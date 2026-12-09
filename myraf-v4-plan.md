@@ -113,7 +113,8 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - Sky: an annulus from `annulus` to `annulus + dannulus`, fitted with `salgorithm` ("mode", "median", "mean", "centroid") and sigma clipping.
   - Flux: sum inside each aperture minus aperture area × sky.
   - Magnitude: `mag = zmag − 2.5·log10(flux) + 2.5·log10(itime)`.
-  - Error: `flux/epadu + area·σ² + area²·σ²/nsky`, and `merr = 1.0857·error/flux`.
+  - Error: `error = sqrt(flux/epadu + area·σ² + area²·σ²/nsky)`, and `merr = 1.0857·error/flux`.
+  - `readnoise` is not in the error: as in IRAF `phot` for stars (`emission=yes`, `apcopmags`), it is recorded in `table.meta` only and does not change `flux_error` or `mag_err`. IRAF uses it only for absorption features (`emission=no`, `apconmags`: `area·(readnoise/epadu)²`), which MYRaf does not measure. The docstrings, the CLI `--readnoise` help and the GUI field say so.
   - `itime` and `epadu` accept a number or a header keyword.
   - Defaults are IRAF's own (`datapars`, `centerpars`, `fitskypars`, `photpars`), including sky rejection by 3σ clipping with up to 10 iterations. Phase 0 checks every default against IRAF's parameter files.
 - Photometry result: an astropy `QTable`, one row per (file, star, aperture), with units on each column. Columns: `order, file, datetime, method, id, x, y, x_centroid, y_centroid, ra, dec, aperture, flux, flux_error, sky, sky_std, nsky, area, cier, sier, pier, flag, snr, fwhm_gauss, fwhm_moment, fwhm_radial, mag, mag_err, *keys`.
@@ -290,7 +291,7 @@ src/myrafgui/
   - Forms load them lazily (`FitsArray.from_paths`) and write results with `FitsArray.save(directory)` or `save_to`.
   - `import_video` saves the frames to a folder the user picks, which removes the `is_temp` workaround.
   - The display keeps an in-memory `Fits`, so a preview doesn't need a file.
-- **Photometry form:** fields for the IRAF parameters (apertures, annulus, dannulus, zmag, itime, epadu, readnoise, centering and sky algorithms), passed to `photometry(...)`. The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
+- **Photometry form:** fields for the IRAF parameters (apertures, annulus, dannulus, zmag, itime, epadu, readnoise, centering and sky algorithms), passed to `photometry(...)`. The readnoise field's tooltip says it is recorded only and does not change the errors. The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
 - **Theme setting:** "System" or a qt-themes theme (default `one_dark_two`); v3's custom colours (`SCHEMA`) become a MYRaf theme.
 - **Analyze storage window** (Tools → Analyze storage): lists leftover temporary sessions with size, date, frames and status, with Restore (opens the finished frames) and Delete for each. It never opens on its own. At startup and before spilling, the GUI checks free disk space; only if it is low and MYRaf leftovers use space does a small notice offer to open the window.
 - **WCS form:** `skys_to_pixels` accepts typed RA/Dec in degrees or sexagesimal.
@@ -437,9 +438,10 @@ Decide these before writing code. Each one names the place in this plan it affec
 70. ~~**One table type**~~ Decided in v0.0.74 (issue #13): `QTable` for every result, `header()` and `imstat()` included (they were pandas `DataFrame`s, as in v3). Object columns keep mixed-type header keywords stackable; the CLI printer and the GUI tables handle one type; pandas and `pandas-stubs` are dropped. See Shared contract.
 71. ~~**How frames reach workers**~~ Decided in v0.0.75 (issue #14): the `FitsArray` is split into one chunk per worker, never splitting a frame, so no memory is shared. Frames from files travel as paths; frames only in memory travel with their data, header, WCS, mask and uncertainty, counted twice in the memory budget while a worker holds them. `workers=1` runs in the calling process. See FitsArray, Parallel batches.
 72. ~~**Workers in a frozen app**~~ Decided in v0.0.76 (issue #15): frozen or bundled builds are out of scope for 4.0 (pip only). Safety net: when `sys.frozen` is set, batches run in the calling process (as `workers=1`) with a one-line log, so `python -m myraflib._worker` (question 53) never relaunches the app. Real worker support (e.g. a `--myraf-worker` argument on the entry points) waits until an installer is planned. See FitsArray, Parallel batches.
+73. ~~**`readnoise` and the photometry error**~~ Decided in v0.0.77 (issue #16): documented only. As in IRAF `phot` for stars, `readnoise` is recorded in `table.meta` and does not change `flux_error` or `mag_err`; IRAF uses it only for absorption features (`emission=no`). No opt-in CCD-equation term. See Photometry.
 
 ## Version
-The document is at **v0.0.76**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.77**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -519,3 +521,4 @@ The document is at **v0.0.76**. This is the version of this design document, not
 | v0.0.74 | 2026-12-09 | One table type (issue #13, question 70): every result is a `QTable`, `header()` and `imstat()` included; pandas dropped from the dependencies; migration page notes it. |
 | v0.0.75 | 2026-12-09 | How frames reach workers (issue #14, question 71): one `FitsArray` chunk per worker; file frames as paths, in-memory frames with their data and header (counted twice in the budget); `workers=1` runs in process. |
 | v0.0.76 | 2026-12-09 | Frozen apps out of scope for 4.0 (issue #15, question 72); safety net: a frozen MYRaf runs batches in process with a log line instead of starting workers. |
+| v0.0.77 | 2026-12-09 | `readnoise` documented as recorded only, not in the photometry error, as in IRAF `phot` for stars (issue #16, question 73); error formula's square root added. |

@@ -8,6 +8,11 @@ partial-pixel weights) minus area x sky, and IRAF's error formula::
     mag   = zmag - 2.5 log10(flux) + 2.5 log10(itime)
     merr  = 1.0857 * error / flux
 
+``readnoise`` is not in it: as in IRAF ``phot`` for stars (``emission=yes``,
+``apcopmags``), it is only recorded in ``table.meta`` and does not change
+``flux_error`` or ``mag_err``. IRAF uses it only for absorption features
+(``emission=no``), which MYRaf does not measure.
+
 Problems are reported with IRAF's ``cier``/``sier``/``pier`` codes (see
 :data:`CENTER_CODES`, :data:`SKY_CODES`, :data:`PHOT_CODES`; checked against
 IRAF's apphot documentation in phase 0). ``flag`` holds MYRaf's own tracking
@@ -342,6 +347,8 @@ def photometry(
 
     ``ids`` (default 1, 2, ...; ``None`` leaves an id empty) and ``flags`` come
     from tracking. ``itime`` and ``epadu`` accept a number or a header keyword.
+    ``readnoise`` is recorded in ``table.meta`` only; it does not change the
+    errors (as in IRAF ``phot`` for stars).
     """
     Checker.choice("calgorithm", calgorithm, CENTER_ALGORITHMS)
     Checker.choice("salgorithm", salgorithm, SKY_ALGORITHMS)
