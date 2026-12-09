@@ -39,7 +39,7 @@ src/myraflib/
   protocol.py        ImageOps Protocol: shared method list, checked by mypy
   errors.py          exceptions (from error.py)
   _storage.py        lazy loading path -> CCDData, unit from BUNIT else ADU, WCS keywords put back into the header, save() and dtype choice
-  _validate.py       turning scalars into lists, length checks, operator, method and clipping checks (replaces Fixer/Check)
+  utils.py           two classes of static methods: Checker (operator, shape, choice, length and clipping checks; raises on failure) and Fixer (returns a fixed value, e.g. to_list)
   _header.py         Header -> DataFrame, hedit, hselect, group_by keys, MYRaf history cards (write, join, parse)
   _arith.py          + - * / ** with a number or another image
   _geometry.py       shift, rotate, crop, bin, align: method="stars" (photutils + _matching + skimage warp) or "wcs" (reproject)
@@ -326,7 +326,7 @@ src/myrafgui/
      | `myraf[docs]` | sphinx, furo, sphinx-typo3-theme, sphinx-copybutton, nbsphinx, nbconvert |
 
    - No `requirements*.txt` files: the extras above are the only dependency lists.
-2. **Core.** Write `_storage`, `_validate`, and the `Fits` skeleton: constructors, `data`/`header`/`pure_header`/`ccd`/`value`/`imstat`, `save`, and the operators. Add tests.
+2. **Core.** Write `_storage`, `utils` (`Checker`, `Fixer`), and the `Fits` skeleton: constructors, `data`/`header`/`pure_header`/`ccd`/`value`/`imstat`, `save`, and the operators. Add tests.
 3. **Write the operations, one module at a time, each with tests:** `_header`, `_arith`, `_geometry`, `_calibration`, `_detection`, `_photometry`, `_astrometry` (including numeric `skys_to_pixels`), `_plotting`, `_matching` (from aafitrans, cleaned to pass flake8 and mypy, with its own tests), `_timing` (from the GUI's header calculator), `config` (from the GUI's settings and observatories).
 4. **FitsArray.** Rewrite it using `_each`, add the batch methods and `save_to`. Add `protocol.py` and get mypy passing.
 5. ~~**Remove the old code**~~ Dropped in v0.0.55: the restart begins from an empty tree, so there is nothing to remove.
@@ -416,7 +416,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 59. **Bringing macOS back to CI** (Phase 1 CI). When and how: a specific image (e.g. `macos-15`) instead of `macos-latest`, macOS only on `main`/tags, or a scheduled nightly run?
 
 ## Version
-The document is at **v0.0.57**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.58**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -477,3 +477,4 @@ The document is at **v0.0.57**. This is the version of this design document, not
 | v0.0.55 | 2026-12-09 | Restart: v4 begins from an empty tree on the fork `mshemuni/myrafproject`, branch `v4-redesign` (only `LICENSE` and `sample.fits` kept). Phase 1 writes all config fresh; phase 5 dropped; phase 7 builds the GUI fresh; phase 8 writes docs fresh. Questions 56 (dropped) and 57 (decided) added; open question 58 added. |
 | v0.0.56 | 2026-12-09 | Open question 58 decided: GUI forms are Qt Designer `.ui` files compiled with `pyside6-uic`. |
 | v0.0.57 | 2026-12-09 | macOS removed from CI for now (slow runner queues). Added open question 59. |
+| v0.0.58 | 2026-12-09 | `_validate.py` renamed `utils.py`, with two classes of static methods: `Checker` (only checks, raises on failure) and `Fixer` (returns a fixed value). |
