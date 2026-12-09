@@ -220,18 +220,60 @@ def test_combine_sigclip_rejection() -> None:
     assert np.allclose(_calibration.combine(images, reject="sigclip").data, 100.5)
 
 
-def test_combine_scaling() -> None:
-    by_level = _calibration.combine(_ccds(10, 20, 40), scale="median")
-    assert np.allclose(by_level.data, 10)
-    by_mean = _calibration.combine(_ccds(10, 20, 40), scale="mean")
-    assert np.allclose(by_mean.data, 10)
-    by_exposure = _calibration.combine(_ccds(10, 20, 40, EXPTIME=[1.0, 2.0, 4.0]), scale="exposure")
-    assert np.allclose(by_exposure.data, 10)
-    assert by_exposure.meta["EXPTIME"] == 1.0
+@pytest.mark.parametrize("scale", ["mode", "median", "mean"])
+def test_combine_scaling_to_the_mean_level(scale: str) -> None:
+    # IRAF divides the factors by their mean: the result has the mean level, not the first image's.
+    out = _calibration.combine(_ccds(10, 20, 40), scale=scale)
+    assert np.allclose(out.data, 70 / 3)
+
+
+def test_combine_exposure_scaling_and_header() -> None:
+    out = _calibration.combine(_ccds(10, 20, 40, EXPTIME=[1.0, 2.0, 4.0], DARKTIME=[2.0, 3.0, 5.0]),
+                               scale="exposure")
+    assert np.allclose(out.data, 70 / 3)
+    assert out.meta["EXPTIME"] == pytest.approx(7 / 3)  # the mean exposure
+    assert out.meta["DARKTIME"] == pytest.approx((2 / 1 + 3 / 2 + 5 / 4) / 3 * 7 / 3)
+    unscaled = _calibration.combine(_ccds(10, 20, EXPTIME=[1.0, 3.0]))
+    assert unscaled.meta["EXPTIME"] == 2.0 and "DARKTIME" not in unscaled.meta
+    assert "EXPTIME" not in _calibration.combine(_ccds(10, 20)).meta
     with pytest.raises(HeaderKeyError):
         _calibration.combine(_ccds(10, 20), scale="exposure")
+
+
+def test_combine_ignores_scaling_with_a_zero_level() -> None:
+    assert np.allclose(_calibration.combine(_ccds(0, 20), scale="median").data, 10)  # IRAF warns and goes on
+
+
+def test_scale_factors() -> None:
+    assert _calibration.scale_factors(_ccds(1, 2), "none").tolist() == [1.0, 1.0]
+    assert np.allclose(_calibration.scale_factors(_ccds(1, 3), "median"), [0.5, 1.5])
     with pytest.raises(ValueError):
-        _calibration.combine(_ccds(0, 20), scale="median")
+        _calibration.scale_factors([CCDData(np.full((2, 2), np.nan), unit="adu")] * 2, "mean")
+
+
+def test_combine_avsigclip_and_masks() -> None:
+    # One hot pixel: avsigclip's sigma is per line, so an outlier in every pixel would not stand out.
+    images = _ccds(100, 101, 102, 103, 104)
+    images[4].data[0, 0] = 10000
+    out = _calibration.combine(images, reject="avsigclip")
+    assert out.data[0, 0] == 101.5 and np.all(out.data.ravel()[1:] == 102) and out.mask is None
+    masked = [CCDData(np.full((2, 2), value, np.float32), unit="adu", mask=np.ones((2, 2), bool))
+              for value in (1, 2)]
+    blank = _calibration.combine(masked, blank=7.0)
+    assert np.all(blank.data == 7) and np.all(blank.mask)
+    assert _calibration.combine(images, reject="avsigclip", nkeep=-1).data[0, 0] == 101.5
+
+
+def test_combine_sigclip_with_scaling() -> None:
+    out = _calibration.combine(_ccds(10, 20, 40), reject="sigclip", scale="median")
+    assert np.allclose(out.data, 70 / 3)
+
+
+def test_combine_signed_short_truncates_scaled_values() -> None:
+    images = [CCDData(np.full((3, 4), value, np.int16), unit="adu") for value in (10, 21)]
+    out = _calibration.combine(images, scale="median")
+    # Factors 10/15.5 and 21/15.5: both images scale to 15.5, which IRAF's int16 code stores as 15.
+    assert np.all(out.data == 15)
 
 
 def test_combine_keeps_first_header_and_wcs(small_header: fits.Header) -> None:
@@ -249,7 +291,7 @@ def test_combine_errors() -> None:
         _calibration.combine([])
     with pytest.raises(ShapeMismatchError):
         _calibration.combine([CCDData(np.ones((2, 2)), unit="adu"), CCDData(np.ones((3, 3)), unit="adu")])
-    for option in ({"method": "mode"}, {"reject": "ccdclip"}, {"scale": "mode"}):
+    for option in ({"method": "mode"}, {"reject": "ccdclip"}, {"scale": "exptime"}):
         with pytest.raises(ValueError):
             _calibration.combine(_ccds(1, 2), **option)
 

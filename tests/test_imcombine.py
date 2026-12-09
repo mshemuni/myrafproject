@@ -1,0 +1,289 @@
+"""IRAF combine port: the vectorised code against literal (loop by loop) ports of IRAF's routines."""
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+import numpy.typing as npt
+import pytest
+
+from myraflib import _imcombine
+
+F32 = np.float32
+
+
+# ----- literal ports, as IRAF writes them -------------------------------------------------
+
+
+def _ref_mode(a: npt.NDArray[np.float32], integer: bool = False) -> np.float32:
+    """``ic_mode``, loop for loop (1-based indices)."""
+    n = len(a)
+    if n < 10:
+        return F32(a[n // 2 - 1])
+    i = int(F32(1) + F32(n) * (F32(1) - F32(0.8)) / F32(2))
+    j = int(F32(1) + F32(n) * (F32(1) + F32(0.8)) / F32(2))
+    z1, z2 = F32(a[i - 1]), F32(a[j - 1])
+    if _imcombine._fp_equal(z1, z2):
+        return z1
+    zstep, zbin = F32(0.01) * (z2 - z1), F32(0.1) * (z2 - z1)
+    if integer:
+        zstep, zbin = max(F32(1), zstep), max(F32(1), zbin)
+    z1 = z1 - zstep
+    k, nmax, mode = i, 0, z1
+    while True:
+        z1 = z1 + zstep
+        z2 = z1 + zbin
+        while i < j and a[i - 1] < z1:
+            i += 1
+        while k < j and a[k - 1] < z2:
+            k += 1
+        if k - i > nmax:
+            nmax, mode = k - i, F32(a[(i + k) // 2 - 1])
+        if k >= j:
+            return mode
+
+
+def _ref_minmax(values: list[float], nlow: int, nhigh: int, nimages: int) -> list[float]:
+    """``ic_mm`` for one pixel: the kept values, in the order IRAF leaves them."""
+    d = [F32(v) for v in values]
+    n1 = len(d)
+    flow = F32(nlow) / F32(nimages) if nlow >= 1 else F32(nlow)
+    fhigh = F32(nhigh) / F32(nimages) if nhigh >= 1 else F32(nhigh)
+    lo, hi = int(flow * F32(n1) + F32(0.001)), int(fhigh * F32(n1) + F32(0.001))
+    pairs = min(lo, hi)
+    lo, hi = lo - pairs, hi - pairs
+    for _ in range(pairs):
+        d1 = d[0]
+        dmax = dmin = d1
+        jmax = jmin = 1
+        d2 = d1
+        for jj in range(2, n1 + 1):
+            d2 = d1
+            d1 = d[jj - 1]
+            if d1 > dmax:
+                dmax, jmax = d1, jj
+            elif d1 < dmin:
+                dmin, jmin = d1, jj
+        j = n1 - 1
+        if jmax < j:
+            d[jmax - 1] = d2 if jmin != j else d1
+        if jmin < j:
+            d[jmin - 1] = d1 if jmax != n1 else d2
+        n1 -= 2
+    for count, better in ((lo, lambda x, y: x < y), (hi, lambda x, y: x > y)):
+        for _ in range(count):
+            d1 = d[0]
+            best, jbest = d1, 1
+            for jj in range(2, n1 + 1):
+                d1 = d[jj - 1]
+                if better(d1, best):
+                    best, jbest = d1, jj
+            if jbest < n1:
+                d[jbest - 1] = d1
+            n1 -= 1
+    return d[:n1]
+
+
+def _ref_avsigclip(cube: npt.NDArray[np.float32], scales: npt.NDArray[np.float32], doscale1: bool, nkeep: int,
+                   lsigma: float, hsigma: float, blank: float) -> npt.NDArray[np.float32]:
+    """``ic_mavsigclip`` + ``ic_average`` line by line: pass 1 written out, pass 2 by ``avsigclip_line``."""
+    nimages, height, width = cube.shape
+    out = np.zeros((height, width), np.float32)
+    for row in range(height):
+        values = cube[:, row, :]
+        ids = np.argsort(values, axis=0, kind="stable")
+        d = np.take_along_axis(values, ids, axis=0)
+        n = np.full(width, nimages, np.int64)
+        s, n2 = F32(0), 0
+        for col in range(width):
+            middle = nimages // 2
+            med = F32(d[middle, col]) if nimages % 2 else F32((d[middle - 1, col] + d[middle, col]) / F32(2))
+            for j in range(nimages):
+                level = med / scales[ids[j, col]] if doscale1 else med
+                s = F32(s + (d[j, col] - med) ** 2 / max(F32(1), F32(level)))
+            n2 += nimages
+        nl, n1 = np.ones(width, np.int64), n.copy()
+        if n2 > 1:
+            s = F32(np.sqrt(s / F32(n2 - 1)))
+            nl, n1, _ = _imcombine.avsigclip_line(d, ids, n, scales, doscale1, float(s), nkeep, lsigma,
+                                                  hsigma, blank)
+        for col in range(width):
+            kept = list(d[:, col])
+            if n1[col] > 0 and nl[col] > 1:
+                j = max(nl[col], n1[col] + 1)
+                for place in range(1, min(n1[col], nl[col] - 1) + 1):
+                    kept[place - 1] = kept[j - 1]
+                    j += 1
+            total = F32(0)
+            for value in kept[:n1[col]]:
+                total = F32(total + value)
+            out[row, col] = total / F32(n1[col]) if n1[col] else F32(blank)
+    return out
+
+
+# ----- statistics and scaling ------------------------------------------------------------
+
+
+def test_sample_steps_until_under_ten_thousand() -> None:
+    assert len(_imcombine.sample(np.ones((50, 60)))) == 3000
+    assert len(_imcombine.sample(np.ones((200, 200)))) == 67 * 67  # step 2 gives exactly 10,000
+    assert len(_imcombine.sample(np.ones((2000, 2000)))) == 200 * 200  # steps stop at 10
+    data = np.arange(12.0).reshape(3, 4)
+    mask = data > 5
+    assert _imcombine.sample(data, mask).tolist() == [0, 1, 2, 3, 4, 5]
+    with pytest.raises(ValueError):
+        _imcombine.sample(data, np.ones_like(mask))
+
+
+def test_mode_matches_literal_port() -> None:
+    rng = np.random.default_rng(1)
+    for size in (5, 12, 100, 3000):
+        for values in (rng.normal(100, 10, size), rng.poisson(30, size), rng.exponential(5, size)):
+            a = np.sort(values.astype(np.float32))
+            assert _imcombine.mode(a) == _ref_mode(a)
+            assert _imcombine.mode(a, integer=True) == _ref_mode(a, integer=True)
+
+
+def test_mode_simple_cases() -> None:
+    assert _imcombine.mode(np.array([1, 2, 3, 4], np.float32)) == 2  # fewer than 10: a[n/2]
+    assert _imcombine.mode(np.full(20, 7, np.float32)) == 7  # no range
+    peaked = np.sort(np.concatenate([np.full(50, 10.0), np.linspace(0, 100, 50)]).astype(np.float32))
+    assert _imcombine.mode(peaked) == 10
+
+
+def test_statistic() -> None:
+    data = np.arange(1, 13, dtype=np.uint16).reshape(3, 4)
+    assert _imcombine.statistic(data, "median") == 6  # the lower middle value
+    assert _imcombine.statistic(data, "mean") == F32(6.5)
+    assert _imcombine.statistic(data, "mode") == _ref_mode(np.arange(1, 13, dtype=np.float32))
+    with pytest.raises(ValueError):
+        _imcombine.statistic(data, "average")
+
+
+def test_normalise(caplog: pytest.LogCaptureFixture) -> None:
+    scales, doscale, doscale1 = _imcombine.normalise([10, 20, 30])
+    assert np.allclose(scales, [0.5, 1, 1.5]) and doscale and doscale1
+    scales, doscale, doscale1 = _imcombine.normalise([100, 105])
+    assert doscale and not doscale1  # within 10% of 1
+    assert _imcombine.normalise([5, 5])[1:] == (False, False)
+    with caplog.at_level(logging.WARNING):
+        scales, doscale, _ = _imcombine.normalise([0, 10])
+    assert np.all(scales == 1) and not doscale and "ignoring scaling" in caplog.text
+
+
+def test_mean_exposure() -> None:
+    scales = _imcombine.normalise([1.0, 2.0, 3.0])[0]
+    assert _imcombine.mean_exposure([1.0, 2.0, 3.0], scales) == pytest.approx(2.0)
+    assert _imcombine.mean_exposure([10.0, 20.0], np.ones(2, np.float32)) == 15.0
+
+
+def test_is_short() -> None:
+    assert _imcombine.is_short([np.zeros(2, np.int16), np.zeros(2, np.int16)])
+    assert not _imcombine.is_short([np.zeros(2, np.int16), np.zeros(2, np.uint16)])
+    assert not _imcombine.is_short([np.zeros(2, np.float32)])
+
+
+# ----- rejection ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("nlow", "nhigh"), [(0, 1), (1, 1), (2, 1), (1, 3), (0, 0)])
+def test_minmax_matches_literal_port(nlow: int, nhigh: int) -> None:
+    rng = np.random.default_rng(2)
+    stack = rng.integers(0, 6, (7, 40)).astype(np.float32)  # ties on purpose
+    n = np.full(40, 7, np.int64)
+    d, kept = _imcombine.minmax(stack, n, nlow, nhigh, 7)
+    for col in range(40):
+        expected = _ref_minmax(list(stack[:, col]), nlow, nhigh, 7)
+        assert kept[col] == len(expected)
+        assert d[:kept[col], col].tolist() == expected
+
+
+def test_minmax_with_fewer_values() -> None:
+    stack = np.array([[1, 5], [9, 7], [3, 0], [0, 0]], np.float32)
+    d, kept = _imcombine.minmax(stack, np.array([3, 2]), 0, 1, 4)  # fractions of the values present
+    assert kept.tolist() == [3, 2]  # 0.25 * 3 and 0.25 * 2 round down to nothing
+
+
+@pytest.mark.parametrize(("doscale1", "nkeep"), [(False, 1), (True, 1), (False, 4), (True, 3)])
+def test_avsigclip_matches_literal_port(doscale1: bool, nkeep: int) -> None:
+    rng = np.random.default_rng(3)
+    cube = rng.normal(1000, 30, (7, 6, 9)).astype(np.float32)
+    cube[rng.integers(0, 7, 20), rng.integers(0, 6, 20), rng.integers(0, 9, 20)] += 5000
+    cube[2, 1] -= 900
+    scales = _imcombine.normalise(np.linspace(0.7, 1.3, 7))[0] if doscale1 else np.ones(7, np.float32)
+    lsigma = hsigma = 1.5  # clip often, so nkeep matters
+    data, counts = _imcombine.combine(cube * scales[:, None, None], None, "average", "avsigclip", scales,
+                                      doscale1, doscale1, nkeep=nkeep, lsigma=lsigma, hsigma=hsigma)
+    expected = _ref_avsigclip((cube * scales[:, None, None] / scales[:, None, None]).astype(np.float32),
+                              scales, doscale1, nkeep, lsigma, hsigma, 0.0)
+    assert np.array_equal(data, expected)
+    assert counts.min() >= min(nkeep, 7) and counts.max() <= 7
+
+
+def test_avsigclip_restore_changes_the_line_sigma() -> None:
+    # nkeep forces values back; IRAF then reuses its sigma for the rest of the line.
+    # Pixel 1 loses a value at each end (nl > 1, nh < n), so the restore reads both residuals.
+    cube = np.array([[-800, 10, 10], [10, 10, 10], [10, 10, 10], [11, 10, 13], [900, 400, 10]], np.float32)
+    cube = cube[:, None, :]
+    ones = np.ones(5, np.float32)
+    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", ones, False, False, nkeep=4,
+                                      lsigma=1.0, hsigma=1.0)
+    assert np.array_equal(data, _ref_avsigclip(cube, ones, False, 4, 1.0, 1.0, 0.0))
+    assert counts[0, 0] >= 4
+
+
+def test_avsigclip_drops_an_outlier() -> None:
+    cube = np.full((5, 2, 3), 100.0, np.float32) + np.arange(5, dtype=np.float32)[:, None, None]
+    cube[4, 0, 0] = 10000.0
+    ones = np.ones(5, np.float32)
+    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", ones, False, False)
+    assert counts[0, 0] == 4 and data[0, 0] == F32(101.5)
+    median, _ = _imcombine.combine(cube, None, "median", "avsigclip", ones, False, False)
+    assert median[0, 0] == F32(101.5)
+
+
+def test_avsigclip_skipped_for_too_few_images() -> None:
+    cube = np.array([[[1.0]], [[1000.0]]], np.float32)
+    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", np.ones(2, np.float32), False, False)
+    assert counts[0, 0] == 2 and data[0, 0] == F32(500.5)
+
+
+def test_kept_order() -> None:
+    order = _imcombine.kept_order(np.array([1, 3, 2]), np.array([3, 2, 4]), 6)
+    assert order[:3, 0].tolist() == [0, 1, 2]  # nothing clipped low
+    assert order[:2, 1].tolist() == [2, 3]  # values 3..4 moved to the front
+    assert order[:4, 2].tolist() == [4, 1, 2, 3]  # place 1 takes value 5; 2..4 stay
+
+
+# ----- combining -------------------------------------------------------------------------
+
+
+def test_combine_methods_masks_and_blank() -> None:
+    cube = np.array([[[1, 2]], [[3, 4]], [[8, 6]]], np.float32)
+    masks = np.zeros(cube.shape, bool)
+    masks[2, 0, 0] = True
+    masks[:, 0, 1] = True
+    ones = np.ones(3, np.float32)
+    average, counts = _imcombine.combine(cube, masks, "average", "none", ones, False, False, blank=-1.0)
+    assert average.tolist() == [[2.0, -1.0]] and counts.tolist() == [[2, 0]]
+    median, _ = _imcombine.combine(cube, masks, "median", "none", ones, False, False, blank=-1.0)
+    assert median.tolist() == [[2.0, -1.0]]
+    total, _ = _imcombine.combine(cube, None, "sum", "none", ones, False, False)
+    assert total.tolist() == [[12.0, 12.0]]
+
+
+def test_combine_scales_and_truncates_integers() -> None:
+    cube = np.array([[[10]], [[21]]], np.float32)
+    scales = np.array([1.0, 2.0], np.float32)
+    real, _ = _imcombine.combine(cube, None, "average", "none", scales, True, True)
+    assert real[0, 0] == F32(10.25)  # (10 + 10.5) / 2
+    short, _ = _imcombine.combine(cube, None, "average", "none", scales, True, True, integer=True)
+    assert short[0, 0] == F32(10.0)  # 21 / 2 stored as int16: 10
+
+
+def test_combine_minmax() -> None:
+    cube = np.array([[[10]], [[20]], [[30]], [[1000]]], np.float32)
+    data, counts = _imcombine.combine(cube, None, "average", "minmax", np.ones(4, np.float32), False, False,
+                                      nlow=1, nhigh=1)
+    assert data[0, 0] == 25 and counts[0, 0] == 2

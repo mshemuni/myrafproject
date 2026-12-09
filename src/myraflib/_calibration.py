@@ -22,6 +22,7 @@ from astropy import units as u
 from astropy.io import fits
 from astropy.nddata import CCDData
 
+from myraflib import _imcombine
 from myraflib.errors import HeaderKeyError
 from myraflib.utils import Checker
 
@@ -31,16 +32,16 @@ ZERO_KEY, DARK_KEY, FLAT_KEY = "ZEROCOR", "DARKCOR", "FLATCOR"
 EXPOSURE_KEYS = ("DARKTIME", "EXPTIME")
 
 COMBINE_METHODS = ("average", "median", "sum")
-REJECTIONS = ("none", "minmax", "sigclip")
-SCALINGS = ("none", "mean", "median", "exposure")
+REJECTIONS = ("none", "minmax", "avsigclip", "sigclip")
+SCALINGS = ("none", "mode", "median", "mean", "exposure")
 
 # IRAF defaults (imcombine and its presets); checked against IRAF's parameter files in phase 0.
 PRESETS: dict[str, dict[str, Any]] = {
     "plain": {"method": "average", "reject": "none", "scale": "none"},
     "zero": {"method": "average", "reject": "minmax", "nlow": 0, "nhigh": 1, "scale": "none"},
     "dark": {"method": "average", "reject": "minmax", "nlow": 0, "nhigh": 1, "scale": "exposure"},
-    # IRAF's flatcombine uses avsigclip and scale=mode; see open question 62.
-    "flat": {"method": "average", "reject": "sigclip", "scale": "median"},
+    "flat": {"method": "average", "reject": "avsigclip", "nlow": 1, "nhigh": 1, "nkeep": 1, "scale": "mode",
+             "blank": 1.0},
 }
 
 
@@ -143,15 +144,37 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
 
 
 def scale_factors(ccds: Sequence[CCDData], scale: str, exposure: str = "EXPTIME") -> np.ndarray:
-    """Return the factor each image is multiplied by, relative to the first image (which gets 1)."""
+    """Return IRAF's scale factors: each image's level divided by the mean level.
+
+    Levels are the ``exposure`` keyword (at least 0.001 s, as IRAF), or
+    IRAF's ``mode``, ``median`` or ``mean`` of a sample of the unmasked pixels.
+    Images are divided by their factor, so the result has the mean level. A
+    level <= 0 turns scaling off with a warning, as in IRAF.
+    """
+    if scale == "none":
+        return np.ones(len(ccds), dtype=np.float32)
     if scale == "exposure":
-        levels = np.array([exposure_of(ccd, exposure) for ccd in ccds])
+        levels = [max(0.001, exposure_of(ccd, exposure)) for ccd in ccds]
     else:
-        func = np.mean if scale == "mean" else np.median
-        levels = np.array([func(np.asarray(ccd.data, dtype=np.float64)) for ccd in ccds])
-    if np.any(levels == 0) or not np.all(np.isfinite(levels)):
-        raise ValueError(f"cannot scale by {scale}: an image has a zero or undefined level")
-    return levels[0] / levels
+        integer = _imcombine.is_short([ccd.data for ccd in ccds])
+        levels = [float(_imcombine.statistic(ccd.data, scale, ccd.mask, integer)) for ccd in ccds]
+    if not np.all(np.isfinite(levels)):
+        raise ValueError(f"cannot scale by {scale}: an image has an undefined level")
+    return _imcombine.normalise(levels)[0]
+
+
+def _output_header(ccds: Sequence[CCDData], scales: np.ndarray) -> fits.Header:
+    """The first image's header with IRAF's ``NCOMBINE``, ``EXPTIME`` and ``DARKTIME`` (mean exposures)."""
+    first = ccds[0]
+    header = fits.Header(first.meta) if first.meta else fits.Header()
+    header["NCOMBINE"] = len(ccds)
+    exposures = [ccd.meta.get("EXPTIME") if ccd.meta else None for ccd in ccds]
+    if all(isinstance(value, (int, float)) for value in exposures):
+        header["EXPTIME"] = float(_imcombine.mean_exposure([float(v) for v in exposures if v is not None], scales))
+        darks = [ccd.meta.get("DARKTIME", value) for ccd, value in zip(ccds, exposures)]
+        if any("DARKTIME" in ccd.meta for ccd in ccds) and all(isinstance(v, (int, float)) for v in darks):
+            header["DARKTIME"] = float(_imcombine.mean_exposure(darks, scales))
+    return header
 
 
 def combine(
@@ -161,21 +184,26 @@ def combine(
     scale: str = "none",
     nlow: int = 1,
     nhigh: int = 1,
+    nkeep: int = 1,
     lsigma: float = 3.0,
     hsigma: float = 3.0,
+    blank: float = 0.0,
     exposure: str = "EXPTIME",
 ) -> CCDData:
-    """Return the images in ``ccds`` combined pixel by pixel, like IRAF ``imcombine``.
+    """Return the images in ``ccds`` combined pixel by pixel, as IRAF ``combine``.
 
     - ``method``: ``average``, ``median`` or ``sum``.
     - ``reject``: ``none``; ``minmax`` drops the ``nlow`` lowest and ``nhigh``
-      highest values of each pixel; ``sigclip`` drops values more than
-      ``lsigma``/``hsigma`` standard deviations from the median.
-    - ``scale``: ``none``; ``mean`` or ``median`` divide each image by its own
-      mean or median; ``exposure`` by its ``exposure`` keyword. Factors are
-      relative to the first image, so the result keeps its level and exposure.
+      highest values of each pixel; ``avsigclip`` is IRAF's averaged sigma
+      clipping about the median (``mclip=yes``), keeping at least ``nkeep``
+      values; ``sigclip`` is ccdproc's sigma clipping about the median (not
+      IRAF's).
+    - ``scale``: ``none``, ``mode``, ``median``, ``mean`` or ``exposure``
+      (the ``exposure`` keyword); see :func:`scale_factors`.
 
-    The result is float32 with the first image's header and WCS.
+    Masked pixels are left out; pixels with no values get ``blank`` and are
+    masked. The result is float32 with the first image's header and WCS;
+    ``EXPTIME`` and ``DARKTIME`` become the mean exposures, as IRAF writes them.
     """
     Checker.choice("method", method, COMBINE_METHODS)
     Checker.choice("reject", reject, REJECTIONS)
@@ -188,20 +216,30 @@ def combine(
     if reject == "minmax" and nlow + nhigh >= len(ccds):
         raise ValueError(f"minmax rejection of {nlow}+{nhigh} values leaves nothing from {len(ccds)} images")
 
-    combiner = ccdproc.Combiner([_as_float(ccd) for ccd in ccds], dtype=np.float64)
-    if scale != "none":
-        combiner.scaling = scale_factors(ccds, scale, exposure)
-    if reject == "minmax":
-        combiner.clip_extrema(nlow=nlow, nhigh=nhigh)
-    elif reject == "sigclip":
+    if nkeep < 0:  # IRAF: a negative nkeep is the number that may be rejected
+        nkeep = max(0, len(ccds) + nkeep)
+    scales = scale_factors(ccds, scale, exposure)
+    if reject == "sigclip":
+        combiner = ccdproc.Combiner([_as_float(ccd) for ccd in ccds], dtype=np.float64)
+        if scale != "none":
+            combiner.scaling = 1.0 / scales.astype(np.float64)
         combiner.sigma_clipping(low_thresh=lsigma, high_thresh=hsigma, func="median", dev_func="std")
-
-    result = {"average": combiner.average_combine, "median": combiner.median_combine,
-              "sum": combiner.sum_combine}[method]()
-    header = fits.Header(first.meta) if first.meta else fits.Header()
-    header["NCOMBINE"] = len(ccds)
+        result = {"average": combiner.average_combine, "median": combiner.median_combine,
+                  "sum": combiner.sum_combine}[method]()
+        data = np.asarray(result.data, dtype=np.float32)
+        mask = result.mask if result.mask is not None and np.any(result.mask) else None
+    else:
+        _, doscale, doscale1 = _imcombine.normalise(scales)
+        masks = None
+        if any(ccd.mask is not None for ccd in ccds):
+            masks = np.stack([np.zeros(first.shape, bool) if ccd.mask is None else np.asarray(ccd.mask, bool)
+                              for ccd in ccds])
+        data, counts = _imcombine.combine(
+            np.stack([np.asarray(ccd.data) for ccd in ccds]), masks, method, reject, scales, doscale, doscale1,
+            nlow=nlow, nhigh=nhigh, nkeep=nkeep, lsigma=lsigma, hsigma=hsigma, blank=blank,
+            integer=_imcombine.is_short([ccd.data for ccd in ccds]))
+        mask = counts == 0 if np.any(counts == 0) else None
     return CCDData(
-        np.asarray(result.data, dtype=np.float32), unit=first.unit, meta=header,
-        wcs=first.wcs.deepcopy() if first.wcs is not None else None,
-        mask=result.mask if result.mask is not None and np.any(result.mask) else None,
+        data, unit=first.unit, meta=_output_header(ccds, scales),
+        wcs=first.wcs.deepcopy() if first.wcs is not None else None, mask=mask,
     )
