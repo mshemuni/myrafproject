@@ -1,0 +1,353 @@
+"""Photometry (IRAF phot style) and the tracking prediction step."""
+
+import logging
+
+import numpy as np
+import pytest
+from astropy import units as u
+from astropy.io import fits
+from astropy.nddata import CCDData
+from astropy.time import Time
+from astropy.wcs import WCS
+
+from myraflib import _photometry as P
+from myraflib.errors import HeaderKeyError, ShapeMismatchError
+from myraflib.fits import Fits
+
+SKY = 100.0
+SIGMA = 1.5
+
+
+def _star_image(x: float = 50.3, y: float = 40.7, flux: float = 1e5, sigma: float = SIGMA,
+                shape: tuple[int, int] = (100, 120), noise: float = 0.0, sky: float = SKY) -> np.ndarray:
+    rows, cols = np.indices(shape)
+    star = flux / (2 * np.pi * sigma**2) * np.exp(-((cols - x) ** 2 + (rows - y) ** 2) / (2 * sigma**2))
+    image = sky + star
+    if noise:
+        image = image + np.random.default_rng(0).normal(0, noise, shape)
+    return image
+
+
+def _ccd(data: np.ndarray, **keys: object) -> CCDData:
+    return CCDData(data, unit="adu", meta=fits.Header(keys) if keys else fits.Header())
+
+
+# ----- flux, sky, error and magnitude --------------------------------------------------
+
+
+def test_flux_of_known_star() -> None:
+    table = P.photometry(_ccd(_star_image()), 50.3, 40.7, apertures=[2.0, 8.0])
+    small, big = table[0], table[1]
+    assert big["sky"].value == pytest.approx(SKY, abs=1e-9)
+    assert big["flux"].value == pytest.approx(1e5, rel=2e-3)
+    # The image samples the Gaussian at pixel centres, so a small aperture differs
+    # from the continuous integral by a few percent.
+    expected_small = 1e5 * (1 - np.exp(-(2.0**2) / (2 * SIGMA**2)))
+    assert small["flux"].value == pytest.approx(expected_small, rel=3e-2)
+    assert big["area"].value == pytest.approx(np.pi * 64, rel=1e-6)
+    assert (big["cier"], big["sier"], big["pier"]) == (0, 0, 0)
+    assert big["flag"] == ""
+
+
+def test_iraf_error_and_magnitude_formulas() -> None:
+    ccd = _ccd(_star_image(noise=5.0), EXPTIME=20.0, GAIN=2.5)
+    row = P.photometry(ccd, 50.3, 40.7, apertures=5.0, zmag=22.0, itime="EXPTIME", epadu="GAIN")[0]
+    flux, area, std, nsky = row["flux"].value, row["area"].value, row["sky_std"].value, row["nsky"]
+    error = np.sqrt(flux / 2.5 + area * std**2 + area**2 * std**2 / nsky)
+    assert row["flux_error"].value == pytest.approx(error)
+    assert row["mag"].value == pytest.approx(22.0 - 2.5 * np.log10(flux) + 2.5 * np.log10(20.0))
+    assert row["mag_err"].value == pytest.approx(1.0857 * error / flux)
+    assert row["snr"] == pytest.approx(flux / error)
+    assert std == pytest.approx(5.0, rel=0.15)
+
+
+def test_header_numbers() -> None:
+    header = fits.Header({"EXPTIME": "30"})
+    assert P.header_number(header, "EXPTIME", "itime") == 30.0
+    assert P.header_number(header, 4, "itime") == 4.0
+    with pytest.raises(HeaderKeyError):
+        P.header_number(header, "NOPE", "itime")
+    with pytest.raises(HeaderKeyError):
+        P.photometry(_ccd(_star_image()), 50, 40, epadu="GAIN")
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "expected"),
+    [("mean", "mean"), ("median", "median"), ("mode", "mode"), ("centroid", "centroid")],
+)
+def test_sky_algorithms(algorithm: str, expected: str) -> None:
+    rng = np.random.default_rng(5)
+    sky_pixels = rng.gamma(4.0, 5.0, size=(100, 120)) + 50  # skewed: mean > median
+    sky = P.fit_sky(sky_pixels, None, 60.0, 50.0, 10.0, 10.0, algorithm)
+    annulus = P.CircularAnnulus((60.0, 50.0), 10.0, 20.0).to_mask(method="center")
+    values = annulus.cutout(sky_pixels)[annulus.data > 0]
+    kept = np.asarray(P.sigma_clip(values, sigma=3, maxiters=10, cenfunc="median", stdfunc="std").compressed())
+    mean, median = kept.mean(), np.median(kept)
+    reference = {
+        "mean": mean,
+        "median": median,
+        "mode": mean if mean < median else 3 * median - 2 * mean,
+        "centroid": P._histogram_centroid(kept, median, kept.std()),
+    }[expected]
+    assert sky.value == pytest.approx(reference)
+    assert sky.count == kept.size and sky.code == 0
+    assert sky.std == pytest.approx(kept.std())
+
+
+def test_mode_uses_mean_when_mean_below_median() -> None:
+    data = np.full((60, 60), 100.0)
+    data[::2, :] = 90.0
+    data[1::4, :] = 101.0  # mean < median
+    sky = P.fit_sky(data, None, 30.0, 30.0, 5.0, 10.0, "mode")
+    values = data[np.hypot(*np.indices(data.shape) - 30.0) >= 5]
+    assert sky.value < np.median(values) + 1e-9
+
+
+def test_histogram_centroid_edge_cases() -> None:
+    assert P._histogram_centroid(np.array([5.0, 5.0]), 5.0, 0.0) == 5.0
+    assert P._histogram_centroid(np.array([1000.0]), 5.0, 1.0) == 5.0
+
+
+def test_sky_rejects_star_in_annulus() -> None:
+    image = _star_image() + _star_image(x=50.3 + 14, y=40.7, sky=0.0, flux=5e4)  # a neighbour in the annulus
+    row = P.photometry(_ccd(image), 50.3, 40.7, apertures=8.0)[0]
+    assert row["sky"].value == pytest.approx(SKY, abs=0.5)
+    assert row["flux"].value == pytest.approx(1e5, rel=5e-3)
+
+
+# ----- centring -------------------------------------------------------------------------
+
+
+def test_centroid_finds_the_star() -> None:
+    table = P.photometry(_ccd(_star_image()), 50.8, 40.2, calgorithm="centroid")
+    # IRAF's marginal centroid in a 5-pixel box is slightly biased; exact parity is checked in phase 0.
+    assert table["x_centroid"][0].value == pytest.approx(50.3, abs=0.15)
+    assert table["y_centroid"][0].value == pytest.approx(40.7, abs=0.15)
+    assert table["x"][0].value == 50.8 and table["cier"][0] == 0
+
+
+def test_centroid_codes() -> None:
+    data = _star_image()
+    assert P.centre(data, None, 50.3 + 3, 40.7, "centroid", 5.0)[2] == 106  # too far: kept where given
+    assert P.centre(np.full((50, 50), 7.0), None, 20, 20, "centroid", 5.0)[2] == 103  # flat: nothing to centre on
+    assert P.centre(_star_image(x=1.0), None, 0.6, 40.7, "centroid", 5.0)[2] == 102  # box cut by the edge
+    assert P.centre(data, None, -5, 40, "centroid", 5.0) == (-5, 40, 101)
+    mask = np.zeros(data.shape, bool)
+    mask[35:46, 45:56] = True
+    assert P.centre(data, mask, 50.3, 40.7, "centroid", 5.0)[2] == 103  # every box pixel masked
+
+
+def test_centering_failure_is_flagged() -> None:
+    row = P.photometry(_ccd(np.full((50, 50), 7.0)), 20, 20, calgorithm="centroid")[0]
+    assert row["cier"] == 103 and row["flag"] == P.FLAG_CENTERING_FAILED
+
+
+def test_marginal_with_masked_pixels() -> None:
+    data = _star_image()
+    mask = np.zeros(data.shape, bool)
+    mask[40, 49] = True
+    x, y, code = P.centre(data, mask, 50.0, 41.0, "centroid", 5.0)
+    assert code == 0 and abs(x - 50.3) < 0.2 and abs(y - 40.7) < 0.2
+
+
+# ----- IRAF codes and flags -------------------------------------------------------------
+
+
+def test_off_image() -> None:
+    row = P.photometry(_ccd(_star_image()), -50.0, 40.0)[0]
+    assert (row["cier"], row["sier"], row["pier"]) == (101, 201, 301)
+    assert np.isnan(row["flux"].value) and np.isnan(row["mag"].value)
+    assert row["flag"] == P.FLAG_OFF_IMAGE
+
+
+def test_edge_codes() -> None:
+    row = P.photometry(_ccd(_star_image()), 1.0, 40.7, apertures=3.0)[0]
+    assert row["sier"] == 202 and row["pier"] == 302
+    assert row["area"].value < np.pi * 9
+
+
+def test_bad_data_code() -> None:
+    mask = np.zeros((100, 120), bool)
+    mask[40, 50] = True
+    row = P.photometry(CCDData(_star_image(), unit="adu", mask=mask), 50.3, 40.7)[0]
+    assert row["pier"] == 305
+
+
+def test_no_sky() -> None:
+    mask = np.zeros((100, 120), bool)
+    rows, cols = np.indices(mask.shape)
+    mask[np.hypot(cols - 50.3, rows - 40.7) >= 9] = True
+    row = P.photometry(CCDData(_star_image(), unit="adu", mask=mask), 50.3, 40.7)[0]
+    assert row["sier"] == 201 and row["pier"] == 303
+    assert np.isnan(row["mag"].value)
+
+
+def test_too_few_sky_pixels() -> None:
+    sky = P.fit_sky(np.ones((30, 30)), None, 15.3, 15.0, 0.5, 0.3, "mode")  # one pixel centre inside
+    assert sky.code == 205 and sky.count == 1
+
+
+def test_aperture_fully_masked() -> None:
+    result = P.aperture_sum(np.ones((20, 20)), np.ones((20, 20), bool), 10.0, 10.0, 3.0)
+    assert result.code == 301 and result.area == 0
+
+
+def test_negative_flux_and_low_snr() -> None:
+    data = np.full((60, 60), SKY)
+    data[25:35, 25:35] = 80.0  # a hole: flux below the sky
+    row = P.photometry(_ccd(data), 30.0, 30.0, apertures=3.0)[0]
+    assert row["pier"] == 304 and np.isnan(row["mag"].value)
+    faint = P.photometry(_ccd(_star_image(flux=40.0, noise=5.0)), 50.3, 40.7, apertures=3.0)[0]
+    assert faint["flag"] == P.FLAG_LOW_SNR
+
+
+def test_given_ids_and_flags_are_kept() -> None:
+    table = P.photometry(_ccd(_star_image()), [50.3, 20.0], [40.7, 20.0], ids=[7, None],
+                         flags=["", P.FLAG_NOT_MATCHED])
+    assert table["id"][0] == 7 and table["id"].mask[1]
+    assert table["flag"][1] == P.FLAG_NOT_MATCHED
+
+
+# ----- FWHM -----------------------------------------------------------------------------
+
+
+def test_fwhm_three_ways() -> None:
+    sigma = 2.0
+    truth = 2 * np.sqrt(2 * np.log(2)) * sigma
+    image = _star_image(sigma=sigma)
+    row = P.photometry(_ccd(image), 50.3, 40.7, apertures=8.0, fwhm_gauss=True)[0]
+    assert float(row["fwhm_gauss"].unmasked.value) == pytest.approx(truth, rel=0.02)
+    assert row["fwhm_moment"].value == pytest.approx(truth, rel=0.1)
+    assert row["fwhm_radial"].value == pytest.approx(truth, rel=0.15)
+    off = P.photometry(_ccd(image), 50.3, 40.7, apertures=8.0)
+    assert off["fwhm_gauss"].mask[0]
+
+
+def test_fwhm_without_signal() -> None:
+    flat = np.full((40, 40), 5.0)
+    assert np.isnan(P.fwhm_moment(flat, 20, 20, 5.0, 5.0))
+    assert np.isnan(P.fwhm_radial(flat, 20, 20, 5.0, 5.0))
+    assert np.isnan(P.fwhm_moment(flat, -100, 20, 5.0, 5.0))
+    assert np.isnan(P.fwhm_radial(flat, -100, 20, 5.0, 5.0))
+    assert np.isnan(P.fwhm_radial(flat, 20, 20, 5.0, 0.6))
+    assert np.isnan(P.fwhm_radial(flat + np.hypot(*np.indices((40, 40)) - 20.0), 20, 20, 0.0, 5.0))
+    assert np.isnan(P.fwhm_gaussian(np.zeros((40, 40)), 20, 20, 0.0, 7))
+    assert np.isnan(P.fwhm_gaussian(flat, -100, 20, 5.0, 8))
+
+
+# ----- time -----------------------------------------------------------------------------
+
+
+def test_mid_time_rules(caplog: pytest.LogCaptureFixture) -> None:
+    assert P.mid_time(fits.Header({"DATE-AVG": "2020-01-01T00:00:10", "DATE-OBS": "2019-01-01"}), 100).isot \
+        == "2020-01-01T00:00:10.000"
+    assert P.mid_time(fits.Header({"DATE-OBS": "2020-01-01T00:00:00"}), 20).isot == "2020-01-01T00:00:10.000"
+    assert P.mid_time(fits.Header({"DATE-OBS": "2020-01-01", "TIME-OBS": "01:00:00"}), 0).isot \
+        == "2020-01-01T01:00:00.000"
+    assert P.mid_time(fits.Header({"DATE-OBS": "2020-01-01", "UT": "02:00:00"}), None).isot \
+        == "2020-01-01T02:00:00.000"
+    assert P.mid_time(fits.Header({"DATE-OBS": "2020-01-01T00:00:00", "TIMESYS": "TT"}), 0).scale == "tt"
+    assert P.mid_time(fits.Header({"DATE-OBS": "2020-01-01T00:00:00", "TIMESYS": "XYZ"}), 0).scale == "utc"
+    assert P.mid_time(fits.Header({"OBJECT": "x"}), 1) is None
+    assert P.mid_time(None, 1) is None
+    with caplog.at_level(logging.WARNING, logger="myraflib._photometry"):
+        assert P.mid_time(fits.Header({"DATE-OBS": "yesterday"}), 1) is None
+    assert "cannot be read" in caplog.text
+
+
+def test_datetime_column() -> None:
+    table = P.photometry(_ccd(_star_image(), **{"DATE-OBS": "2020-01-01T00:00:00", "EXPTIME": 60.0}),
+                         50.3, 40.7, itime="EXPTIME")
+    assert isinstance(table["datetime"], Time)
+    assert table["datetime"][0].isot == "2020-01-01T00:00:30.000"
+    empty = P.photometry(_ccd(_star_image()), 50.3, 40.7)
+    assert empty["datetime"].mask[0]
+
+
+# ----- the table ------------------------------------------------------------------------
+
+
+def test_table_columns_units_and_meta(small_header: fits.Header) -> None:
+    small_header["FILTER"] = "V"
+    image = Fits.from_data_header(_star_image(x=5.2, y=4.8, shape=(10, 10)), small_header)
+    table = image.photometry([5.2], [4.8], apertures=[1.5, 2.5], annulus=2.0, dannulus=2.0,
+                             headers=["FILTER", "AIRMASS"])
+    assert table.colnames == [*P.COLUMNS, "FILTER_hea", "AIRMASS_hea"]
+    assert len(table) == 2
+    assert table["file"][0] == image.label and table["order"][0] == 1 and table["method"][0] == "photutils"
+    assert table["id"].tolist() == [1, 1]
+    assert table["flux"].unit == u.adu and table["mag"].unit == u.mag and table["x"].unit == u.pix
+    assert table["area"].unit == u.pix**2 and table["ra"].unit == u.deg
+    ra, dec = WCS(small_header).pixel_to_world_values(table["x_centroid"][0].value, table["y_centroid"][0].value)
+    assert table["ra"][0].value == pytest.approx(ra) and table["dec"][0].value == pytest.approx(dec)
+    assert table["FILTER_hea"][0] == "V" and table["AIRMASS_hea"].mask[0]
+    assert table.meta["annulus"] == 2.0 and table.meta["apertures"] == [1.5, 2.5]
+    assert table.meta["myraf_version"]
+
+
+def test_no_wcs_leaves_ra_dec_empty() -> None:
+    table = P.photometry(_ccd(_star_image()), 50.3, 40.7)
+    assert table["ra"].mask[0] and table["dec"].mask[0]
+
+
+def test_no_stars() -> None:
+    table = P.photometry(_ccd(_star_image()), [], [])
+    assert len(table) == 0 and table.colnames == list(P.COLUMNS)
+
+
+def test_invalid_settings() -> None:
+    ccd = _ccd(_star_image())
+    for options in ({"calgorithm": "gauss"}, {"salgorithm": "ofilter"}, {"apertures": 0}, {"dannulus": 0},
+                    {"annulus": 0}, {"cbox": 0}, {"itime": 0}, {"epadu": -1}):
+        with pytest.raises(ValueError):
+            P.photometry(ccd, 50, 40, **options)  # type: ignore[arg-type]
+    with pytest.raises(ShapeMismatchError):
+        P.photometry(ccd, [1, 2], [1])
+    with pytest.raises(ShapeMismatchError):
+        P.photometry(ccd, [1, 2], [1, 2], ids=[1])
+    with pytest.raises(ShapeMismatchError):
+        P.photometry(ccd, [1, 2], [1, 2], flags=[""])
+
+
+def test_photometry_on_sample(sample: Fits) -> None:
+    table = sample.photometry([318.6, 688.4], [322.4, 360.3], calgorithm="centroid", itime=1.0)
+    assert np.all(np.isfinite(table["mag"].value))
+    assert table["datetime"][0].isot.startswith("1990-12-22T13:49:00")
+    assert not table["ra"].mask.any()
+    assert sample.history() == []
+
+
+# ----- tracking prediction -------------------------------------------------------------
+
+
+def _rotate(points: np.ndarray, angle: float, shift: tuple[float, float]) -> np.ndarray:
+    radians = np.deg2rad(angle)
+    matrix = np.array([[np.cos(radians), -np.sin(radians)], [np.sin(radians), np.cos(radians)]])
+    return points @ matrix.T + shift
+
+
+def test_prediction_by_star_match() -> None:
+    sources = np.random.default_rng(4).uniform(50, 450, (30, 2))
+    frame_sources = _rotate(sources, 8, (12.0, -5.0))
+    wanted = np.array([[100.0, 120.0], [400.0, 300.0]])
+    prediction = P.predict_positions(wanted, sources, frame_sources, (500, 500))
+    assert prediction.how == "match"
+    assert np.allclose(np.column_stack([prediction.xs, prediction.ys]), _rotate(wanted, 8, (12.0, -5.0)))
+    assert prediction.flags == ["", ""]
+
+
+def test_prediction_by_wcs_then_none(small_header: fits.Header) -> None:
+    reference_wcs = WCS(small_header)
+    moved = small_header.copy()
+    moved["CRPIX1"] += 3.0
+    wanted = np.array([[4.0, 5.0], [8.0, 2.0]])
+    few = np.array([[1.0, 1.0], [2.0, 5.0]])
+    prediction = P.predict_positions(wanted, few, few, (10, 10), reference_wcs, WCS(moved))
+    assert prediction.how == "wcs"
+    assert np.allclose(prediction.xs, wanted[:, 0] + 3.0) and np.allclose(prediction.ys, wanted[:, 1])
+    assert prediction.flags == ["", P.FLAG_OFF_IMAGE]
+
+    unmatched = P.predict_positions(wanted, few, few, (10, 10))
+    assert unmatched.how == "none"
+    assert np.allclose(unmatched.xs, wanted[:, 0])
+    assert unmatched.flags == [P.FLAG_NOT_MATCHED, P.FLAG_NOT_MATCHED]

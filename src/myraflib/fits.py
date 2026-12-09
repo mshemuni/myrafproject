@@ -10,6 +10,7 @@ import itertools
 import logging
 import threading
 from importlib import resources
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from astropy.nddata import CCDData
 from astropy.table import QTable
 from photutils.background import Background2D
 
-from myraflib import _arith, _calibration, _detection, _geometry, _header, _storage
+from myraflib import _arith, _calibration, _detection, _geometry, _header, _photometry, _storage
 from myraflib.errors import FileFormatError
 
 logger = logging.getLogger(__name__)
@@ -377,3 +378,24 @@ class Fits:
         """
         return _detection.daofind(self._loaded(), fwhm, threshold, sigma, ratio, theta, sigma_radius,
                                   sharpness, roundness, exclude_border)
+
+    # ----- photometry ---------------------------------------------------
+
+    def photometry(
+        self, xs: npt.ArrayLike, ys: npt.ArrayLike, apertures: float | Sequence[float] = 3.0, annulus: float = 10.0,
+        dannulus: float = 10.0, zmag: float = 25.0, itime: float | str = 1.0, epadu: float | str = 1.0,
+        readnoise: float = 0.0, calgorithm: str = "none", cbox: float = 5.0, salgorithm: str = "mode",
+        headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
+    ) -> QTable:
+        """Return aperture photometry of the stars at ``(xs, ys)`` (0-based pixels), like IRAF ``phot``.
+
+        Defaults are IRAF's. ``itime`` and ``epadu`` take a number or a header
+        keyword (e.g. ``"EXPTIME"``). ``headers`` adds header values as columns
+        named ``<KEY>_hea``. ``fwhm_gauss=True`` also fits a 2-D Gaussian per
+        star (slow). One row per star and aperture; see ``_photometry.COLUMNS``.
+        """
+        return _photometry.photometry(
+            self._loaded(), xs, ys, apertures=apertures, annulus=annulus, dannulus=dannulus, zmag=zmag,
+            itime=itime, epadu=epadu, readnoise=readnoise, calgorithm=calgorithm, cbox=cbox,
+            salgorithm=salgorithm, headers=headers, fwhm_gauss=fwhm_gauss, file=self._label,
+        )

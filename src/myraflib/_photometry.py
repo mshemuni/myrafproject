@@ -1,0 +1,568 @@
+"""Aperture photometry following IRAF ``phot`` (apphot), with photutils apertures.
+
+Per star: centring (``calgorithm``), sky from an annulus (``salgorithm`` with
+3-sigma clipping, up to 10 iterations), flux in each aperture (exact
+partial-pixel weights) minus area x sky, and IRAF's error formula::
+
+    error = sqrt(flux / epadu + area * sigma**2 + area**2 * sigma**2 / nsky)
+    mag   = zmag - 2.5 log10(flux) + 2.5 log10(itime)
+    merr  = 1.0857 * error / flux
+
+Problems are reported with IRAF's ``cier``/``sier``/``pier`` codes (see
+:data:`CENTER_CODES`, :data:`SKY_CODES`, :data:`PHOT_CODES`; checked against
+IRAF's apphot documentation in phase 0). ``flag`` holds MYRaf's own tracking
+states. The result is a ``QTable`` with fixed columns, one row per star and
+aperture.
+"""
+
+from __future__ import annotations
+
+import logging
+import warnings
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+from astropy import units as u
+from astropy.io import fits
+from astropy.nddata import CCDData
+from astropy.stats import sigma_clip
+from astropy.table import MaskedColumn, QTable
+from astropy.time import Time
+from astropy.wcs import WCS
+from photutils.aperture import CircularAnnulus, CircularAperture
+
+from myraflib._version import __version__
+from myraflib.errors import HeaderKeyError
+from myraflib.utils import Checker, Fixer
+
+logger = logging.getLogger(__name__)
+
+METHOD = "photutils"
+CENTER_ALGORITHMS = ("none", "centroid")
+SKY_ALGORITHMS = ("mode", "median", "mean", "centroid")
+
+# IRAF centerpars / fitskypars values used here.
+MAX_SHIFT = 1.0
+CENTER_MAX_ITER = 10
+SKY_SIGMA = 3.0
+SKY_MAX_ITER = 10
+SKY_HISTOGRAM_HALF_WIDTH = 3.0  # khist, in sigma
+SKY_BIN_SIZE = 0.1  # binsize, in sigma
+
+# IRAF apphot error codes.
+CENTER_CODES = {0: "NoError", 101: "OffImage", 102: "EdgeImage", 103: "TooFewPoints", 106: "BadShift"}
+SKY_CODES = {0: "NoError", 201: "NoSkyArea", 202: "EdgeImage", 205: "TooFewPoints"}
+PHOT_CODES = {0: "NoError", 301: "OffImage", 302: "EdgeImage", 303: "NoSkyMode", 304: "NegativeFlux", 305: "BadData"}
+
+FLAG_OFF_IMAGE = "off image"
+FLAG_NOT_MATCHED = "frame not matched"
+FLAG_LOW_SNR = "low SNR"
+FLAG_CENTERING_FAILED = "centering failed"
+
+COLUMNS = (
+    "order", "file", "datetime", "method", "id", "x", "y", "x_centroid", "y_centroid", "ra", "dec", "aperture",
+    "flux", "flux_error", "sky", "sky_std", "nsky", "area", "cier", "sier", "pier", "flag", "snr",
+    "fwhm_gauss", "fwhm_moment", "fwhm_radial", "mag", "mag_err",
+)
+
+FloatArray = npt.NDArray[np.float64]
+
+
+# ----- small pieces ----------------------------------------------------------------
+
+
+def header_number(header: fits.Header | None, value: float | str, name: str) -> float:
+    """Return ``value``, or the number in header keyword ``value`` when it is a string."""
+    if not isinstance(value, str):
+        return float(value)
+    try:
+        return float(header[value])  # type: ignore[index]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HeaderKeyError(f"{name}: header keyword {value!r} is missing or not a number") from exc
+
+
+def mid_time(header: fits.Header | None, exposure: float | None) -> Time | None:
+    """Return the mid-exposure time, or ``None`` if the header has no date.
+
+    ``DATE-AVG`` if present; else ``DATE-OBS`` plus half the exposure. A
+    date-only ``DATE-OBS`` takes its time from ``TIME-OBS`` or ``UT``. The time
+    scale comes from ``TIMESYS``, else UTC.
+    """
+    if not header:
+        return None
+    scale = str(header.get("TIMESYS", "utc")).strip().lower()
+    if scale not in Time.SCALES:
+        scale = "utc"
+    try:
+        if "DATE-AVG" in header:
+            return Time(str(header["DATE-AVG"]).strip(), scale=scale)
+        if "DATE-OBS" not in header:
+            return None
+        start = str(header["DATE-OBS"]).strip()
+        if "T" not in start:
+            clock = header.get("TIME-OBS", header.get("UT"))
+            if clock:
+                start = f"{start}T{str(clock).strip()}"
+        moment = Time(start, scale=scale)
+    except ValueError:
+        logger.warning("the header's observation date cannot be read; datetime is left empty")
+        return None
+    if exposure:
+        moment = moment + exposure / 2 * u.s
+    return moment
+
+
+def _box(shape: tuple[int, ...], x: float, y: float, half: int) -> tuple[slice, slice, bool]:
+    """Return the slices of a box of half-width ``half`` around ``(x, y)`` and whether it was cut by the edge."""
+    height, width = shape
+    cx, cy = int(np.floor(x + 0.5)), int(np.floor(y + 0.5))
+    x0, x1, y0, y1 = cx - half, cx + half + 1, cy - half, cy + half + 1
+    clipped = x0 < 0 or y0 < 0 or x1 > width or y1 > height
+    return slice(max(y0, 0), min(y1, height)), slice(max(x0, 0), min(x1, width)), clipped
+
+
+def _inside(shape: tuple[int, ...], x: float, y: float) -> bool:
+    height, width = shape
+    return -0.5 <= x < width - 0.5 and -0.5 <= y < height - 0.5
+
+
+def _marginal_centre(values: FloatArray, start: int) -> float | None:
+    """IRAF ``centroid``: mean of positions weighted by the marginal above its mean."""
+    weights = values - values.mean()
+    weights[weights < 0] = 0
+    if weights.sum() <= 0:
+        return None
+    return float(start + np.sum(np.arange(len(values)) * weights) / weights.sum())
+
+
+def centre(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float, y: float, algorithm: str,
+           cbox: float) -> tuple[float, float, int]:
+    """Return the centred position and IRAF's ``cier`` code."""
+    if not _inside(data.shape, x, y):
+        return x, y, 101
+    if algorithm == "none":
+        return x, y, 0
+    half = max(1, int(cbox / 2))
+    cx, cy, code = x, y, 0
+    for _ in range(CENTER_MAX_ITER):
+        rows, cols, clipped = _box(data.shape, cx, cy, half)
+        if clipped:
+            code = 102
+        cutout = data[rows, cols].copy()
+        if mask is not None:
+            cutout[mask[rows, cols]] = np.nan
+        if np.isnan(cutout).all():
+            return x, y, 103
+        fill = np.nanmean(cutout)
+        cutout = np.where(np.isnan(cutout), fill, cutout)
+        new_x = _marginal_centre(cutout.sum(axis=0), cols.start)
+        new_y = _marginal_centre(cutout.sum(axis=1), rows.start)
+        if new_x is None or new_y is None:
+            return x, y, 103
+        moved = abs(new_x - cx) + abs(new_y - cy)
+        cx, cy = new_x, new_y
+        if moved < 1e-3:
+            break
+    if np.hypot(cx - x, cy - y) > MAX_SHIFT:
+        return x, y, 106
+    return cx, cy, code
+
+
+@dataclass
+class Sky:
+    value: float
+    std: float
+    count: int
+    code: int
+
+
+def _histogram_centroid(values: FloatArray, median: float, std: float) -> float:
+    """IRAF's ``centroid`` sky: intensity-weighted centre of the sky histogram within +-khist sigma."""
+    if std <= 0:
+        return median
+    width = SKY_BIN_SIZE * std
+    low, high = median - SKY_HISTOGRAM_HALF_WIDTH * std, median + SKY_HISTOGRAM_HALF_WIDTH * std
+    counts, edges = np.histogram(values, bins=max(1, int(round((high - low) / width))), range=(low, high))
+    if counts.sum() == 0:
+        return median
+    centres = (edges[:-1] + edges[1:]) / 2
+    return float(np.sum(centres * counts) / counts.sum())
+
+
+def fit_sky(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float, y: float, inner: float,
+            width: float, algorithm: str) -> Sky:
+    """Return the sky in the annulus ``inner .. inner + width`` around ``(x, y)`` (pixel centres)."""
+    annulus = CircularAnnulus((x, y), inner, inner + width).to_mask(method="center")
+    full = annulus.data > 0
+    cut = annulus.cutout(data, fill_value=np.nan)
+    if cut is None:
+        return Sky(np.nan, np.nan, 0, 201)
+    inside = full & ~np.isnan(cut)
+    code = 202 if inside.sum() < full.sum() else 0
+    if mask is not None:
+        mask_cut = annulus.cutout(mask.astype(np.float64), fill_value=1.0)
+        inside &= mask_cut == 0
+    values = cut[inside]
+    if values.size == 0:
+        return Sky(np.nan, np.nan, 0, 201)
+    clipped = sigma_clip(values, sigma=SKY_SIGMA, maxiters=SKY_MAX_ITER, cenfunc="median", stdfunc="std")
+    kept = np.asarray(clipped.compressed(), dtype=np.float64)
+    if kept.size < 2:
+        return Sky(np.nan, np.nan, int(kept.size), 205)
+    mean, median, std = float(kept.mean()), float(np.median(kept)), float(kept.std())
+    if algorithm == "mean":
+        value = mean
+    elif algorithm == "median":
+        value = median
+    elif algorithm == "centroid":
+        value = _histogram_centroid(kept, median, std)
+    else:  # IRAF mode
+        value = mean if mean < median else 3 * median - 2 * mean
+    return Sky(value, std, int(kept.size), code)
+
+
+@dataclass
+class ApertureSum:
+    total: float
+    area: float
+    code: int
+
+
+def aperture_sum(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float, y: float,
+                 radius: float) -> ApertureSum:
+    """Return the pixel sum and area of a circular aperture (exact partial-pixel weights)."""
+    weights = CircularAperture((x, y), radius).to_mask(method="exact")
+    cut = weights.cutout(data, fill_value=np.nan)
+    if cut is None:
+        return ApertureSum(np.nan, 0.0, 301)
+    full_area = float(weights.data.sum())
+    usable = ~np.isnan(cut)
+    code = 302 if np.sum(weights.data[~usable]) > 0 else 0
+    if mask is not None:
+        bad = weights.cutout(mask.astype(np.float64), fill_value=0.0) > 0
+        if np.any(bad & (weights.data > 0)):
+            code = 305
+        usable &= ~bad
+    area = float(np.sum(weights.data[usable]))
+    if area == 0:
+        return ApertureSum(np.nan, 0.0, 301)
+    if area < full_area and code == 0:
+        code = 302
+    return ApertureSum(float(np.sum(weights.data[usable] * cut[usable])), area, code)
+
+
+# ----- FWHM -----------------------------------------------------------------------
+
+
+def fwhm_moment(data: FloatArray, x: float, y: float, sky: float, radius: float) -> float:
+    """Return the FWHM from second moments of the sky-subtracted light within ``radius``."""
+    weights = CircularAperture((x, y), radius).to_mask(method="center")
+    cut = weights.cutout(data, fill_value=np.nan)
+    if cut is None or not np.isfinite(sky):
+        return np.nan
+    light = np.where((weights.data > 0) & np.isfinite(cut), cut - sky, 0.0)
+    light[light < 0] = 0
+    total = light.sum()
+    if total <= 0:
+        return np.nan
+    rows, cols = np.indices(light.shape)
+    bbox = weights.bbox
+    dx, dy = cols + bbox.ixmin - x, rows + bbox.iymin - y
+    variance = float(np.sum(light * (dx**2 + dy**2)) / total / 2)
+    return float(2 * np.sqrt(2 * np.log(2) * variance)) if variance > 0 else np.nan
+
+
+def fwhm_radial(data: FloatArray, x: float, y: float, sky: float, radius: float) -> float:
+    """Return twice the radius where the radial profile falls to half its centre value (like ``imexam``)."""
+    weights = CircularAperture((x, y), radius).to_mask(method="center")
+    cut = weights.cutout(data, fill_value=np.nan)
+    if cut is None or not np.isfinite(sky):
+        return np.nan
+    rows, cols = np.indices(cut.shape)
+    bbox = weights.bbox
+    distance = np.hypot(cols + bbox.ixmin - x, rows + bbox.iymin - y).ravel()
+    light = (cut - sky).ravel()
+    good = np.isfinite(light) & (distance <= radius)
+    distance, light = distance[good], light[good]
+    if light.size < 3:
+        return np.nan
+    edges = np.arange(0, radius + 0.5, 0.5)
+    which = np.digitize(distance, edges) - 1
+    profile = np.array([light[which == k].mean() if np.any(which == k) else np.nan for k in range(len(edges) - 1)])
+    radii = (edges[:-1] + edges[1:]) / 2
+    valid = np.isfinite(profile)
+    profile, radii = profile[valid], radii[valid]
+    if profile.size < 2 or profile[0] <= 0:
+        return np.nan
+    half = profile[0] / 2
+    below = np.nonzero(profile <= half)[0]
+    if below.size == 0:
+        return np.nan
+    k = int(below[0])
+    r0, r1, p0, p1 = radii[k - 1], radii[k], profile[k - 1], profile[k]
+    return float(2 * (r0 + (p0 - half) * (r1 - r0) / (p0 - p1)))
+
+
+def fwhm_gaussian(data: FloatArray, x: float, y: float, sky: float, size: int) -> float:
+    """Return the FWHM of a 2-D Gaussian fitted around ``(x, y)`` (photutils ``fit_fwhm``); slow."""
+    from photutils.psf import fit_fwhm
+
+    shape = size if size % 2 else size + 1
+    half = shape // 2
+    rows, cols, _ = _box(data.shape, x, y, half)
+    if not _inside(data.shape, x, y) or not np.nanmax(data[rows, cols] - sky) > 0:
+        return np.nan
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            value = fit_fwhm(data - sky, xypos=[(x, y)], fit_shape=shape)
+    except (ValueError, RuntimeError):
+        return np.nan
+    result = float(np.atleast_1d(value)[0])
+    return result if np.isfinite(result) and result > 0 else np.nan
+
+
+# ----- photometry ---------------------------------------------------------------------
+
+
+@dataclass
+class Settings:
+    apertures: list[float]
+    annulus: float
+    dannulus: float
+    zmag: float
+    itime: float | str
+    epadu: float | str
+    readnoise: float
+    calgorithm: str
+    cbox: float
+    salgorithm: str
+    headers: list[str]
+    fwhm_gauss: bool
+
+    def meta(self) -> dict[str, Any]:
+        return {"myraf_version": __version__, "method": METHOD, **self.__dict__}
+
+
+def photometry(
+    ccd: CCDData,
+    xs: npt.ArrayLike,
+    ys: npt.ArrayLike,
+    apertures: float | Sequence[float] = 3.0,
+    annulus: float = 10.0,
+    dannulus: float = 10.0,
+    zmag: float = 25.0,
+    itime: float | str = 1.0,
+    epadu: float | str = 1.0,
+    readnoise: float = 0.0,
+    calgorithm: str = "none",
+    cbox: float = 5.0,
+    salgorithm: str = "mode",
+    headers: Sequence[str] | None = None,
+    fwhm_gauss: bool = False,
+    file: str = "",
+    order: int = 1,
+    ids: Sequence[int | None] | None = None,
+    flags: Sequence[str] | None = None,
+) -> QTable:
+    """Return IRAF ``phot``-style photometry of the stars at ``(xs, ys)`` (0-based pixels).
+
+    ``ids`` (default 1, 2, ...; ``None`` leaves an id empty) and ``flags`` come
+    from tracking. ``itime`` and ``epadu`` accept a number or a header keyword.
+    """
+    Checker.choice("calgorithm", calgorithm, CENTER_ALGORITHMS)
+    Checker.choice("salgorithm", salgorithm, SKY_ALGORITHMS)
+    x_list = np.atleast_1d(np.asarray(xs, dtype=np.float64))
+    y_list = np.atleast_1d(np.asarray(ys, dtype=np.float64))
+    Checker.shape(x_list.shape, y_list.shape, "ys")
+    radii = [float(r) for r in Fixer.to_list(apertures)]
+    if any(r <= 0 for r in radii) or annulus <= 0 or dannulus <= 0 or cbox <= 0:
+        raise ValueError("apertures, annulus, dannulus and cbox must be positive")
+    settings = Settings(radii, annulus, dannulus, zmag, itime, epadu, readnoise, calgorithm, cbox, salgorithm,
+                        list(headers or []), fwhm_gauss)
+    header = fits.Header(ccd.meta) if ccd.meta else fits.Header()
+    exposure = header_number(header, itime, "itime")
+    gain = header_number(header, epadu, "epadu")
+    if exposure <= 0 or gain <= 0:
+        raise ValueError("itime and epadu must be positive")
+    star_ids = list(ids) if ids is not None else list(range(1, len(x_list) + 1))
+    star_flags = list(flags) if flags is not None else [""] * len(x_list)
+    Checker.shape((len(x_list),), (len(star_ids),), "ids")
+    Checker.shape((len(x_list),), (len(star_flags),), "flags")
+
+    data = np.asarray(ccd.data, dtype=np.float64)
+    mask = None if ccd.mask is None else np.asarray(ccd.mask, dtype=bool)
+    moment = mid_time(header, exposure)
+    rows: list[dict[str, Any]] = []
+    for index, (x, y) in enumerate(zip(x_list, y_list, strict=True)):
+        cx, cy, cier = centre(data, mask, x, y, calgorithm, cbox)
+        flag = star_flags[index]
+        if cier == 101 and not flag:
+            flag = FLAG_OFF_IMAGE
+        elif cier in (103, 106) and not flag and calgorithm != "none":
+            flag = FLAG_CENTERING_FAILED
+        sky = fit_sky(data, mask, cx, cy, annulus, dannulus, salgorithm)
+        largest = max(radii)
+        moment_fwhm = fwhm_moment(data, cx, cy, sky.value, largest)
+        radial_fwhm = fwhm_radial(data, cx, cy, sky.value, max(largest, annulus))
+        gauss_fwhm = fwhm_gaussian(data, cx, cy, sky.value, 2 * int(np.ceil(largest)) + 1) if fwhm_gauss else None
+        for radius in radii:
+            total = aperture_sum(data, mask, cx, cy, radius)
+            row = _measure(total, sky, radius, zmag, exposure, gain)
+            if row["pier"] == 0 and np.isfinite(row["snr"]) and row["snr"] < 3 and not flag:
+                row["flag"] = FLAG_LOW_SNR
+            else:
+                row["flag"] = flag
+            row.update({
+                "order": order, "file": file, "id": star_ids[index], "x": x, "y": y,
+                "x_centroid": cx, "y_centroid": cy, "cier": cier, "sier": sky.code,
+                "fwhm_moment": moment_fwhm, "fwhm_radial": radial_fwhm, "fwhm_gauss": gauss_fwhm,
+            })
+            rows.append(row)
+    return _table(rows, ccd, header, moment, settings)
+
+
+def _measure(total: ApertureSum, sky: Sky, radius: float, zmag: float, exposure: float, gain: float) -> dict[str, Any]:
+    """Return flux, error, magnitude and ``pier`` for one aperture (IRAF's formulas)."""
+    pier = total.code
+    if pier != 301 and not np.isfinite(sky.value):
+        pier = 303
+    flux = total.total - total.area * sky.value
+    error = np.nan
+    if np.isfinite(flux):
+        error = float(np.sqrt(max(flux, 0.0) / gain + total.area * sky.std**2
+                              + total.area**2 * sky.std**2 / max(sky.count, 1)))
+    mag = mag_err = np.nan
+    if np.isfinite(flux) and flux > 0:
+        mag = zmag - 2.5 * np.log10(flux) + 2.5 * np.log10(exposure)
+        mag_err = 1.0857 * error / flux
+    elif np.isfinite(flux) and pier == 0:
+        pier = 304
+    snr = flux / error if np.isfinite(flux) and error and np.isfinite(error) else np.nan
+    return {
+        "aperture": radius, "flux": flux, "flux_error": error, "sky": sky.value, "sky_std": sky.std,
+        "nsky": sky.count, "area": total.area, "pier": pier, "snr": snr, "mag": mag, "mag_err": mag_err,
+    }
+
+
+def _table(rows: list[dict[str, Any]], ccd: CCDData, header: fits.Header, moment: Time | None,
+           settings: Settings) -> QTable:
+    """Build the result table with fixed columns, units and metadata."""
+    count = len(rows)
+    unit = ccd.unit
+    column = {name: [row[name] for row in rows] for name in rows[0]} if rows else {}
+
+    def floats(name: str) -> FloatArray:
+        return np.asarray(column.get(name, []), dtype=np.float64)
+
+    table = QTable(meta=settings.meta())
+    table["order"] = np.asarray(column.get("order", []), dtype=np.int64)
+    table["file"] = np.asarray(column.get("file", []), dtype=str)
+    if moment is None:
+        table["datetime"] = Time(np.ma.masked_array(np.zeros(count), mask=np.ones(count, bool)), format="jd")
+    else:
+        table["datetime"] = Time(np.full(count, moment.jd), format="jd", scale=moment.scale)
+    table["method"] = np.full(count, METHOD)
+    ids = column.get("id", [])
+    table["id"] = MaskedColumn([0 if value is None else value for value in ids], dtype=np.int64,
+                               mask=[value is None for value in ids])
+    for name in ("x", "y", "x_centroid", "y_centroid"):
+        table[name] = floats(name) * u.pix
+    ra, dec = _sky_positions(ccd.wcs, floats("x_centroid"), floats("y_centroid"))
+    table["ra"], table["dec"] = ra, dec
+    table["aperture"] = floats("aperture") * u.pix
+    table["flux"] = floats("flux") * unit
+    table["flux_error"] = floats("flux_error") * unit
+    table["sky"] = floats("sky") * unit
+    table["sky_std"] = floats("sky_std") * unit
+    table["nsky"] = np.asarray(column.get("nsky", []), dtype=np.int64)
+    table["area"] = floats("area") * u.pix**2
+    for name in ("cier", "sier", "pier"):
+        table[name] = np.asarray(column.get(name, []), dtype=np.int64)
+    table["flag"] = np.asarray(column.get("flag", []), dtype=str)
+    table["snr"] = floats("snr")
+    gauss = column.get("fwhm_gauss", [])
+    table["fwhm_gauss"] = MaskedColumn([np.nan if g is None else g for g in gauss], dtype=np.float64,
+                                       mask=[g is None for g in gauss], unit=u.pix)
+    table["fwhm_moment"] = floats("fwhm_moment") * u.pix
+    table["fwhm_radial"] = floats("fwhm_radial") * u.pix
+    table["mag"] = floats("mag") * u.mag
+    table["mag_err"] = floats("mag_err") * u.mag
+    for key in settings.headers:
+        value = header.get(key)
+        table[f"{key}_hea"] = MaskedColumn([value if value is not None else ""] * count,
+                                           mask=[value is None] * count)
+    return table
+
+
+def _sky_positions(wcs: WCS | None, xs: FloatArray, ys: FloatArray) -> tuple[MaskedColumn, MaskedColumn]:
+    count = len(xs)
+    if wcs is None or count == 0:
+        empty = np.ones(count, bool)
+        return (MaskedColumn(np.zeros(count), mask=empty, unit=u.deg),
+                MaskedColumn(np.zeros(count), mask=empty, unit=u.deg))
+    ra, dec = wcs.pixel_to_world_values(xs, ys)
+    return MaskedColumn(np.asarray(ra), unit=u.deg), MaskedColumn(np.asarray(dec), unit=u.deg)
+
+
+# ----- tracking ---------------------------------------------------------------------
+
+
+@dataclass
+class Prediction:
+    """Where the reference stars are on one frame, and how that was found.
+
+    ``how`` is ``"match"`` (star-pattern match), ``"wcs"`` (placed by RA/Dec;
+    ids are kept only where centring finds the star) or ``"none"`` (frame not
+    matched: positions as given, ids empty, rows flagged).
+    """
+
+    xs: FloatArray
+    ys: FloatArray
+    how: str
+    flags: list[str]
+
+
+def predict_positions(
+    reference_xy: npt.ArrayLike,
+    reference_sources: npt.ArrayLike,
+    frame_sources: npt.ArrayLike,
+    shape: tuple[int, ...],
+    reference_wcs: WCS | None = None,
+    frame_wcs: WCS | None = None,
+) -> Prediction:
+    """Return the positions of the reference stars on a frame, with the fallback chain.
+
+    1. Star-pattern match of ``reference_sources`` with ``frame_sources``
+       (both brightest first), carrying ``reference_xy`` through the transform.
+    2. If that fails and both frames have a WCS: through RA/Dec.
+    3. Otherwise: the given positions, flagged "frame not matched".
+
+    Stars that land off the frame are flagged "off image".
+    """
+    from myraflib import _matching
+    from myraflib.errors import MatchError
+
+    points = np.atleast_2d(np.asarray(reference_xy, dtype=np.float64))
+    try:
+        found, _ = _matching.find_transform(reference_sources, frame_sources, kind="similarity")
+        matrix, offset = _matching.affine_parts(found)
+        moved = points @ matrix.T + offset
+        xs, ys, how = moved[:, 0], moved[:, 1], "match"
+    except MatchError as exc:
+        if reference_wcs is not None and frame_wcs is not None:
+            ra, dec = reference_wcs.pixel_to_world_values(points[:, 0], points[:, 1])
+            xs, ys = (np.asarray(v, dtype=np.float64) for v in frame_wcs.world_to_pixel_values(ra, dec))
+            how = "wcs"
+            logger.info("star match failed (%s); stars placed by WCS", exc)
+        else:
+            xs, ys, how = points[:, 0].copy(), points[:, 1].copy(), "none"
+            logger.info("star match failed (%s) and no WCS; frame not matched", exc)
+    flags = [FLAG_NOT_MATCHED if how == "none" else "" for _ in range(len(xs))]
+    for index, (x, y) in enumerate(zip(xs, ys, strict=True)):
+        if not _inside(shape, x, y):
+            flags[index] = FLAG_OFF_IMAGE
+    return Prediction(np.asarray(xs), np.asarray(ys), how, flags)
