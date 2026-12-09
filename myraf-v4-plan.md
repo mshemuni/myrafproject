@@ -401,7 +401,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 44. ~~**Speed of `sinc`, `lsinc`, `drizzle`**~~ Decided in v0.0.42: optimise them from the start, vectorised with numpy in row blocks (bounded memory, usable by the process pool). The IRAF comparison tests still apply. Phase 3 adds a timing check on `sample.fits`; the target is set once measured.
 45. ~~**Input formats**~~ Decided in v0.0.48: `.fits`/`.fit`, plain or compressed (`.gz`, `.bz2`, `.fz`), first image extension or `hdu=`; `FitsArray` also reads videos and FITS cubes; missing headers are generated; video frame times from the file date and frame rate, falling back to JD 0 and +1 JD per frame.
 46. ~~**Masks and uncertainties**~~ Decided in v0.0.49: drop nothing. `save()` writes `MASK` and `UNCERT` extensions when present; `from_path` reads them back.
-47. ~~**CI operating systems**~~ Decided in v0.0.50: Linux, Windows and macOS, full suite and wheel install on each.
+47. ~~**CI operating systems**~~ Decided in v0.0.50: Linux, Windows and macOS, full suite and wheel install on each. Updated in v0.0.57: macOS is removed from CI for now (slow GitHub macOS runner queues, 20+ minutes per push); see #59.
 48. ~~**Running the reference tools**~~ Decided in v0.0.51: run once on the maintainer's Linux machine; versions, commands and parameters recorded in `tests/golden/README.md`. Tests only compare with the saved outputs.
 49. ~~**v3 support**~~ Decided in v0.0.52: v3 is discontinued, with no further releases. Users on older Python stay on the last v3 release; the migration guide and README say so.
 50. ~~**Coverage target**~~ Decided in v0.0.53: enforced minimums of 90% for `myraflib` and `myrafcli`, 70% for `myrafgui`.
@@ -413,9 +413,10 @@ Decide these before writing code. Each one names the place in this plan it affec
 56. ~~**GUI broken between phases**~~ Dropped in v0.0.55: with the restart there is no old GUI to keep running; the GUI is built fresh in phase 7.
 57. ~~**Development environment**~~ Decided in v0.0.55: `.python-version` pins 3.14.2 (pyenv); README "Development" section with `pip install -e .[test,docs,gui]`.
 58. ~~**How GUI forms are drawn**~~ Decided in v0.0.56: Qt Designer `.ui` files in `myrafgui/ui/`, compiled with `pyside6-uic`; easier to maintain.
+59. **Bringing macOS back to CI** (Phase 1 CI). When and how: a specific image (e.g. `macos-15`) instead of `macos-latest`, macOS only on `main`/tags, or a scheduled nightly run?
 
 ## Version
-The document is at **v0.0.56**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.57**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -475,3 +476,4 @@ The document is at **v0.0.56**. This is the version of this design document, not
 | v0.0.54 | 2026-12-09 | Added and decided questions 51–55: IRAF defaults everywhere, saturation fallback, MYRaf-managed worker processes (no user guard), cancelling, PyPI releases from GitHub Actions. Added the "no setup work for users" principle. |
 | v0.0.55 | 2026-12-09 | Restart: v4 begins from an empty tree on the fork `mshemuni/myrafproject`, branch `v4-redesign` (only `LICENSE` and `sample.fits` kept). Phase 1 writes all config fresh; phase 5 dropped; phase 7 builds the GUI fresh; phase 8 writes docs fresh. Questions 56 (dropped) and 57 (decided) added; open question 58 added. |
 | v0.0.56 | 2026-12-09 | Open question 58 decided: GUI forms are Qt Designer `.ui` files compiled with `pyside6-uic`. |
+| v0.0.57 | 2026-12-09 | macOS removed from CI for now (slow runner queues). Added open question 59. |
