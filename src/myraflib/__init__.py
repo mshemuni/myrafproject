@@ -1,10 +1,27 @@
-"""MYRaf: astronomical image reduction and photometry, built on astropy."""
+"""MYRaf: astronomical image reduction and photometry, built on astropy.
+
+``Fits`` is imported on first use, so ``import myraflib`` stays light (the
+``im`` command's tab completion imports it on every key press).
+"""
+
+from typing import TYPE_CHECKING, Any
 
 from myraflib._version import RELEASE_NAME, __version__
 
-__all__ = ["RELEASE_NAME", "__version__", "version_string"]
+if TYPE_CHECKING:
+    from myraflib.fits import Fits
+
+__all__ = ["Fits", "RELEASE_NAME", "__version__", "version_string"]
 
 
 def version_string() -> str:
     """Return the version with the release name, e.g. ``4.0.0 "Arf"``."""
     return f'{__version__} "{RELEASE_NAME}"'
+
+
+def __getattr__(name: str) -> Any:
+    if name == "Fits":
+        from myraflib.fits import Fits
+
+        return Fits
+    raise AttributeError(f"module 'myraflib' has no attribute {name!r}")

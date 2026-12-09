@@ -1,0 +1,188 @@
+"""Arithmetic, history entries and the utils helpers."""
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+import pytest
+from astropy import units as u
+from astropy.io import fits
+from astropy.nddata import CCDData, StdDevUncertainty, VarianceUncertainty
+
+from myraflib import _arith, _header
+from myraflib.errors import OperatorError, ShapeMismatchError, UnitMismatchError
+from myraflib.fits import Fits
+from myraflib.utils import Checker, Fixer
+
+# ----- arithmetic ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        (lambda a: a + 2, lambda d: d + 2),
+        (lambda a: 2 + a, lambda d: 2 + d),
+        (lambda a: a - 2, lambda d: d - 2),
+        (lambda a: 2 - a, lambda d: 2 - d),
+        (lambda a: a * 2, lambda d: d * 2),
+        (lambda a: 2 * a, lambda d: 2 * d),
+        (lambda a: a / 2, lambda d: d / 2),
+        (lambda a: 2 / (a + 1), lambda d: 2 / (d + 1)),
+        (lambda a: a ** 2, lambda d: d ** 2),
+    ],
+)
+def test_operators_with_numbers(small: Fits, result, expected) -> None:  # type: ignore[no-untyped-def]
+    data = small.data().astype(np.float64)
+    out = result(small)
+    assert out.data().dtype == np.float32
+    assert np.allclose(out.data(), expected(data))
+
+
+def test_operators_with_images_and_arrays(small: Fits) -> None:
+    data = small.data().astype(np.float32)
+    assert np.allclose((small + small).data(), 2 * data)
+    assert np.allclose((small - small).data(), 0)
+    assert np.allclose((small * np.full(data.shape, 3)).data(), 3 * data)
+
+
+def test_original_is_unchanged(small: Fits) -> None:
+    before = small.data().copy()
+    _ = small * 10
+    assert np.array_equal(small.data(), before)
+    assert small.history() == []
+
+
+def test_integers_do_not_overflow() -> None:
+    image = Fits.from_data_header(np.full((2, 2), 40000, np.uint16))
+    assert (image * 2).data()[0, 0] == 80000
+
+
+def test_wcs_and_header_kept(small: Fits) -> None:
+    out = small + 1
+    assert out.pure_header()["OBJECT"] == "test"
+    assert out.pure_header()["CRVAL1"] == 10.0
+
+
+def test_shape_mismatch(small: Fits) -> None:
+    with pytest.raises(ShapeMismatchError):
+        small + Fits.from_data_header(np.zeros((2, 2)))
+    with pytest.raises(ShapeMismatchError):
+        small + np.zeros((2, 2))
+
+
+def test_unit_mismatch() -> None:
+    a = CCDData(np.ones((2, 2)), unit="adu")
+    b = CCDData(np.ones((2, 2)), unit="electron")
+    with pytest.raises(UnitMismatchError):
+        _arith.imarith(a, b, "+")
+    with pytest.raises(UnitMismatchError):
+        _arith.imarith(a, b, "-")
+    assert _arith.imarith(a, b, "*").unit == u.adu * u.electron
+    assert _arith.imarith(a, b, "/").unit == u.adu / u.electron
+    assert _arith.imarith(a, 2, "**").unit == u.adu**2
+
+
+def test_power_restrictions(small: Fits) -> None:
+    with pytest.raises(OperatorError):
+        small ** small
+    with pytest.raises(OperatorError):
+        small.imarith(2, "**", reverse=True)
+    with pytest.raises(TypeError):
+        2 ** small  # type: ignore[operator]
+
+
+def test_bad_operator(small: Fits) -> None:
+    with pytest.raises(OperatorError):
+        small.imarith(2, "%")
+
+
+def test_uncertainty_propagation() -> None:
+    a = CCDData(np.full((2, 2), 4.0), unit="adu", uncertainty=StdDevUncertainty(np.full((2, 2), 0.3)))
+    b = CCDData(np.full((2, 2), 2.0), unit="adu", uncertainty=VarianceUncertainty(np.full((2, 2), 0.16)))
+    assert np.allclose(_arith.imarith(a, b, "+").uncertainty.array, 0.5)
+    assert np.allclose(_arith.imarith(a, b, "*").uncertainty.array, np.hypot(2 * 0.3, 4 * 0.4))
+    assert np.allclose(_arith.imarith(a, b, "/").uncertainty.array, np.hypot(0.3 / 2, 4 * 0.4 / 4))
+    assert np.allclose(_arith.imarith(a, 2, "**").uncertainty.array, 2 * 4 * 0.3)
+    assert np.allclose(_arith.imarith(a, 5, "+").uncertainty.array, 0.3)
+    assert _arith.imarith(CCDData(np.ones((2, 2)), unit="adu"), 1, "+").uncertainty is None
+
+
+def test_masks_are_combined() -> None:
+    a = CCDData(np.ones((2, 2)), unit="adu", mask=np.array([[True, False], [False, False]]))
+    b = CCDData(np.ones((2, 2)), unit="adu", mask=np.array([[False, False], [False, True]]))
+    assert _arith.imarith(a, b, "+").mask.tolist() == [[True, False], [False, True]]
+    assert _arith.imarith(a, 1, "+").mask.tolist() == [[True, False], [False, False]]
+    assert _arith.imarith(CCDData(np.ones((2, 2)), unit="adu"), 1, "+").mask is None
+
+
+# ----- history ----------------------------------------------------------------
+
+
+def test_make_entry_format() -> None:
+    when = datetime(2026, 12, 9, 14, 2, 11, tzinfo=UTC)
+    entry = _header.make_entry("shift", {"xs": 1.5, "ys": [1, 2], "pair": (3,), "name": "a#b"}, now=when)
+    assert entry.endswith("# 4.0.0.dev0 2026-12-09T14:02:11Z")
+    assert entry.startswith("shift(xs=1.5, ys=[1, 2], pair=(3,), name='a#b')")
+
+
+def test_format_value_of_fits(small: Fits) -> None:
+    assert _header.format_value(small) == f"Fits({small.label!r})"
+    assert _header.format_value((1, 2)) == "(1, 2)"
+
+
+def test_long_entries_continue_and_join() -> None:
+    header = fits.Header()
+    long_path = "/data/" + "very_long_directory_name_" * 8 + "file #1.fits"
+    entry = _header.make_entry("zero_correction", {"zero": long_path, "method": "median"})
+    _header.add_entry(header, entry)
+    _header.add_entry(header, _header.make_entry("bin", {"factor": 2}))
+    cards = _header.history_cards(header)
+    assert len(cards) > 3
+    assert all(card.startswith(_header.PREFIX) and len(card) <= 72 for card in cards)
+    entries = _header.myraf_entries(header)
+    assert entries[0] == entry
+    assert entries[1].startswith("bin(factor=2)")
+
+
+def test_split_entry_ignores_hash_inside_strings() -> None:
+    command, comment = _header.split_entry("f(path='/a/#b.fits') # 4.0.0 2026-12-09T14:02:11Z")
+    assert command == "f(path='/a/#b.fits')"
+    assert comment == "4.0.0 2026-12-09T14:02:11Z"
+    assert _header.split_entry("f(x=1)") == ("f(x=1)", "")
+
+
+def test_incomplete_entry_is_still_returned() -> None:
+    header = fits.Header()
+    header.add_history("MYRaf: broken(entry")
+    header.add_history("not MYRaf")
+    assert _header.myraf_entries(header) == ["broken(entry"]
+
+
+def test_entry_with_unbalanced_quote_is_not_complete() -> None:
+    assert not _header._is_complete("f(x='oops) # 4.0.0 2026-12-09T14:02:11Z")
+
+
+def test_history_written_through_save(tmp_path: Path, small: Fits) -> None:
+    result = ((small + 1) * 2).save(tmp_path / "h.fits")
+    assert [entry.split("(")[0] for entry in result.history()] == ["imarith", "imarith"]
+
+
+# ----- utils ------------------------------------------------------------------
+
+
+def test_checker() -> None:
+    Checker.operator("+")
+    with pytest.raises(OperatorError):
+        Checker.operator("//")
+    Checker.shape((2, 3), (2, 3))
+    with pytest.raises(ShapeMismatchError):
+        Checker.shape((2, 3), (3, 2))
+    Checker.choice("mode", "a", ["a", "b"])
+    with pytest.raises(ValueError):
+        Checker.choice("mode", "c", ["a", "b"])
+
+
+def test_fixer_to_list() -> None:
+    assert Fixer.to_list(3) == [3]
+    assert Fixer.to_list("abc") == ["abc"]
+    assert Fixer.to_list((1, 2)) == [1, 2]

@@ -1,0 +1,237 @@
+"""``Fits``: one image, held in memory, loaded lazily and never changed in place.
+
+Every method is a few lines that call a private helper module. Operations
+return a new ``Fits`` and leave the original unchanged; only ``save()`` writes.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+import threading
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+from astropy.io import fits
+from astropy.nddata import CCDData
+
+from myraflib import _arith, _header, _storage
+from myraflib.errors import FileFormatError
+
+logger = logging.getLogger(__name__)
+
+_memory_counter = itertools.count(1)
+_memory_lock = threading.Lock()
+
+
+def _next_memory_label() -> str:
+    """Return the next ``memory_N`` label (shared across the Python session)."""
+    with _memory_lock:
+        return f"memory_{next(_memory_counter)}"
+
+
+class Fits:
+    """One astronomical image.
+
+    Create it with :meth:`from_path`, :meth:`from_data_header`, :meth:`from_image`
+    or :meth:`sample`, not with ``Fits(...)`` directly.
+    """
+
+    def __init__(self, path: Path | None = None, ccd: CCDData | None = None, hdu: int | str | None = None) -> None:
+        if path is None and ccd is None:
+            raise ValueError("a Fits needs a path or data")
+        self._path = Path(path).resolve() if path is not None else None
+        self._ccd = ccd
+        self._hdu = hdu
+        self._label = str(self._path) if self._path is not None else _next_memory_label()
+
+    # ----- constructors -------------------------------------------------
+
+    @classmethod
+    def from_path(cls, path: str | Path, hdu: int | str | None = None) -> Fits:
+        """Return the image in ``path`` (read when first needed).
+
+        ``.fits`` and ``.fit``, plain or compressed (``.gz``, ``.bz2``, fpack ``.fz``).
+        For multi-extension files the first extension holding an image is used,
+        or the one given by ``hdu``.
+        """
+        file = Path(path)
+        if not file.is_file():
+            raise FileNotFoundError(f"{file} does not exist")
+        return cls(path=file, hdu=hdu)
+
+    @classmethod
+    def from_data_header(cls, data: npt.ArrayLike, header: fits.Header | None = None) -> Fits:
+        """Return an unsaved image made from ``data`` and an optional ``header``."""
+        array = np.asarray(data)
+        if array.ndim != 2:
+            raise FileFormatError(f"an image needs 2-D data, got {array.ndim}-D")
+        new_header = fits.Header(header) if header is not None else fits.Header()
+        ccd = CCDData(array, unit=_storage._unit_from_header(new_header), meta=new_header,
+                      wcs=_storage._wcs_from_header(new_header))
+        if header is None:
+            _header.add_entry(ccd.meta, _header.make_entry("from_data_header", {"data": array, "header": None}))
+        return cls(ccd=ccd)
+
+    @classmethod
+    def from_image(cls, path: str | Path) -> Fits:
+        """Return an unsaved image read from a picture (PNG, JPEG, ...), converted to grey."""
+        import cv2
+
+        file = Path(path)
+        if not file.is_file():
+            raise FileNotFoundError(f"{file} does not exist")
+        picture = cv2.imread(str(file), cv2.IMREAD_UNCHANGED)
+        if picture is None:
+            raise FileFormatError(f"{file} cannot be read as an image")
+        if picture.ndim == 3:
+            code = cv2.COLOR_BGRA2GRAY if picture.shape[2] == 4 else cv2.COLOR_BGR2GRAY
+            picture = cv2.cvtColor(picture, code)
+        header = fits.Header()
+        _header.add_entry(header, _header.make_entry("from_image", {"path": str(file.resolve())}))
+        return cls(ccd=CCDData(picture, unit=_storage.DEFAULT_UNIT, meta=header))
+
+    @classmethod
+    def sample(cls) -> Fits:
+        """Return MYRaf's sample image."""
+        with resources.as_file(resources.files("myraflib") / "sample.fits") as sample:
+            return cls.from_path(sample)
+
+    # ----- identity -----------------------------------------------------
+
+    @property
+    def path(self) -> Path | None:
+        """The file this image was loaded from or saved to; ``None`` if unsaved."""
+        return self._path
+
+    @property
+    def label(self) -> str:
+        """The name used in tables: the path, or ``memory_N`` if unsaved."""
+        return self._label
+
+    def __repr__(self) -> str:
+        return f"Fits({self._label!r})"
+
+    # ----- reading ------------------------------------------------------
+
+    def _loaded(self) -> CCDData:
+        """Return the image, reading it from disk the first time."""
+        if self._ccd is None:
+            assert self._path is not None
+            self._ccd = _storage.load(self._path, self._hdu)
+        return self._ccd
+
+    def data(self) -> npt.NDArray[Any]:
+        """Return the pixels as a read-only array, in the file's own type."""
+        view = np.asarray(self._loaded().data).view()
+        view.flags.writeable = False
+        return view
+
+    def ccd(self) -> CCDData:
+        """Return a copy of the image as ``CCDData``."""
+        return self._loaded().copy()
+
+    def pure_header(self) -> fits.Header:
+        """Return the header, with the current WCS and unit written in."""
+        return _storage.full_header(self._loaded())
+
+    def header(self) -> pd.DataFrame:
+        """Return the header as a one-row table indexed by :attr:`label`."""
+        return _header.header_table(self.pure_header(), self._label)
+
+    def history(self, myraf_only: bool = True) -> list[str]:
+        """Return MYRaf's history entries, or every ``HISTORY`` card if ``myraf_only`` is False."""
+        header = self._loaded().meta
+        if myraf_only:
+            return _header.myraf_entries(header)
+        return _header.history_cards(header)
+
+    def value(self, x: npt.ArrayLike, y: npt.ArrayLike) -> Any:
+        """Return the pixel value(s) at column ``x``, row ``y`` (0-based)."""
+        xs, ys = np.asarray(x), np.asarray(y)
+        if not (np.issubdtype(xs.dtype, np.integer) and np.issubdtype(ys.dtype, np.integer)):
+            raise TypeError("x and y must be integer pixel positions")
+        height, width = self._loaded().shape
+        if np.any((xs < 0) | (xs >= width) | (ys < 0) | (ys >= height)):
+            raise IndexError(f"pixel outside the image ({width} x {height})")
+        return self._loaded().data[ys, xs]
+
+    def imstat(self) -> pd.DataFrame:
+        """Return IRAF ``imstatistics``-style statistics: npix, mean, stddev, min, max.
+
+        Masked pixels are left out. ``stddev`` is the sample standard deviation.
+        """
+        ccd = self._loaded()
+        pixels = np.asarray(ccd.data, dtype=np.float64)
+        if ccd.mask is not None:
+            pixels = pixels[~np.asarray(ccd.mask, bool)]
+        pixels = pixels.ravel()
+        row = {
+            "npix": pixels.size,
+            "mean": float(pixels.mean()) if pixels.size else np.nan,
+            "stddev": float(pixels.std(ddof=1)) if pixels.size > 1 else np.nan,
+            "min": float(pixels.min()) if pixels.size else np.nan,
+            "max": float(pixels.max()) if pixels.size else np.nan,
+        }
+        return pd.DataFrame([row], index=pd.Index([self._label], name="image"))
+
+    # ----- writing ------------------------------------------------------
+
+    def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None) -> Fits:
+        """Write the image to ``path`` and return a ``Fits`` that points at it.
+
+        Whole-number pixels are stored in the smallest integer type that fits,
+        pixels with fractions as float32; ``dtype`` overrides the choice.
+        Mask and uncertainty are written as ``MASK`` and ``UNCERT`` extensions.
+        """
+        file = Path(path)
+        _storage.save(self._loaded(), file, overwrite=overwrite, dtype=dtype)
+        return Fits.from_path(file)
+
+    # ----- operations ---------------------------------------------------
+
+    def _derived(self, ccd: CCDData, method: str, params: dict[str, Any]) -> Fits:
+        """Return a new unsaved ``Fits`` for ``ccd`` with a history entry for ``method``."""
+        ccd.meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
+        _header.add_entry(ccd.meta, _header.make_entry(method, params))
+        return Fits(ccd=ccd)
+
+    def imarith(self, other: float | int | npt.ArrayLike | Fits, operator: str, reverse: bool = False) -> Fits:
+        """Return ``self <operator> other`` (``other <operator> self`` if ``reverse``) as a new image.
+
+        ``operator`` is one of ``+ - * / **``. The result is float32.
+        """
+        operand = other._loaded() if isinstance(other, Fits) else np.asarray(other)
+        result = _arith.imarith(self._loaded(), operand, operator, reverse=reverse)
+        return self._derived(result, "imarith", {"other": other, "operator": operator, "reverse": reverse})
+
+    def __add__(self, other: Any) -> Fits:
+        return self.imarith(other, "+")
+
+    def __radd__(self, other: Any) -> Fits:
+        return self.imarith(other, "+", reverse=True)
+
+    def __sub__(self, other: Any) -> Fits:
+        return self.imarith(other, "-")
+
+    def __rsub__(self, other: Any) -> Fits:
+        return self.imarith(other, "-", reverse=True)
+
+    def __mul__(self, other: Any) -> Fits:
+        return self.imarith(other, "*")
+
+    def __rmul__(self, other: Any) -> Fits:
+        return self.imarith(other, "*", reverse=True)
+
+    def __truediv__(self, other: Any) -> Fits:
+        return self.imarith(other, "/")
+
+    def __rtruediv__(self, other: Any) -> Fits:
+        return self.imarith(other, "/", reverse=True)
+
+    def __pow__(self, other: Any) -> Fits:
+        return self.imarith(other, "**")

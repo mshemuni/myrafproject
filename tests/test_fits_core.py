@@ -1,0 +1,174 @@
+"""The Fits skeleton: constructors, reading, saving and labels."""
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pandas as pd
+import pytest
+from astropy.io import fits
+from astropy.nddata import CCDData
+
+import myraflib
+from myraflib.errors import FileFormatError
+from myraflib.fits import Fits
+
+
+def test_fits_is_exported_lazily() -> None:
+    assert myraflib.Fits is Fits
+    with pytest.raises(AttributeError):
+        _ = myraflib.NoSuchThing  # type: ignore[attr-defined]
+
+
+def test_needs_path_or_data() -> None:
+    with pytest.raises(ValueError):
+        Fits()
+
+
+def test_from_path_is_lazy(small_file: Path) -> None:
+    image = Fits.from_path(small_file)
+    assert image._ccd is None
+    assert image.path == small_file.resolve()
+    assert image.label == str(small_file.resolve())
+    image.data()
+    assert image._ccd is not None
+
+
+def test_from_path_missing_file(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        Fits.from_path(tmp_path / "nope.fits")
+
+
+def test_from_path_with_hdu(tmp_path: Path) -> None:
+    path = tmp_path / "mef.fits"
+    fits.HDUList([fits.PrimaryHDU(np.zeros((2, 2))), fits.ImageHDU(np.ones((2, 2)), name="B")]).writeto(path)
+    assert Fits.from_path(path, hdu="B").data().sum() == 4
+
+
+def test_memory_labels_are_unique_and_fixed(small: Fits) -> None:
+    other = Fits.from_data_header(np.zeros((2, 2)))
+    assert small.label.startswith("memory_") and other.label.startswith("memory_")
+    assert small.label != other.label
+    assert small.path is None
+    assert repr(small) == f"Fits({small.label!r})"
+
+
+def test_from_data_header_generates_header_with_history() -> None:
+    image = Fits.from_data_header(np.ones((3, 4), dtype=np.float32))
+    assert image.data().shape == (3, 4)
+    assert image.history() == [image.history()[0]]
+    assert image.history()[0].startswith("from_data_header(data=array(shape=(3, 4), dtype='float32'), header=None)")
+
+
+def test_from_data_header_keeps_given_header(small: Fits) -> None:
+    assert small.pure_header()["OBJECT"] == "test"
+    assert small.history() == []
+
+
+def test_from_data_header_needs_2d() -> None:
+    with pytest.raises(FileFormatError):
+        Fits.from_data_header(np.zeros(5))
+
+
+def test_from_image_grey_and_colour(tmp_path: Path) -> None:
+    grey = tmp_path / "grey.png"
+    colour = tmp_path / "colour.png"
+    rgba = tmp_path / "rgba.png"
+    cv2.imwrite(str(grey), np.full((4, 5), 7, np.uint8))
+    cv2.imwrite(str(colour), np.full((4, 5, 3), 9, np.uint8))
+    cv2.imwrite(str(rgba), np.full((4, 5, 4), 9, np.uint8))
+    assert Fits.from_image(grey).data().shape == (4, 5)
+    assert Fits.from_image(colour).data()[0, 0] == 9
+    assert Fits.from_image(rgba).data().shape == (4, 5)
+    assert Fits.from_image(grey).history()[0].startswith("from_image(path=")
+
+
+def test_from_image_errors(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        Fits.from_image(tmp_path / "nope.png")
+    bad = tmp_path / "bad.png"
+    bad.write_text("not a picture")
+    with pytest.raises(FileFormatError):
+        Fits.from_image(bad)
+
+
+def test_sample(sample: Fits) -> None:
+    assert sample.data().shape == (893, 891)
+    assert sample.data().dtype.kind == "i"
+    assert sample.ccd().wcs is not None
+
+
+def test_data_is_read_only(sample: Fits) -> None:
+    with pytest.raises(ValueError):
+        sample.data()[0, 0] = 1
+
+
+def test_ccd_returns_a_copy(sample: Fits) -> None:
+    copy = sample.ccd()
+    assert isinstance(copy, CCDData)
+    copy.data[0, 0] = -5
+    assert sample.data()[0, 0] != -5
+
+
+def test_header_table(small: Fits) -> None:
+    result = small + 1
+    table = result.header()
+    assert isinstance(table, pd.DataFrame)
+    assert table.index.tolist() == [result.label]
+    assert table["OBJECT"].iloc[0] == "test"
+    assert "MYRaf: imarith" in table["HISTORY"].iloc[0]
+
+
+def test_history_all_cards(small_header: fits.Header) -> None:
+    small_header.add_history("written by another program")
+    image = Fits.from_data_header(np.zeros((2, 2)), small_header) * 2
+    assert image.history() == [image.history()[0]]
+    assert image.history(myraf_only=False)[0] == "written by another program"
+
+
+def test_value(small: Fits) -> None:
+    assert small.value(3, 2) == 23
+    assert small.value([0, 9], [0, 9]).tolist() == [0, 99]
+    with pytest.raises(IndexError):
+        small.value(10, 0)
+    with pytest.raises(TypeError):
+        small.value(1.5, 0)
+
+
+def test_imstat(small: Fits) -> None:
+    stats = small.imstat()
+    row = stats.iloc[0]
+    assert stats.index[0] == small.label
+    assert row["npix"] == 100 and row["min"] == 0 and row["max"] == 99
+    assert row["mean"] == pytest.approx(49.5)
+    assert row["stddev"] == pytest.approx(np.std(np.arange(100), ddof=1))
+
+
+def test_imstat_leaves_out_masked_pixels() -> None:
+    ccd_data = np.array([[1.0, 2.0], [3.0, 100.0]])
+    image = Fits.from_data_header(ccd_data)
+    image._loaded().mask = ccd_data > 50
+    assert image.imstat().iloc[0]["max"] == 3.0
+
+
+def test_imstat_of_fully_masked_image() -> None:
+    image = Fits.from_data_header(np.ones((2, 2)))
+    image._loaded().mask = np.ones((2, 2), bool)
+    row = image.imstat().iloc[0]
+    assert row["npix"] == 0 and np.isnan(row["mean"]) and np.isnan(row["stddev"])
+
+
+def test_save_returns_lazy_fits_at_path(tmp_path: Path, small: Fits) -> None:
+    saved = small.save(tmp_path / "out" / "s.fits")
+    assert saved.path == (tmp_path / "out" / "s.fits").resolve()
+    assert saved.label == str(saved.path)
+    assert saved._ccd is None
+    assert np.array_equal(saved.data(), small.data())
+    assert saved.data().dtype == np.uint8  # 0..99 fits in 8 bits
+
+
+def test_save_keeps_fractions(tmp_path: Path, small: Fits) -> None:
+    saved = (small / 3).save(tmp_path / "third.fits")
+    assert saved.data().dtype.kind == "f"
+    assert saved.data()[0, 1] == pytest.approx(1 / 3, rel=1e-6)
+    assert saved.history()[0].startswith("imarith(other=3, operator='/', reverse=False)")

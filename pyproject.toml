@@ -50,6 +50,7 @@ test = [
     "flake8",
     "mypy",
     "nbconvert",
+    "pandas-stubs",
     "pytest",
     "pytest-cov",
     "pytest-qt",
@@ -99,3 +100,8 @@ disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true
+
+[[tool.mypy.overrides]]
+# These ship no type information.
+module = ["astropy.*", "ccdproc.*", "photutils.*", "skimage.*", "scipy.*", "astroquery.*", "cv2.*", "ginga.*", "qt_themes.*", "argcomplete.*", "mpl_point_clicker.*"]
+ignore_missing_imports = true

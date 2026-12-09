@@ -1,0 +1,220 @@
+"""Reading and writing images: FITS file <-> ``CCDData``.
+
+Rules (see the v4 plan, Core design):
+- The unit comes from ``BUNIT``, otherwise ADU.
+- Pixels keep the file's own type in memory.
+- The header is kept whole. The WCS object is the source of truth for the WCS
+  keywords; :func:`full_header` writes them back so they are never lost.
+- ``MASK`` and ``UNCERT`` extensions are read and written when present.
+- On save, whole-number pixels use the smallest integer type that fits;
+  pixels with fractions use float32; ``dtype=`` overrides.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+
+import numpy as np
+import numpy.typing as npt
+from astropy import units as u
+from astropy.io import fits
+from astropy.nddata import (
+    CCDData,
+    InverseVariance,
+    NDUncertainty,
+    StdDevUncertainty,
+    VarianceUncertainty,
+)
+from astropy.wcs import WCS, FITSFixedWarning
+
+from myraflib.errors import FileFormatError, OverwriteError
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_UNIT = u.adu
+MASK_EXTENSION = "MASK"
+UNCERTAINTY_EXTENSION = "UNCERT"
+
+_UNCERTAINTY_TYPES: dict[str, type[NDUncertainty]] = {
+    "StdDevUncertainty": StdDevUncertainty,
+    "VarianceUncertainty": VarianceUncertainty,
+    "InverseVariance": InverseVariance,
+}
+
+# Keywords that describe the stored array or the file structure, not the image;
+# astropy writes them again on save.
+_STORAGE_KEYWORDS = (
+    "SIMPLE", "XTENSION", "BITPIX", "NAXIS", "NAXIS1", "NAXIS2", "NAXIS3", "EXTEND",
+    "PCOUNT", "GCOUNT", "EXTNAME", "EXTVER", "BZERO", "BSCALE", "BLANK", "CHECKSUM", "DATASUM",
+)
+
+# Keywords that describe a WCS (with an optional alternate-WCS letter).
+_WCS_KEYWORD = re.compile(
+    r"^(WCSAXES|CTYPE\d+|CUNIT\d+|CRPIX\d+|CRVAL\d+|CDELT\d+|CROTA\d+|CD\d+_\d+|PC\d+_\d+|PV\d+_\d+|PS\d+_\d+"
+    r"|LONPOLE|LATPOLE|RADESYS|EQUINOX|EPOCH|WCSNAME|CRDER\d+|CSYER\d+"
+    r"|A_ORDER|B_ORDER|AP_ORDER|BP_ORDER|A_DMAX|B_DMAX|A_\d+_\d+|B_\d+_\d+|AP_\d+_\d+|BP_\d+_\d+)[A-Z]?$"
+)
+
+# Digitized Sky Survey plate-solution keywords (astropy builds the WCS from them when present).
+_DSS_KEYWORD = re.compile(r"^(AMDX\d+|AMDY\d+|PLTRA[HMS]|PLTDEC(SN|D|M|S)|PPO\d+|CNPIX\d)$")
+_DSS_REQUIRED = (
+    "PLTRAH", "PLTRAM", "PLTRAS", "PLTDECSN", "PLTDECD", "PLTDECM", "PLTDECS", "PLTSCALE",
+    "XPIXELSZ", "YPIXELSZ", "CNPIX1", "CNPIX2", "PPO3", "PPO6",
+    *(f"AMDX{i}" for i in range(1, 14)), *(f"AMDY{i}" for i in range(1, 14)),
+)
+
+# Integer types FITS can store, smallest first (uint16/uint32 via BZERO).
+_INTEGER_CANDIDATES = (np.uint8, np.int16, np.uint16, np.int32, np.uint32, np.int64)
+
+
+def _image_hdu_index(hdul: fits.HDUList, hdu: int | str | None) -> int:
+    """Return the index of the HDU to read: the one asked for, or the first with image data."""
+    if hdu is not None:
+        try:
+            return hdul.index_of(hdu)
+        except (KeyError, IndexError) as exc:
+            raise FileFormatError(f"HDU {hdu!r} not found") from exc
+    for index, item in enumerate(hdul):
+        if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.data is not None:
+            if item.name in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
+                continue
+            return index
+    raise FileFormatError("the file has no image data")
+
+
+def _safe_wcs_header(header: fits.Header) -> fits.Header:
+    """Return ``header`` without DSS plate keywords unless the full set is there.
+
+    An incomplete DSS plate solution (e.g. a lone ``AMDX1``) makes astropy's
+    wcslib corrupt memory and crash the process, so it is never passed on.
+    """
+    if all(keyword in header for keyword in _DSS_REQUIRED):
+        return header
+    present = [key for key in header if _DSS_KEYWORD.match(key)]
+    if not present:
+        return header
+    logger.warning("incomplete DSS plate solution in header; ignoring its keywords for the WCS")
+    safe = header.copy()
+    for keyword in present:
+        safe.remove(keyword, ignore_missing=True, remove_all=True)
+    return safe
+
+
+def _wcs_from_header(header: fits.Header) -> WCS | None:
+    """Return the celestial WCS described by ``header``, or ``None``."""
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FITSFixedWarning)
+        try:
+            wcs = WCS(_safe_wcs_header(header))
+        except (ValueError, MemoryError) as exc:  # wcslib errors subclass ValueError
+            logger.warning("WCS in header cannot be used (%s); continuing without WCS", exc)
+            return None
+    return wcs if wcs.has_celestial else None
+
+
+def load(path: Path, hdu: int | str | None = None) -> CCDData:
+    """Read an image from ``path`` (plain, ``.gz``, ``.bz2`` or fpack ``.fz``)."""
+    try:
+        hdul = fits.open(path, memmap=False)
+    except OSError as exc:
+        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+    with hdul:
+        index = _image_hdu_index(hdul, hdu)
+        image = hdul[index]
+        # Keep the file's pixel type, in the machine's byte order (FITS stores big-endian).
+        data = np.asarray(image.data)
+        data = data.astype(data.dtype.newbyteorder("="), copy=False)
+        header = image.header.copy()
+        mask = None
+        if MASK_EXTENSION in hdul:
+            mask = np.asarray(hdul[MASK_EXTENSION].data).astype(bool)
+        uncertainty = None
+        if UNCERTAINTY_EXTENSION in hdul:
+            unc_hdu = hdul[UNCERTAINTY_EXTENSION]
+            kind = _UNCERTAINTY_TYPES.get(unc_hdu.header.get("UTYPE", ""), StdDevUncertainty)
+            uncertainty = kind(np.asarray(unc_hdu.data))
+    for keyword in _STORAGE_KEYWORDS:
+        header.remove(keyword, ignore_missing=True)
+    unit = _unit_from_header(header)
+    logger.debug("loaded %s (HDU %d, dtype %s, unit %s)", path, index, data.dtype, unit)
+    return CCDData(data, unit=unit, meta=header, wcs=_wcs_from_header(header), mask=mask, uncertainty=uncertainty)
+
+
+def _unit_from_header(header: fits.Header) -> u.UnitBase:
+    """Return the unit in ``BUNIT``, or ADU when it is missing or unreadable."""
+    bunit = header.get("BUNIT")
+    if not bunit:
+        return DEFAULT_UNIT
+    try:
+        return u.Unit(str(bunit).strip(), parse_strict="raise")
+    except ValueError:
+        logger.warning("unreadable BUNIT %r, using ADU", bunit)
+        return DEFAULT_UNIT
+
+
+def full_header(ccd: CCDData) -> fits.Header:
+    """Return the image header with the current WCS and unit written back into it."""
+    header = fits.Header(ccd.meta).copy() if ccd.meta else fits.Header()
+    if ccd.wcs is not None and not _same_wcs(ccd.wcs, _wcs_from_header(header)):
+        # The WCS was changed by a transform: replace every old WCS keyword
+        # (CD and PC forms, SIP terms, DSS plate solution, ...). Leaving old
+        # keywords next to new ones crashes astropy's wcslib on reading.
+        for keyword in [key for key in header if _WCS_KEYWORD.match(key) or _DSS_KEYWORD.match(key)]:
+            header.remove(keyword, ignore_missing=True, remove_all=True)
+        header.update(ccd.wcs.to_header(relax=True))
+    header["BUNIT"] = ccd.unit.to_string("fits")
+    return header
+
+
+def _same_wcs(new: WCS, old: WCS | None) -> bool:
+    """Return True if ``new`` describes the same WCS as ``old`` (so the header can stay as it is)."""
+    if old is None:
+        return False
+    return dict(new.to_header(relax=True)) == dict(old.to_header(relax=True))
+
+
+def smallest_dtype(data: npt.NDArray[np.generic]) -> np.dtype[np.generic]:
+    """Return the smallest type that stores ``data`` without loss.
+
+    Whole numbers get the smallest FITS integer type that fits; anything with
+    fractions, NaN or infinity gets float32.
+    """
+    if data.dtype == np.bool_:
+        return np.dtype(np.uint8)
+    if data.size == 0:
+        return np.dtype(np.float32) if data.dtype.kind == "f" else data.dtype
+    if data.dtype.kind == "f":
+        if not np.all(np.isfinite(data)) or not np.array_equal(data, np.round(data)):
+            return np.dtype(np.float32)
+    lo, hi = int(data.min()), int(data.max())
+    for candidate in _INTEGER_CANDIDATES:
+        info = np.iinfo(candidate)
+        if lo >= info.min and hi <= info.max:
+            return np.dtype(candidate)
+    return np.dtype(np.float64)
+
+
+def save(ccd: CCDData, path: Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None) -> None:
+    """Write ``ccd`` to ``path`` with its header, WCS, mask and uncertainty."""
+    if path.exists() and not overwrite:
+        raise OverwriteError(f"{path} exists; pass overwrite=True to replace it")
+    data = np.asarray(ccd.data)
+    target = np.dtype(dtype) if dtype is not None else smallest_dtype(data)
+    header = full_header(ccd)
+    for keyword in _STORAGE_KEYWORDS:
+        header.remove(keyword, ignore_missing=True)
+    hdus: list[fits.PrimaryHDU | fits.ImageHDU] = [fits.PrimaryHDU(data=data.astype(target), header=header)]
+    if ccd.mask is not None:
+        hdus.append(fits.ImageHDU(data=np.asarray(ccd.mask).astype(np.uint8), name=MASK_EXTENSION))
+    if ccd.uncertainty is not None:
+        unc_dtype = np.dtype(dtype) if dtype is not None else np.dtype(np.float32)
+        unc = fits.ImageHDU(data=np.asarray(ccd.uncertainty.array).astype(unc_dtype), name=UNCERTAINTY_EXTENSION)
+        unc.header["UTYPE"] = type(ccd.uncertainty).__name__
+        hdus.append(unc)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fits.HDUList(hdus).writeto(path, overwrite=overwrite)
+    logger.debug("saved %s as %s", path, target)
