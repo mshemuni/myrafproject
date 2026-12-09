@@ -188,7 +188,7 @@ class Pool:
 
 def _start() -> _Process:
     flags: dict[str, Any] = {}
-    if os.name == "nt":
+    if sys.platform == "win32":  # sys.platform, not os.name: mypy checks each platform's branch on its own
         flags["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # Ctrl+C reaches only the parent
     else:
         flags["start_new_session"] = True
