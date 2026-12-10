@@ -389,10 +389,11 @@ def test_context_menus(window: MainWindow, qtbot: Any, frames: list[Path], monke
     group = window.files.groups()[0]
     file = group.child(0)
     file.setExpanded(True)
+    # "": the separator
     assert _right_click(window, group, monkeypatch) == [["Rename group", "Merge groups", "Group by…",
-                                                        "Remove group", "", "Display"]]  # "": the separator
+                                                        "Remove group", "", "Display", "Edit header…"]]
     assert window.files.selected_groups() == [group]
-    assert _right_click(window, file, monkeypatch) == [["Display", "Remove from group"]]
+    assert _right_click(window, file, monkeypatch) == [["Display", "Edit header…", "Remove from group"]]
     assert window.files.selected_files() == [file]
     assert _right_click(window, file.child(1), monkeypatch) == []  # a statistic: nothing
     assert _right_click(window, None, monkeypatch) == []  # empty space: nothing

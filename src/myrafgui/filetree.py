@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, cast
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui.groupby import GroupByDialog, Headers, read_header, read_headers, split
+from myrafgui.hedit import read_all
 from myrafgui.widgets import JobDialog
 
 if TYPE_CHECKING:
@@ -89,6 +90,7 @@ class FileTree(QtCore.QObject):
         self._next = 1
         tree.setItemDelegateForColumn(0, _GroupNameDelegate(tree))
         self.display_action = self._action("Display", "Return", self.display)
+        self.hedit_action = self._action("Edit header…", "Ctrl+E", self.edit_header)
         self.rename_action = self._action("Rename group", "F2", self.rename)
         self.merge_action = self._action("Merge groups", "Ctrl+M", self.merge)
         self.group_by_action = self._action("Group by…", "", self.ask_group_by)
@@ -270,19 +272,39 @@ class FileTree(QtCore.QObject):
 
         One file shows alone; several become frames. Display opens a new viewer.
         """
-        files = self.selected_files()
-        if files:
-            group = cast(QtWidgets.QTreeWidgetItem, files[0].parent())
-            paths = [Path(file.data(0, PATH)) for file in files]
-        else:
-            groups = self.selected_groups()
-            if not groups or not groups[0].childCount():
-                return False
-            group = groups[0]
-            paths = self.paths(group)
+        chosen = self._targets()
+        if chosen is None:
+            return False
+        group, paths = chosen
         title = paths[0].name if len(paths) == 1 else f"{self.name(group)} ({len(paths)} frames)"
         self.display_requested.emit(paths, title, True)
         return True
+
+    def _targets(self) -> tuple[QtWidgets.QTreeWidgetItem, list[Path]] | None:
+        """Return the selected files (or the selected group's files) and their group, or ``None``."""
+        files = self.selected_files()
+        if files:
+            return cast(QtWidgets.QTreeWidgetItem, files[0].parent()), [Path(file.data(0, PATH)) for file in files]
+        groups = self.selected_groups()
+        if not groups or not groups[0].childCount():
+            return None
+        return groups[0], self.paths(groups[0])
+
+    def edit_header(self) -> JobDialog | None:
+        """Read the chosen files' headers (modal, with Cancel), then open an Hedit window for them."""
+        chosen = self._targets()
+        if chosen is None:
+            self.window.show_message("Select a group or files to edit")
+            return None
+        group, paths = chosen
+        name = paths[0].name if len(paths) == 1 else f"{self.name(group)} ({len(paths)} files)"
+        dialog = JobDialog(self.window, self.window.jobs, "Edit header", f"Reading {len(paths)} header(s)…",
+                           len(paths))
+        dialog.run("Read headers", lambda progress, cancel: read_all(paths, progress, cancel),
+                   on_result=lambda headers: self.window.open_hedit(paths, headers, name),
+                   on_error=lambda exc: self.window.show_message(f"Edit header: {exc}", error=True),
+                   on_cancelled=lambda: self.window.show_message("Edit header cancelled"))
+        return dialog
 
     def _double_clicked(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
         """Double-click on a file shows it in the active viewer (Shift: in a new one)."""
@@ -376,9 +398,9 @@ class FileTree(QtCore.QObject):
         menu = QtWidgets.QMenu(self.tree)
         if kind == GROUP:  # the group actions, a separator, then Display
             actions = [self.rename_action, self.merge_action, self.group_by_action, self.remove_group_action,
-                       None, self.display_action]
+                       None, self.display_action, self.hedit_action]
         else:
-            actions = [self.display_action, self.remove_files_action]
+            actions = [self.display_action, self.hedit_action, self.remove_files_action]
         for action in actions:
             if action is None:
                 menu.addSeparator()

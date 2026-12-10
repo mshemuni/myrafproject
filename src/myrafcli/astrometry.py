@@ -22,8 +22,9 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--sky", action="append", metavar="'RA DEC'",
                         help="a sky position: degrees ('85.25 -2.45') or sexagesimal with RA in hours "
                              "('05:41:00 -02:27:00') (repeat for more)")
-    parser.add_argument("--ra", nargs="+", metavar="RA", help="right ascensions (degrees, or hours if sexagesimal)")
-    parser.add_argument("--dec", nargs="+", metavar="DEC",
+    parser.add_argument("--ra", nargs="+", action="extend", metavar="RA",
+                        help="right ascensions (degrees, or hours if sexagesimal)")
+    parser.add_argument("--dec", nargs="+", action="extend", metavar="DEC",
                         help="declinations, one per --ra (a negative sexagesimal one needs --sky)")
     _common.add_origin(parser)
     _common.add_format(parser)

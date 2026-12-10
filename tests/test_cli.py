@@ -268,6 +268,12 @@ def test_hselect_and_group(capsys: pytest.CaptureFixture[str], two_files: list[P
     found = rows(out)
     assert code == 0 and [row["key"] for row in found] == ["FILTER", "EXPTIME", "NOPE"] * 2
     assert [row["value"] for row in found] == ["V", 30.0, None, "R", 30.0, None]
+    code, out, _ = run(capsys, "hselect", pattern, "-k", "FILTER", "-k", "EXPTIME", "NOPE", "-f", "json")
+    assert code == 0 and [row["key"] for row in rows(out)] == ["FILTER", "EXPTIME", "NOPE"] * 2  # -k repeated
+
+    code, out, _ = run(capsys, "group", pattern, "-k", "FILTER", "-k", "EXPTIME", "-f", "json")
+    assert [group["values"] for group in json.loads(out)["groups"]] == [
+        {"FILTER": "V", "EXPTIME": 30.0}, {"FILTER": "R", "EXPTIME": 30.0}]
 
     code, out, _ = run(capsys, "group", pattern, "-k", "filter", "-f", "json")
     groups = json.loads(out)["groups"]
@@ -493,6 +499,12 @@ def test_extract_daofind_and_phot_from_a_table(capsys: pytest.CaptureFixture[str
                        "--headers", "FILTER", "-f", "json")
     measured = rows(out)
     assert code == 0 and len(measured) == 6 and measured[0]["FILTER_hea"] == "V"
+    code, out, _ = run(capsys, "phot", str(star_file), "-p", str(sources), "-a", "3", "-a", "5", "--itime", "EXPTIME",
+                       "--headers", "FILTER", "--headers", "EXPTIME", "-f", "json")
+    measured = rows(out)  # repeated -a and --headers add up
+    assert code == 0 and len(measured) == 6 and {"FILTER_hea", "EXPTIME_hea"} <= set(measured[0])
+    code, out, _ = run(capsys, "phot", str(star_file), "-p", str(sources), "-a", "5", "-f", "json")
+    assert code == 0 and len(rows(out)) == 3  # -a replaces the default 3, not adds to it
 
 
 def test_extract_one_based(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
@@ -574,6 +586,9 @@ def test_p2s_and_s2p_round_trip(capsys: pytest.CaptureFixture[str], star_file: P
     code, out, _ = run(capsys, "s2p", str(star_file), "--ra", str(sky["ra"]), "--dec", str(sky["dec"]), "-f", "json")
     back = rows(out)[0]
     assert back["x"] == pytest.approx(10) and back["y"] == pytest.approx(20)
+    code, out, _ = run(capsys, "s2p", str(star_file), "--ra", str(sky["ra"]), "--ra", str(sky["ra"]),
+                       "--dec", str(sky["dec"]), "--dec", str(sky["dec"]), "-f", "json")
+    assert code == 0 and len(rows(out)) == 2  # repeated --ra and --dec add up
     code, out, _ = run(capsys, "s2p", str(star_file), "--sky", f"{sky['ra']} {sky['dec']}", "--one-based",
                        "-f", "json")
     assert rows(out)[0]["x"] == pytest.approx(11)

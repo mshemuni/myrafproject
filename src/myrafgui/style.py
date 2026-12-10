@@ -101,7 +101,9 @@ QSlider::handle:horizontal {{ background: #ffffff; border: 1px solid {border}; w
 QTreeView, QListView {{ background: {view}; border: none; border-radius: 6px;
     selection-background-color: {accent}; selection-color: {accent_text}; outline: 0; }}
 QTreeView::item, QListView::item {{ padding: 3px 2px; }}
-QHeaderView::section {{ background: {window}; color: {dim}; border: none; padding: 4px 6px; }}
+QTableView {{ background: {view}; border: none; border-radius: 6px; gridline-color: transparent; }}
+QTableView::item {{ padding: 4px 10px; }}
+QHeaderView::section {{ background: {window}; color: {dim}; border: none; padding: 4px 10px; }}
 QDockWidget::title {{ padding: 6px; font-weight: bold; }}
 
 QMenuBar {{ background: {window}; border-bottom: 1px solid {border}; padding: 2px; }}

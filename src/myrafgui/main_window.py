@@ -6,11 +6,13 @@ import logging
 from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import settings, style
 from myrafgui.filetree import FileTree
+from myrafgui.hedit import HeditWindow
 from myrafgui.importing import FILE_FILTER, ImportDialog
 from myrafgui.jobs import Jobs
 from myrafgui.ui.ui_main_window import Ui_MainWindow
@@ -67,6 +69,13 @@ class MainWindow(QtWidgets.QMainWindow):
         window = self.add_window(viewer, title)
         window.resize(640, 860)  # tall enough for a square image under the info and buttons
         return viewer
+
+    def open_hedit(self, paths: Sequence[Path], headers: Any, name: str) -> HeditWindow:
+        """Open an Hedit window for ``paths`` (their ``headers`` already read)."""
+        editor = HeditWindow(self, paths, headers)
+        window = self.add_window(editor, f"Hedit — {name}")
+        window.resize(620, 620)
+        return editor
 
     # ----- files ------------------------------------------------------------
 

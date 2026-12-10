@@ -37,16 +37,16 @@ def register(subparsers: Any) -> None:
                                  "Print chosen header keywords of FITS files, like IRAF hselect.",
                                  covers=("hselect",))
     _common.add_files(parser)
-    attach(parser.add_argument("--keys", "-k", nargs="+", required=True, metavar="KEY", help="the keywords"),
-           header_keys)
+    attach(parser.add_argument("--keys", "-k", nargs="+", action="extend", required=True, metavar="KEY",
+                               help="the keywords (-k A B or -k A -k B)"), header_keys)
     _common.add_format(parser)
 
     parser = _common.add_command(subparsers, "group", run_group,
                                  "Group FITS files by the values of header keywords (e.g. FILTER).",
                                  covers=("group_by",))
     _common.add_files(parser)
-    attach(parser.add_argument("--keys", "-k", nargs="+", required=True, metavar="KEY",
-                               help="the keywords to group by"), header_keys)
+    attach(parser.add_argument("--keys", "-k", nargs="+", action="extend", required=True, metavar="KEY",
+                               help="the keywords to group by (-k A B or -k A -k B)"), header_keys)
     _common.add_format(parser)
 
     parser = _common.add_command(subparsers, "history", run_history, "Print the operations recorded in headers.",
