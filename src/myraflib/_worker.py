@@ -13,6 +13,9 @@ data, header, WCS, mask and uncertainty). For each frame the worker answers:
   the memory budget);
 - ``("path", index, path)``: an image result the worker wrote itself (to
   ``save_to`` or a temporary file), when the task gives an output path;
+- ``("self", index, frame)``: the frame itself, changed in place (no ``save_to``):
+  a frame from a file travels back as its path (the worker rewrote the
+  file), a frame only in memory with its new pixels;
 - ``("value", index, value)``: any other result (tables, timings, ...);
 - ``("error", index, exception)``: the frame failed; the rest of the chunk is skipped;
 
@@ -77,7 +80,10 @@ def serve(tasks: IO[bytes], answers: IO[bytes]) -> None:
         for index, image, extra, output in task["frames"]:
             try:
                 result = getattr(image, method)(*args, **kwargs, **extra)
-                if isinstance(result, Fits) and output is not None:
+                if result is image:  # changed in place: its file was rewritten here, or its pixels changed
+                    image._unload()
+                    send(("self", index, image))
+                elif isinstance(result, Fits) and output is not None:
                     path, overwrite = output
                     result.save(path, overwrite=overwrite)
                     send(("path", index, str(path)))

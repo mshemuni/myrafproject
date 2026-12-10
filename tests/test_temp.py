@@ -115,12 +115,12 @@ def test_stored_size(files: list[Path], tmp_path: Path) -> None:
 @pytest.mark.usefixtures("spill")
 def test_over_budget_results_spill_to_the_session(files: list[Path], tmp_path: Path) -> None:
     images = FitsArray.from_paths(files)
-    shifted = images.shift(1, 0)
+    shifted = images + 0  # operators make new images: over budget they spill
     session = temp.session()
     assert all(image.path is not None and image.path.parent == session.path / "batch1" for image in shifted)
     assert [float(image.data()[0, 1]) for image in shifted] == [1.0, 2.0, 3.0]
     manifest = json.loads((session.path / temp.MANIFEST).read_text(encoding="utf-8"))
-    assert manifest["batches"][0]["operation"] == "shift"
+    assert manifest["batches"][0]["operation"] == "imarith"
     assert [frame["finished"] for frame in manifest["batches"][0]["frames"]] == [True] * 3
     saved = shifted.save(tmp_path / "out")
     assert [path.name for path in saved.files() if path is not None] == ["frame1.fits", "frame2.fits", "frame3.fits"]
@@ -128,7 +128,7 @@ def test_over_budget_results_spill_to_the_session(files: list[Path], tmp_path: P
 
 @pytest.mark.usefixtures("spill")
 def test_a_spilled_frame_is_deleted_when_unused(files: list[Path]) -> None:
-    shifted = FitsArray.from_paths(files[:1]).shift(1, 0)
+    shifted = FitsArray.from_paths(files[:1]) + 0
     path = shifted[0].path
     assert path is not None and path.is_file()
     del shifted

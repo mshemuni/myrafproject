@@ -239,7 +239,7 @@ def test_hedit_set_delete_and_history(capsys: pytest.CaptureFixture[str], star_f
 
 def test_hedit_in_place(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
     code, _, err = run(capsys, "hedit", str(star_file), "-k", "OBSERVER", "-v", "Ali", "-c", "MYRaf adds it")
-    assert code == 0 and "edited 1 file(s) in place" in err
+    assert code == 0 and "changed 1 file(s) in place" in err
     header = fits.getheader(star_file)
     assert header["OBSERVER"] == "Ali" and header.comments["OBSERVER"] == "MYRaf adds it"
     code, _, err = run(capsys, "hedit", str(star_file), "-k", "A", "-v", "1", "--overwrite")
@@ -316,9 +316,15 @@ def test_hcalc_timing_named_observatory(capsys: pytest.CaptureFixture[str], star
     assert code == 0 and rows(out)[0]["altitude"] > 0
 
 
-def test_hcalc_iraf_keys_needs_output(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
-    code, _, err = run(capsys, "hcalc", "timing", str(star_file), "--site", "40", "30", "0", "--iraf-keys")
-    assert code == 2 and "--iraf-keys needs --output-dir" in err
+def test_hcalc_timing_writes_in_place_unless_dry_run(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    site = ("--site", "40", "30", "0", "--target", "05:41:00 -02:27:00")
+    code, out, _ = run(capsys, "hcalc", "timing", str(star_file), *site, "--dry-run", "-f", "json")
+    assert code == 0 and rows(out)[0]["jd"] > 0 and "MY_JD" not in fits.getheader(star_file)
+    code, _, err = run(capsys, "hcalc", "timing", str(star_file), *site, "--dry-run", "--iraf-keys")
+    assert code == 2 and "--dry-run changes no file" in err
+    code, out, err = run(capsys, "hcalc", "timing", str(star_file), *site, "--iraf-keys", "-f", "json")
+    header = fits.getheader(star_file)
+    assert code == 0 and "changed 1 file(s) in place" in err and header["JD"] == pytest.approx(rows(out)[0]["jd"])
 
 
 # ----- arithmetic and geometry --------------------------------------------------------
@@ -695,7 +701,7 @@ def test_analyze(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: 
     config.set("temp.folder", str(tmp_path / "tmp"))
     config.set("temp.auto_clean", False)
     monkeypatch.setattr(temp, "budget_bytes", lambda: 0)
-    spilled = FitsArray.from_paths([star_file]).bin(2)  # over budget: spilled to a session folder
+    spilled = FitsArray.from_paths([star_file]) + 0  # an operator, over budget: spilled to a session folder
     session = temp.session()
     session.keep_on_exit()
     monkeypatch.setattr(temp, "_alive", lambda manifest, name: False)  # as if this process had died
@@ -785,3 +791,20 @@ def test_detection_columns_are_printable(capsys: pytest.CaptureFixture[str], sta
     header = out.splitlines()[1].split(",")
     assert code == 0 and "sky_centroid_ra" in header
     assert set(_detection.EXTRACT_COLUMNS) - {"sky_centroid"} <= set(header)
+
+
+def test_image_commands_change_files_in_place(capsys: pytest.CaptureFixture[str], star_file: Path,
+                                              tmp_path: Path) -> None:
+    shape = fits.getdata(star_file).shape
+    code, _, err = run(capsys, "bin", str(star_file), "--factor", "2", "-o", str(tmp_path / "copies"))
+    assert code == 0 and fits.getdata(star_file).shape == shape  # a copy: the file is unchanged
+    (tmp_path / "copies" / star_file.name).write_bytes(b"old")
+    code, _, err = run(capsys, "bin", str(star_file), "--factor", "2", "-o", str(tmp_path / "copies"), "--overwrite")
+    assert code == 0 and fits.getdata(tmp_path / "copies" / star_file.name).shape == (shape[0] // 2, shape[1] // 2)
+    assert fits.getdata(star_file).shape == shape
+    code, _, err = run(capsys, "bin", str(star_file), "--factor", "2")
+    assert code == 0 and "changed 1 file(s) in place" in err
+    assert fits.getdata(star_file).shape == (shape[0] // 2, shape[1] // 2)
+    code, _, err = run(capsys, "crop", str(star_file), "--x", "0", "--y", "0", "--width", "2", "--height", "2",
+                       "--overwrite")
+    assert code == 2 and "--overwrite needs --output-dir" in err

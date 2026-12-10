@@ -22,7 +22,7 @@ from astropy.table import QTable, vstack
 from tqdm.auto import tqdm
 
 from myraflib import _calibration, _header, _photometry, _plotting, _readers, _timing, _worker, temp
-from myraflib.errors import FileFormatError
+from myraflib.errors import FileFormatError, OverwriteError
 from myraflib.fits import Fits
 from myraflib.utils import Checker
 
@@ -260,6 +260,10 @@ class FitsArray:
                     output: _Output | None, workers: int, desc: str | None) -> list[Any]:
         """Run ``method`` on every image in ``workers`` worker processes (see :meth:`_each`)."""
         def answer(kind: str, index: int, payload: Any) -> Any:
+            if kind == "self":  # changed in place in the worker: take over its file state or pixels
+                image = self._images[index]
+                image._path, image._hdu, image._ccd = payload._path, payload._hdu, payload._ccd
+                return image
             if kind == "path":
                 assert output is not None
                 return output.adopt(index, Path(payload))
@@ -278,7 +282,21 @@ class FitsArray:
             logger.info("%s runs in this process, without workers: %s", method, reason)
 
     def _images_of(self, method: str, save_to: str | Path | None, *args: Any, **kwargs: Any) -> FitsArray:
-        """Return the images ``method`` makes from each image, keeping each one's output name.
+        """Run the image operation ``method`` on every image: in place without ``save_to``, else as copies.
+
+        Without ``save_to`` every image changes in place (``Fits.<method>``;
+        in workers too) and this ``FitsArray`` is returned; the same file or
+        image twice is refused. With ``save_to`` the copies (``Fits._<method>``)
+        are written there and returned as a new ``FitsArray``.
+        """
+        if save_to is not None:
+            return self._copies_of(f"_{method}", save_to, *args, **kwargs)
+        Checker.unique("images changed in place", [image.path or id(image) for image in self._images])
+        self._each(method, *args, parallel=True, **kwargs)
+        return self
+
+    def _copies_of(self, method: str, save_to: str | Path | None, *args: Any, **kwargs: Any) -> FitsArray:
+        """Return the new images ``method`` makes from each image, keeping each one's output name.
 
         With ``save_to`` each result is written there under its output name.
         Otherwise results stay in memory if they fit the memory budget, and
@@ -292,7 +310,8 @@ class FitsArray:
             output = _Output(self._names, directory=target)
         elif self._images and not temp.fits_in_memory(self._batch_bytes()):
             session = temp.session()
-            output = _Output(self._names, session=session, batch=session.start_batch(method, self.labels()))
+            output = _Output(self._names, session=session,
+                             batch=session.start_batch(method.lstrip("_"), self.labels()))
         return self._new(self._each(method, *args, output=output, parallel=True, **kwargs), self._names)
 
     def _batch_bytes(self) -> int:
@@ -418,7 +437,7 @@ class FitsArray:
             self._in_process("hedit", "without save_to the edits must reach these images")
             self._each("hedit", keys, values, comments, delete, value_is_key)
             return self
-        return self._images_of("_edited", save_to, keys, values, comments, delete, value_is_key)
+        return self._copies_of("_hedit", save_to, keys, values, comments, delete, value_is_key)
 
     def imarith(self, other: Any, operator: str, reverse: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return ``image <operator> other`` for every image.
@@ -431,32 +450,39 @@ class FitsArray:
                                    each={"other": other._images})
         return self._images_of("imarith", save_to, other, operator, reverse)
 
+    def _operator(self, other: Any, operator: str, reverse: bool = False) -> FitsArray:
+        """Return ``image <operator> other`` for every image as new images (operators never work in place)."""
+        if isinstance(other, FitsArray):
+            return self._copies_of("_imarith", None, operator=operator, reverse=reverse,
+                                   each={"other": other._images})
+        return self._copies_of("_imarith", None, other, operator, reverse)
+
     def __add__(self, other: Any) -> FitsArray:
-        return self.imarith(other, "+")
+        return self._operator(other, "+")
 
     def __radd__(self, other: Any) -> FitsArray:
-        return self.imarith(other, "+", reverse=True)
+        return self._operator(other, "+", reverse=True)
 
     def __sub__(self, other: Any) -> FitsArray:
-        return self.imarith(other, "-")
+        return self._operator(other, "-")
 
     def __rsub__(self, other: Any) -> FitsArray:
-        return self.imarith(other, "-", reverse=True)
+        return self._operator(other, "-", reverse=True)
 
     def __mul__(self, other: Any) -> FitsArray:
-        return self.imarith(other, "*")
+        return self._operator(other, "*")
 
     def __rmul__(self, other: Any) -> FitsArray:
-        return self.imarith(other, "*", reverse=True)
+        return self._operator(other, "*", reverse=True)
 
     def __truediv__(self, other: Any) -> FitsArray:
-        return self.imarith(other, "/")
+        return self._operator(other, "/")
 
     def __rtruediv__(self, other: Any) -> FitsArray:
-        return self.imarith(other, "/", reverse=True)
+        return self._operator(other, "/", reverse=True)
 
     def __pow__(self, other: Any) -> FitsArray:
-        return self.imarith(other, "**")
+        return self._operator(other, "**")
 
     # ----- geometry -----------------------------------------------------
 
@@ -519,37 +545,45 @@ class FitsArray:
             psfmodel=psfmodel, psffwhm=psffwhm, psfsize=psfsize, psfk=psfk, psfbeta=psfbeta, gain_apply=gain_apply,
         )
 
-    def combine(self, method: str = "average", reject: str = "none", scale: str = "none", nlow: int = 1,
-                nhigh: int = 1, nkeep: int = 1, lsigma: float = 3.0, hsigma: float = 3.0, blank: float = 0.0,
-                exposure: str = "EXPTIME") -> Fits:
-        """Return the images combined pixel by pixel into one, as IRAF ``combine`` (see ``_calibration.combine``)."""
-        return self._combine("combine", {
+    def combine(self, save_to: str | Path, method: str = "average", reject: str = "none", scale: str = "none",
+                nlow: int = 1, nhigh: int = 1, nkeep: int = 1, lsigma: float = 3.0, hsigma: float = 3.0,
+                blank: float = 0.0, exposure: str = "EXPTIME", overwrite: bool = False) -> Fits:
+        """Combine the images pixel by pixel into one, as IRAF ``combine`` (see ``_calibration.combine``).
+
+        Many images make one, so this cannot work in place: the result is
+        written to the file ``save_to`` (an existing file is refused unless
+        ``overwrite``) and returned read from it.
+        """
+        return self._combine("combine", save_to, overwrite, {
             "method": method, "reject": reject, "scale": scale, "nlow": nlow, "nhigh": nhigh, "nkeep": nkeep,
             "lsigma": lsigma, "hsigma": hsigma, "blank": blank, "exposure": exposure,
         })
 
-    def zero_combine(self, **options: Any) -> Fits:
+    def zero_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
         """Return the master zero, as IRAF ``zerocombine``: average, minmax rejection of the highest value.
 
-        ``options`` override the preset (any :meth:`combine` parameter).
+        ``options`` override the preset (any :meth:`combine` parameter). The
+        master is written to the file ``save_to`` (see :meth:`combine`).
         """
-        return self._combine("zero_combine", self._preset("zero", options))
+        return self._combine("zero_combine", save_to, overwrite, self._preset("zero", options))
 
-    def dark_combine(self, **options: Any) -> Fits:
+    def dark_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
         """Return the master dark, as IRAF ``darkcombine``: average, minmax rejection of the highest value,
         scaled by exposure.
 
-        ``options`` override the preset (any :meth:`combine` parameter).
+        ``options`` override the preset (any :meth:`combine` parameter). The
+        master is written to the file ``save_to`` (see :meth:`combine`).
         """
-        return self._combine("dark_combine", self._preset("dark", options))
+        return self._combine("dark_combine", save_to, overwrite, self._preset("dark", options))
 
-    def flat_combine(self, **options: Any) -> Fits:
+    def flat_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
         """Return the master flat, as IRAF ``flatcombine``: average, avsigclip rejection, scaled by the mode,
         ``blank`` 1.
 
-        ``options`` override the preset (any :meth:`combine` parameter).
+        ``options`` override the preset (any :meth:`combine` parameter). The
+        master is written to the file ``save_to`` (see :meth:`combine`).
         """
-        return self._combine("flat_combine", self._preset("flat", options))
+        return self._combine("flat_combine", save_to, overwrite, self._preset("flat", options))
 
     @staticmethod
     def _preset(kind: str, options: dict[str, Any]) -> dict[str, Any]:
@@ -560,12 +594,15 @@ class FitsArray:
             raise TypeError(f"unknown combine option(s): {', '.join(unknown)}")
         return {**defaults, **_calibration.PRESETS[kind], **options}
 
-    def _combine(self, name: str, params: dict[str, Any]) -> Fits:
+    def _combine(self, name: str, save_to: str | Path, overwrite: bool, params: dict[str, Any]) -> Fits:
         if not self._images:
             raise ValueError("nothing to combine")
+        target = Path(save_to)
+        if target.exists() and not overwrite:  # before the work, not after it
+            raise OverwriteError(f"{target} exists; pass overwrite=True to replace it")
         ccds = self._each("_loaded", desc=name)
         result = _calibration.combine(ccds, **params)
-        return self._images[0]._derived(result, name, {"images": self.labels(), **params})
+        return self._images[0]._derived(result, name, {"images": self.labels(), **params}).save(target, overwrite)
 
     # ----- detection and photometry -------------------------------------
 

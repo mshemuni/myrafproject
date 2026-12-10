@@ -64,5 +64,5 @@ def run_map2sky(args: argparse.Namespace) -> int:
 
 def run_solve(args: argparse.Namespace) -> int:
     images = _common.load(args)
-    return _common.write_images(args, lambda save_to: images.solve_field(
+    return _common.write_images(args, images, lambda images, save_to: images.solve_field(
         args.api_key, args.timeout, args.force_image_upload, save_to=save_to))

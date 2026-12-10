@@ -11,6 +11,11 @@ from myraflib._matching import affine_parts, find_transform
 from myraflib.errors import MatchError
 
 
+def copy(image: Fits) -> Fits:
+    """Return an in-memory copy, so an in-place operation leaves ``image`` as it was."""
+    return Fits(ccd=image.ccd())
+
+
 def _rotation(angle: float, scale: float = 1.0) -> np.ndarray:
     radians = np.deg2rad(angle)
     return scale * np.array([[np.cos(radians), -np.sin(radians)], [np.sin(radians), np.cos(radians)]])
@@ -134,7 +139,7 @@ def test_speed(stars: np.ndarray) -> None:
 def test_sample_rotated_and_shifted(sample: Fits) -> None:
     """Stars found on sample.fits are matched to the same stars on a rotated copy."""
     angle, shift = 20.0, (6.0, -4.0)
-    turned = sample.rotate(angle).shift(*shift)
+    turned = copy(sample).rotate(angle).shift(*shift)
     reference = _detection.clean_sources(sample.ccd(), threshold=5)
     moved = _detection.clean_sources(turned.ccd(), threshold=5)
     src = np.column_stack([reference["x_centroid"], reference["y_centroid"]])

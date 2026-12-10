@@ -15,6 +15,12 @@ from myraflib import _timing as T
 from myraflib.errors import CoordinateError, HeaderKeyError
 from myraflib.fits import Fits
 
+
+def copy(image: Fits) -> Fits:
+    """Return an in-memory copy, so an in-place operation leaves ``image`` as it was."""
+    return Fits(ccd=image.ccd())
+
+
 LA_PALMA = EarthLocation.from_geodetic(-17.88 * u.deg, 28.76 * u.deg, 2396 * u.m)
 ORION = SkyCoord("05:41:00 -02:27:00", unit=(u.hourangle, u.deg))
 NIGHT = Time("2020-01-01T22:00:00", scale="utc")
@@ -257,11 +263,11 @@ def _observed() -> Fits:
 
 def test_fits_shift_time() -> None:
     image = _observed()
-    shifted = image.shift_time(-2, "hour")
+    shifted = copy(image).shift_time(-2, "hour")
     assert shifted.pure_header()["MY-DATE"] == "2020-01-01T19:59:30.000"
     assert shifted.pure_header()["DATE-OBS"] == "2020-01-01T21:59:30"
     assert shifted.history()[0].startswith("shift_time(amount=-2, unit='hour', key='DATE-OBS', output_key='MY-DATE')")
-    replaced = image.shift_time(1 * u.day, output_key="DATE-OBS")
+    replaced = copy(image).shift_time(1 * u.day, output_key="DATE-OBS")
     assert replaced.pure_header()["DATE-OBS"] == "2020-01-02T21:59:30.000"
     assert "MY-DATE" not in image.pure_header()
 
@@ -271,19 +277,19 @@ def test_fits_timing_and_set_timing() -> None:
     expected = T.timing(NIGHT, ORION, LA_PALMA, exposure=60.0)  # mid-exposure is 22:00:00
     values = image.timing()
     assert values.jd == pytest.approx(expected.jd, abs=1e-9) and values.airmass == pytest.approx(expected.airmass)
-    written = image.set_timing().pure_header()
+    written = copy(image).set_timing().pure_header()
     assert written["MY_JD"] == pytest.approx(expected.jd, abs=1e-9)
     assert written["MY_HJD"] == pytest.approx(expected.hjd, abs=1e-9)  # v3 swapped HJD and BJD
     assert written["MY_BJD"] == pytest.approx(expected.bjd, abs=1e-9)
     assert written["MY_ARMSS"] == pytest.approx(expected.airmass)
     assert written.comments["MY_BJD"].startswith("BJD (TDB)")
     assert written.comments["MY_ARMSS"] == "airmass, IRAF effective (MYRaf)"
-    secant = image.set_timing(airmass="middle", scale=None)
+    secant = copy(image).set_timing(airmass="middle", scale=None)
     assert secant.pure_header()["MY_ARMSS"] == pytest.approx(
         T.timing(NIGHT, ORION, LA_PALMA, scale=None).airmass)
     assert secant.pure_header().comments["MY_ARMSS"] == "airmass, sec z middle (MYRaf)"
     assert "airmass='middle', scale=None" in secant.history()[0]
-    assert image.set_timing().history()[0].startswith("set_timing(target=None, location=None, time='mid'")
+    assert copy(image).set_timing().history()[0].startswith("set_timing(target=None, location=None, time='mid'")
     west = _observed()
     header = west.pure_header()
     for key in ("OBSGEO-B", "OBSGEO-L", "OBSGEO-H"):
@@ -292,7 +298,7 @@ def test_fits_timing_and_set_timing() -> None:
     west = Fits.from_data_header(west.data(), header)
     assert west.timing(west_longitude=True).airmass == pytest.approx(expected.airmass)
     assert west.timing().airmass != pytest.approx(expected.airmass)  # read east: a place 35 degrees away
-    assert "west_longitude=True" in west.set_timing(west_longitude=True).history()[0]
+    assert "west_longitude=True" in copy(west).set_timing(west_longitude=True).history()[0]
     start = image.timing(target=ORION, location=LA_PALMA, time="DATE-OBS")
     assert (values.jd - start.jd) * 86400 == pytest.approx(30, abs=1e-3)
     assert start.airmass == pytest.approx(values.airmass)  # the airmass stays about mid-exposure
@@ -306,10 +312,10 @@ def test_set_timing_iraf_keys(caplog: pytest.LogCaptureFixture) -> None:
     header = image.pure_header()
     header["AIRMASS"] = (1.234, "from the telescope")
     image = Fits.from_data_header(image.data(), header)
-    mine = image.set_timing().pure_header()
+    mine = copy(image).set_timing().pure_header()
     assert mine["AIRMASS"] == 1.234 and "JD" not in mine and "MY_ARMSS" in mine  # the default leaves them alone
     with caplog.at_level(logging.INFO, logger="myraflib.fits"):
-        iraf = image.set_timing(iraf_keys=True)
+        iraf = copy(image).set_timing(iraf_keys=True)
     written = iraf.pure_header()
     expected = image.timing()
     assert written["JD"] == pytest.approx(expected.jd, abs=1e-9)

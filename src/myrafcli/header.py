@@ -31,9 +31,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--delete", action="store_true", help="delete the keywords instead of setting them")
     parser.add_argument("--value-is-key", action="store_true",
                         help="each --value names a keyword whose value is copied, like IRAF's (keyword)")
-    parser.add_argument("--output-dir", "-o", metavar="DIR",
-                        help="write edited copies to this folder instead of editing the files themselves")
-    parser.add_argument("--overwrite", action="store_true", help="with --output-dir, replace files already there")
+    _common.add_output(parser)
 
     parser = _common.add_command(subparsers, "hselect", run_hselect,
                                  "Print chosen header keywords of FITS files, like IRAF hselect.",
@@ -76,8 +74,9 @@ def register(subparsers: Any) -> None:
 
     timing = actions.add_parser("timing", help="compute JD, HJD, BJD, airmass and altitude",
                                 description="Compute JD (UTC), HJD (UTC), BJD (TDB), airmass (IRAF setairmass) "
-                                            "and altitude; print them, or write them to the headers with "
-                                            "--output-dir.")
+                                            "and altitude, write them to the headers (of the files themselves, "
+                                            "or of copies with --output-dir) and print them; --dry-run only "
+                                            "prints them.")
     timing.set_defaults(calculation="timing")
     _common.add_files(timing)
     timing.add_argument("--target", help="a header keyword, 'RA DEC' or an object name looked up online "
@@ -100,10 +99,9 @@ def register(subparsers: Any) -> None:
                         help="IRAF's atmospheric scale height (default: 750)")
     timing.add_argument("--sec-z", action="store_true", help="plain sec z instead of IRAF's formula")
     timing.add_argument("--iraf-keys", action="store_true",
-                        help="with --output-dir, write IRAF's JD, HJD and AIRMASS keywords instead of MY_*")
-    timing.add_argument("--output-dir", "-o", metavar="DIR",
-                        help="write the values to the headers of new files in this folder instead of printing")
-    timing.add_argument("--overwrite", action="store_true", help="replace files that already exist there")
+                        help="write IRAF's JD, HJD and AIRMASS keywords instead of MY_*")
+    timing.add_argument("--dry-run", action="store_true", help="only print the values; change no file")
+    _common.add_output(timing)
     _common.add_format(timing)
 
 
@@ -132,20 +130,9 @@ def run_hedit(args: argparse.Namespace) -> int:
     comments = args.comment
     if comments is not None and len(comments) != len(keys):
         raise _common.UsageError("give one --comment for each --key")
-    if args.overwrite and not args.output_dir:
-        raise _common.UsageError("--overwrite needs --output-dir (without it the files themselves are edited)")
     images = _common.load(args)
-    options = {"delete": args.delete, "value_is_key": args.value_is_key}
-    if not args.output_dir:
-        images.hedit(keys, values, comments, **options)
-        _common.note(args, f"edited {len(images)} file(s) in place")
-        return 0
-    if args.overwrite:  # copy over what is there, then edit the copies
-        images.save(args.output_dir, overwrite=True).hedit(keys, values, comments, **options)
-    else:
-        images.hedit(keys, values, comments, **options, save_to=args.output_dir)
-    _common.note(args, f"wrote {len(images)} image(s) to {args.output_dir}")
-    return 0
+    return _common.write_images(args, images, lambda images, save_to: images.hedit(
+        keys, values, comments, delete=args.delete, value_is_key=args.value_is_key, save_to=save_to))
 
 
 def run_hselect(args: argparse.Namespace) -> int:
@@ -163,7 +150,7 @@ def run_history(args: argparse.Namespace) -> int:
 def run_hcalc(args: argparse.Namespace) -> int:
     images = _common.load(args)
     if args.calculation == "shift":
-        return _common.write_images(args, lambda save_to: images.shift_time(
+        return _common.write_images(args, images, lambda images, save_to: images.shift_time(
             args.amount, args.unit, key=args.key, output_key=args.output_key, save_to=save_to))
     from myraflib.utils import Fixer
 
@@ -172,11 +159,11 @@ def run_hcalc(args: argparse.Namespace) -> int:
     scale = None if args.sec_z else args.scale
     options = {"target": args.target, "location": location, "time": args.time, "exposure": exposure,
                "west_longitude": args.west_longitude, "airmass": args.airmass, "scale": scale}
-    if args.output_dir:
-        return _common.write_images(args, lambda save_to: images.set_timing(
+    if args.dry_run and (args.output_dir or args.overwrite or args.iraf_keys):
+        raise _common.UsageError("--dry-run changes no file: it takes no --output-dir, --overwrite or --iraf-keys")
+    if not args.dry_run:
+        _common.write_images(args, images, lambda images, save_to: images.set_timing(
             **options, iraf_keys=args.iraf_keys, save_to=save_to))
-    if args.iraf_keys:
-        raise _common.UsageError("--iraf-keys needs --output-dir")
     from astropy.table import QTable
 
     values = images.timing(**options)

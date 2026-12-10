@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from typing import Any
 
 from myrafcli import _common
@@ -90,7 +91,8 @@ def run_clean(args: argparse.Namespace) -> int:
     options = {name: getattr(args, name) for name in (
         "sigclip", "sigfrac", "objlim", "gain", "readnoise", "satlevel", "niter", "sepmed", "cleantype", "fsmode",
         "psfmodel", "psffwhm", "psfsize", "psfbeta", "gain_apply")}
-    return _common.write_images(args, lambda save_to: images.cosmic_clean(**options, psfk=psfk, save_to=save_to))
+    return _common.write_images(args, images, lambda images, save_to: images.cosmic_clean(
+        **options, psfk=psfk, save_to=save_to))
 
 
 def run_ccdproc(args: argparse.Namespace) -> int:
@@ -101,15 +103,15 @@ def run_ccdproc(args: argparse.Namespace) -> int:
     flat = _common.open_image(args.flat) if args.flat else None
     exposure = None if args.exposure.lower() == "none" else args.exposure
     images = _common.load(args)
-    return _common.write_images(args, lambda save_to: images.ccdproc(zero, dark, flat, exposure=exposure,
-                                                                     force=args.force, save_to=save_to))
+    return _common.write_images(args, images, lambda images, save_to: images.ccdproc(
+        zero, dark, flat, exposure=exposure, force=args.force, save_to=save_to))
 
 
 def run_combine(args: argparse.Namespace) -> int:
     options = {name: getattr(args, name) for name in COMBINE_OPTIONS if getattr(args, name) is not None}
     images = _common.load(args)
-    if args.kind == "plain":
-        result = images.combine(**options)
-    else:
-        result = getattr(images, f"{args.kind}_combine")(**options)
-    return _common.write_image(args, result, args.output)
+    output = Path(args.output).expanduser()
+    combine = images.combine if args.kind == "plain" else getattr(images, f"{args.kind}_combine")
+    combine(output, overwrite=args.overwrite, **options)
+    _common.note(args, f"wrote {output}")
+    return 0

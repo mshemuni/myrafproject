@@ -1,6 +1,7 @@
 """Reading and writing images (_storage)."""
 
 import bz2
+from importlib import resources
 from pathlib import Path
 
 import numpy as np
@@ -284,3 +285,88 @@ def test_header_tables_do_not_read_pixels(small_file: Path, monkeypatch: pytest.
     assert len(images.header()) > 0 and len(images.hselect("OBJECT")) == 2
     assert images.history() is not None and list(images.group_by("OBJECT")) == [("test",)]
     assert Fits.from_path(small_file).pure_header()["OBJECT"] == "test"
+
+
+# ----- in place unless save_to ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("suffix", [".fits", ".fits.gz", ".fits.bz2", ".fits.fz"])
+def test_in_place_rewrites_the_file(tmp_path: Path, suffix: str) -> None:
+    path = tmp_path / f"frame{suffix}"
+    data = np.arange(48, dtype=np.float32).reshape(6, 8) / 3
+    _storage.save(CCDData(data, unit="adu", meta=fits.Header({"OBJECT": "x"})), path)
+    image = Fits.from_path(path)
+    assert image.crop(1, 2, 4, 3) is image and image.path == path
+    np.testing.assert_array_equal(Fits.from_path(path).data(), data[2:5, 1:5])  # lossless, also in fpack
+    assert Fits.from_path(path).history()[-1].startswith("crop(")
+    assert not list(tmp_path.glob(".myraf-*"))  # the temporary file is gone
+    with fits.open(path) as hdul:
+        assert (suffix == ".fits.fz") == isinstance(hdul[-1], fits.CompImageHDU)
+
+
+def test_in_place_header_only_keeps_the_pixels_on_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "frame.fits"
+    data = np.arange(12, dtype=np.int32).reshape(3, 4)  # a type save would not choose: kept as it is
+    fits.PrimaryHDU(data, fits.Header({"DATE-OBS": "2026-01-01T00:00:00"})).writeto(path)
+    monkeypatch.setattr(_storage, "rewrite", lambda *args: pytest.fail("the whole file was rewritten"))
+    image = Fits.from_path(path)
+    image.shift_time(30, "s", output_key="MY-DATE")
+    assert fits.getheader(path)["MY-DATE"] == "2026-01-01T00:00:30.000"
+    assert fits.getdata(path).dtype == np.dtype(">i4") and "BITPIX" in fits.getheader(path)
+    assert image.history()[-1].startswith("shift_time(")
+
+
+def test_in_place_refuses_files_with_other_extensions(tmp_path: Path) -> None:
+    path = tmp_path / "multi.fits"
+    fits.HDUList([fits.PrimaryHDU(np.zeros((4, 4))), fits.ImageHDU(np.ones((2, 2)), name="EXTRA")]).writeto(path)
+    with pytest.raises(FileFormatError, match=r"other extensions \(EXTRA\) that would be lost"):
+        Fits.from_path(path).bin(2)
+    assert fits.getdata(path).shape == (4, 4)
+    assert Fits.from_path(path).bin(2, save_to=tmp_path / "out").data().shape == (2, 2)
+
+
+def test_in_place_keeps_mask_and_uncertainty(tmp_path: Path) -> None:
+    path = tmp_path / "masked.fits"
+    mask = np.zeros((4, 4), bool)
+    mask[1, 1] = True
+    _storage.save(CCDData(np.ones((4, 4)), unit="adu", mask=mask, uncertainty=StdDevUncertainty(np.ones((4, 4)))),
+                  path)
+    Fits.from_path(path).crop(0, 0, 2, 2)
+    ccd = _storage.load(path)
+    assert ccd.mask is not None and ccd.mask[1, 1] and ccd.uncertainty is not None and ccd.data.shape == (2, 2)
+
+
+def test_save_to_writes_a_copy_under_the_file_name(tmp_path: Path, small_file: Path) -> None:
+    image = Fits.from_path(small_file)
+    copy = image.bin(2, save_to=tmp_path / "out")
+    assert copy.path == tmp_path / "out" / small_file.name and copy is not image
+    assert image.data().shape == fits.getdata(small_file).shape != copy.data().shape
+    with pytest.raises(OverwriteError):
+        image.bin(2, save_to=tmp_path / "out")
+    memory = Fits.from_data_header(np.ones((4, 4)))
+    assert memory.bin(2, save_to=tmp_path / "out").path == tmp_path / "out" / f"{memory.label}.fits"
+    assert memory.bin(2) is memory and memory.data().shape == (2, 2)
+    assert (memory + 1) is not memory and memory.data().shape == (2, 2)  # operators make new images
+
+
+def test_the_sample_is_in_memory() -> None:
+    sample = Fits.sample()
+    assert sample.path is None and sample.label == "sample"
+    before = (resources.files("myraflib") / "sample.fits").read_bytes()
+    sample.hedit("OBSERVER", "Ada").bin(2)
+    assert (resources.files("myraflib") / "sample.fits").read_bytes() == before
+
+
+def test_in_place_hedit_with_a_repeated_keyword(tmp_path: Path) -> None:
+    path = tmp_path / "twice.fits"
+    header = fits.Header()
+    header.append(("OBSERVAT", "TUBITAK National Observatory"))
+    header.append(("OBSERVAT", "TUBITAK National Observatory"))
+    fits.PrimaryHDU(np.zeros((4, 4)), header).writeto(path)
+    image = Fits.from_path(path)
+    image.hedit("OBSERVAT", "TUG", comments="via myraf cli")
+    cards = [(card.value, card.comment) for card in fits.getheader(path).cards if card.keyword == "OBSERVAT"]
+    assert cards == [("TUG", "via myraf cli"), ("TUBITAK National Observatory", "")]
+    assert image.hselect("OBSERVAT")["value"][0] == "TUG"
+    image.hedit("OBSERVAT", delete=True)
+    assert "OBSERVAT" not in image.pure_header() and "OBSERVAT" not in fits.getheader(path)

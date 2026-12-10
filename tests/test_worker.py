@@ -109,17 +109,20 @@ def _answers(tasks: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
 def test_serve_answers_each_kind(tmp_path: Path) -> None:
     image = Fits.from_data_header(np.arange(12, dtype=np.float32).reshape(3, 4))
     answers = _answers([
-        {"method": "crop", "args": [0, 0, 2, 2], "kwargs": {}, "frames": [(0, image, {}, None)]},
-        {"method": "crop", "args": [0, 0, 2, 2], "kwargs": {},
+        {"method": "_crop", "args": [0, 0, 2, 2], "kwargs": {}, "frames": [(0, image, {}, None)]},
+        {"method": "_crop", "args": [0, 0, 2, 2], "kwargs": {},
          "frames": [(3, image, {}, (tmp_path / "a.fits", False))]},
         {"method": "imstat", "args": [], "kwargs": {}, "frames": [(1, image, {}, None)]},
         {"method": "crop", "args": [0, 0, 9, 9], "kwargs": {}, "frames": [(2, image, {}, None), (5, image, {}, None)]},
+        {"method": "crop", "args": [0, 0, 2, 2], "kwargs": {}, "frames": [(4, image, {}, None)]},
     ])
     kinds = [answer[0] for answer in answers]
-    assert kinds == ["ccd", "done", "path", "done", "value", "done", "error", "done"]  # an error skips the rest
+    # an error skips the rest; an image changed in place comes back as itself
+    assert kinds == ["ccd", "done", "path", "done", "value", "done", "error", "done", "self", "done"]
     assert answers[0][2].shape == (2, 2) and answers[2][2] == str(tmp_path / "a.fits")
     assert answers[4][2]["mean"][0] == pytest.approx(5.5)
     assert isinstance(answers[6][2], ValueError)
+    assert answers[8][2].data().shape == (2, 2) and image.data().shape == (3, 4)  # a copy changed, in the worker
 
 
 def test_unpicklable_errors_become_runtime_errors() -> None:
@@ -140,12 +143,12 @@ def test_unpicklable_errors_become_runtime_errors() -> None:
 def test_workers_give_the_same_results(files: list[Path], capsys: pytest.CaptureFixture[str]) -> None:
     alone = FitsArray.from_paths(files, workers=1)
     together = FitsArray.from_paths(files, workers=2, progress=True)
-    shifted = together.shift(1.5, 0)
-    for one, other in zip(alone.shift(1.5, 0), shifted, strict=True):
+    shifted = together + 1.5
+    for one, other in zip(alone + 1.5, shifted, strict=True):
         np.testing.assert_array_equal(one.data(), other.data())
     assert all(image.path is None for image in shifted)  # under budget: pixels came back
     assert len(set(shifted.labels())) == 5 and not set(shifted.labels()) & set(alone.labels())
-    assert "shift |" in capsys.readouterr().err
+    assert "_imarith |" in capsys.readouterr().err
     stats = together.imstat()
     assert stats["image"].tolist() == together.labels()
     assert stats["mean"].tolist() == alone.imstat()["mean"].tolist()
@@ -165,12 +168,12 @@ def test_workers_write_save_to_and_spills(files: list[Path], tmp_path: Path, tem
     with pytest.raises(OverwriteError):
         images.bin(2, save_to=tmp_path / "out")
     monkeypatch.setattr(temp, "budget_bytes", lambda: 0)
-    spilled = images.crop(0, 0, 4, 4)
+    spilled = images * 2
     session = temp.session()
     assert all(path is not None and path.parent == session.path / "batch1" for path in spilled.files())
     manifest = json.loads((session.path / temp.MANIFEST).read_text(encoding="utf-8"))
     assert [frame["finished"] for frame in manifest["batches"][0]["frames"]] == [True] * 5
-    np.testing.assert_array_equal(spilled[3].data(), images[3].data()[:4, :4])
+    np.testing.assert_array_equal(spilled[3].data(), images[3].data() * 2)
 
 
 def test_worker_errors_are_raised_here(files: list[Path]) -> None:
@@ -265,12 +268,12 @@ def test_cancelled_sessions_follow_auto_clean(temp_folder: Path, monkeypatch: py
     def interrupt(self: Fits, *args: object) -> Fits:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(Fits, "crop", interrupt)
+    monkeypatch.setattr(Fits, "_imarith", interrupt)
     monkeypatch.setattr(temp, "budget_bytes", lambda: 0)
     images = FitsArray([Fits.from_data_header(np.zeros((4, 4))), Fits.from_data_header(np.ones((4, 4)))])
     config.set("temp.auto_clean", False)
     with pytest.raises(KeyboardInterrupt):
-        images.crop(0, 0, 2, 2)
+        images + 1
     session = temp.session()
     session.close()
     assert session.path.exists()  # kept at exit, for FitsArray.restore
@@ -311,3 +314,19 @@ def test_in_process_methods_say_so(files: list[Path], caplog: pytest.LogCaptureF
     with caplog.at_level(logging.INFO, logger="myraflib.fitsarray"):
         FitsArray.from_paths(files, workers=1).data()
     assert "without workers" not in caplog.text
+
+
+def test_workers_change_images_in_place(files: list[Path], tmp_path: Path) -> None:
+    from_files = FitsArray.from_paths(files, workers=2)
+    expected = [np.asarray(fits.getdata(path))[1:4, 2:6] for path in files]
+    assert from_files.crop(2, 1, 4, 3) is from_files
+    for image, path, pixels in zip(from_files, files, expected, strict=True):
+        assert image.path == path and image._ccd is None  # the worker rewrote the file; read again when needed
+        np.testing.assert_array_equal(image.data(), pixels)
+        np.testing.assert_array_equal(fits.getdata(path), pixels)
+    in_memory = FitsArray([Fits.from_data_header(np.full((6, 8), float(n))) for n in range(4)], workers=2)
+    originals = list(in_memory)
+    assert in_memory.bin(2) is in_memory
+    assert all(image is original for image, original in zip(in_memory, originals, strict=True))
+    assert [image.data().shape for image in in_memory] == [(3, 4)] * 4
+    assert [float(image.data()[0, 0]) for image in in_memory] == [0.0, 1.0, 2.0, 3.0]

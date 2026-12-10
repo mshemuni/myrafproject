@@ -104,13 +104,33 @@ def test_merge_is_in_place_and_append_returns_a_new_array() -> None:
 # ----- per-image results ---------------------------------------------------------------
 
 
-def test_operations_return_arrays_and_leave_the_original(files: list[Path]) -> None:
+def test_operations_copy_with_save_to_and_change_in_place_without(files: list[Path], tmp_path: Path) -> None:
     images = FitsArray.from_paths(files)
-    cropped = images.crop(1, 1, 4, 3)
-    assert isinstance(cropped, FitsArray) and len(cropped) == 3
-    assert [image.data().shape for image in cropped] == [(3, 4)] * 3
-    assert images[0].data().shape == (6, 8)
-    assert all("crop(" in image.history()[-1] for image in cropped)
+    copies = images.crop(1, 1, 4, 3, save_to=tmp_path / "copies")
+    assert isinstance(copies, FitsArray) and copies is not images and len(copies) == 3
+    assert [image.data().shape for image in copies] == [(3, 4)] * 3
+    assert all(image.path is not None and image.path.parent == tmp_path / "copies" for image in copies)
+    assert images[0].data().shape == (6, 8) and fits.getdata(files[0]).shape == (6, 8)
+    assert images.crop(1, 1, 4, 3) is images
+    assert [fits.getdata(path).shape for path in files] == [(3, 4)] * 3
+    assert [image.data().shape for image in images] == [(3, 4)] * 3
+    assert all("crop(" in image.history()[-1] for image in images)
+
+
+def test_in_place_refuses_the_same_image_twice(files: list[Path]) -> None:
+    with pytest.raises(ValueError, match="images changed in place repeat"):
+        FitsArray.from_paths([files[0], files[0]]).bin(2)
+    same = _image(1)
+    with pytest.raises(ValueError, match="images changed in place repeat"):
+        FitsArray([same, same]).bin(2)
+    assert len(FitsArray.from_paths([files[0], files[0]]).header()) > 0  # reading is fine
+
+
+def test_operators_make_new_images(files: list[Path]) -> None:
+    images = FitsArray.from_paths(files)
+    added = images + 1
+    assert added is not images and all(image.path is None for image in added)
+    assert [float(image.data()[0, 0]) for image in images] == [1.0, 2.0, 3.0]
 
 
 def test_progress_bar(files: list[Path]) -> None:
@@ -227,24 +247,28 @@ def test_save_keeps_file_names(files: list[Path], tmp_path: Path) -> None:
 # ----- combine -------------------------------------------------------------------------
 
 
-def test_combine_and_presets(files: list[Path]) -> None:
+def test_combine_and_presets(files: list[Path], tmp_path: Path) -> None:
     images = FitsArray.from_paths(files)
-    plain = images.combine()
+    plain = images.combine(tmp_path / "plain.fits")
+    assert plain.path == tmp_path / "plain.fits"
     expected = _calibration.combine([image.ccd() for image in images])
     np.testing.assert_array_equal(plain.data(), expected.data)
     assert plain.history()[-1].startswith("combine(images=") and "method='average'" in plain.history()[-1]
-    zero = images.zero_combine()
+    zero = images.zero_combine(tmp_path / "zero.fits")
     np.testing.assert_array_equal(zero.data(), _calibration.combine(
         [image.ccd() for image in images], **_calibration.PRESETS["zero"]).data)
     assert zero.history()[-1].startswith("zero_combine(")
-    dark = images.dark_combine(reject="none")
+    dark = images.dark_combine(tmp_path / "dark.fits", reject="none")
     assert "reject='none'" in dark.history()[-1] and "scale='exposure'" in dark.history()[-1]
-    flat = images.flat_combine(nkeep=2)
+    flat = images.flat_combine(tmp_path / "flat.fits", nkeep=2)
     assert "nkeep=2" in flat.history()[-1]
     with pytest.raises(TypeError, match="unknown combine option"):
-        images.zero_combine(sigma=3)
+        images.zero_combine(tmp_path / "other.fits", sigma=3)
     with pytest.raises(ValueError, match="nothing to combine"):
-        FitsArray([]).combine()
+        FitsArray([]).combine(tmp_path / "none.fits")
+    with pytest.raises(OverwriteError):
+        images.combine(tmp_path / "plain.fits")
+    assert images.combine(tmp_path / "plain.fits", method="median", overwrite=True).history()[-1].count("median")
 
 
 # ----- detection, photometry, astrometry -------------------------------------------------
@@ -267,7 +291,7 @@ def test_detection_tables_get_an_image_column() -> None:
 
 def test_positions_on_every_image(small_header: fits.Header) -> None:
     first = Fits.from_data_header(np.zeros((10, 10)), small_header)
-    moved = first.shift(1, 0)
+    moved = Fits(ccd=first.ccd()).shift(1, 0)
     images = FitsArray([first, moved])
     skys = images.pixels_to_skys([4.0], [4.0])
     assert skys["image"].tolist() == images.labels()
@@ -278,7 +302,7 @@ def test_positions_on_every_image(small_header: fits.Header) -> None:
 def test_background_and_timing_lists(small_header: fits.Header) -> None:
     small_header["DATE-OBS"] = "2026-01-01T00:00:00"
     small_header["EXPTIME"] = 10.0
-    images = FitsArray([Fits.from_data_header(np.ones((32, 32)), small_header)] * 2)
+    images = FitsArray([Fits.from_data_header(np.ones((32, 32)), small_header) for _ in range(2)])
     assert len(images.background(box_size=16)) == 2
     target = SkyCoord(130.0, 40.0, unit="deg")  # high in the sky at 00:00 UTC from (40 N, 30 E)
     values = images.timing(target=target, location=(40.0, 30.0, 100.0))

@@ -66,30 +66,31 @@ def run_bin(args: argparse.Namespace) -> int:
         raise _common.UsageError("give one bin factor, or two (x and y)")
     factor: int | tuple[int, int] = args.factor[0] if len(args.factor) == 1 else (args.factor[0], args.factor[1])
     images = _common.load(args)
-    return _common.write_images(args, lambda save_to: images.bin(factor, args.method, save_to=save_to))
+    return _common.write_images(args, images, lambda images, save_to: images.bin(
+        factor, args.method, save_to=save_to))
 
 
 def run_crop(args: argparse.Namespace) -> int:
     offset = 1 if args.one_based else 0
     images = _common.load(args)
-    return _common.write_images(args, lambda save_to: images.crop(
-        args.x - offset, args.y - offset, args.width, args.height, save_to=save_to))
+    return _common.write_images(args, images, lambda images, save_to: images.crop(
+         args.x - offset, args.y - offset, args.width, args.height, save_to=save_to))
 
 
 def run_rotate(args: argparse.Namespace) -> int:
     images = _common.load(args)
-    return _common.write_images(args, lambda save_to: images.rotate(args.degrees, **_resampling(args),
-                                                                    save_to=save_to))
+    return _common.write_images(args, images, lambda images, save_to: images.rotate(
+        args.degrees, **_resampling(args), save_to=save_to))
 
 
 def run_shift(args: argparse.Namespace) -> int:
     images = _common.load(args)
-    return _common.write_images(args, lambda save_to: images.shift(args.dx, args.dy, **_resampling(args),
-                                                                   save_to=save_to))
+    return _common.write_images(args, images, lambda images, save_to: images.shift(
+        args.dx, args.dy, **_resampling(args), save_to=save_to))
 
 
 def run_align(args: argparse.Namespace) -> int:
     reference = _common.open_image(args.reference)
     images = _common.load(args)
-    return _common.write_images(args, lambda save_to: images.align(reference, args.method, **_resampling(args),
-                                                                   save_to=save_to))
+    return _common.write_images(args, images, lambda images, save_to: images.align(
+        reference, args.method, **_resampling(args), save_to=save_to))

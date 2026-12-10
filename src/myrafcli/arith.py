@@ -35,5 +35,5 @@ def run_arith(args: argparse.Namespace) -> int:
     if isinstance(other, bool) or not isinstance(other, (int, float)):
         others = FitsArray.from_pattern(args.other, workers=args.workers)
         other = others[0] if len(others) == 1 else others
-    return _common.write_images(args, lambda save_to: images.imarith(other, operator, reverse=args.reverse,
-                                                                     save_to=save_to))
+    return _common.write_images(args, images, lambda images, save_to: images.imarith(
+        other, operator, reverse=args.reverse, save_to=save_to))

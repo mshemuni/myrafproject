@@ -55,11 +55,21 @@ def add_run(parser: argparse.ArgumentParser) -> None:
                         help="worker processes for a batch (default: the 'workers' setting, half the CPUs)")
 
 
-def add_output(parser: argparse.ArgumentParser) -> None:
-    """Add ``--output-dir`` (required) and ``--overwrite`` for commands that make images."""
-    parser.add_argument("--output-dir", "-o", required=True, metavar="DIR",
-                        help="folder for the new images; each keeps the name of the file it came from")
-    parser.add_argument("--overwrite", action="store_true", help="replace files that already exist there")
+def add_output(parser: argparse.ArgumentParser, required: bool = False) -> None:
+    """Add ``--output-dir`` and ``--overwrite``.
+
+    For commands that change images ``--output-dir`` is optional: without it
+    the files themselves are changed. Commands that make new files require it.
+    """
+    if required:
+        parser.add_argument("--output-dir", "-o", required=True, metavar="DIR",
+                            help="folder for the new images; each keeps the name of the file it came from")
+    else:
+        parser.add_argument("--output-dir", "-o", metavar="DIR",
+                            help="write changed copies to this folder, each under its file's name, instead of "
+                                 "changing the files themselves")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="replace files that already exist there" + ("" if required else " (needs --output-dir)"))
 
 
 def add_format(parser: argparse.ArgumentParser) -> None:
@@ -191,27 +201,27 @@ def note(args: argparse.Namespace, message: str) -> None:
         print(message, file=sys.stderr)
 
 
-def write_images(args: argparse.Namespace, run: Callable[[str | None], FitsArray]) -> int:
-    """Run ``run(save_to)`` so its images are written to ``--output-dir``; return the exit code.
+def write_images(args: argparse.Namespace, images: FitsArray,
+                 run: Callable[[FitsArray, str | None], FitsArray]) -> int:
+    """Run ``run(images, save_to)``: in place, or as copies in ``--output-dir``; return the exit code.
 
-    Without ``--overwrite`` each image is written as soon as it is made and an
-    existing file stops the batch; with it, the images are made first and then
-    written over any files already there.
+    - No ``--output-dir``: the files themselves change (``save_to=None``).
+    - ``--output-dir``: each copy is written there as soon as it is made, and
+      an existing file stops the batch.
+    - ``--output-dir`` with ``--overwrite``: the images are first copied there,
+      replacing what is there, and the copies are changed in place.
     """
+    if not args.output_dir:
+        if args.overwrite:
+            raise UsageError("--overwrite needs --output-dir (without it the files themselves are changed)")
+        run(images, None)
+        note(args, f"changed {len(images)} file(s) in place")
+        return 0
     if args.overwrite:
-        result = run(None).save(args.output_dir, overwrite=True)
+        result = run(images.save(args.output_dir, overwrite=True), None)
     else:
-        result = run(args.output_dir)
+        result = run(images, args.output_dir)
     note(args, f"wrote {len(result)} image(s) to {args.output_dir}")
-    return 0
-
-
-def write_image(args: argparse.Namespace, image: Fits, path: str) -> int:
-    """Save one image to ``path`` (``--overwrite`` replaces an existing file); return the exit code."""
-    file = Path(path).expanduser()
-    file.parent.mkdir(parents=True, exist_ok=True)
-    image.save(file, overwrite=args.overwrite)
-    note(args, f"wrote {file}")
     return 0
 
 

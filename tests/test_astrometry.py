@@ -17,6 +17,11 @@ from myraflib.errors import ApiKeyError, CoordinateError, NotSolvedError, ShapeM
 from myraflib.fits import Fits
 
 
+def copy(image: Fits) -> Fits:
+    """Return an in-memory copy, so an in-place operation leaves ``image`` as it was."""
+    return Fits(ccd=image.ccd())
+
+
 def _solved_header() -> fits.Header:
     """An astrometry.net-like WCS answer (TAN-SIP), as astroquery returns it."""
     header = fits.Header()
@@ -199,7 +204,7 @@ def fake_astrometry() -> Any:
 
 
 def test_solve_from_sources(plain: Fits, fake_astrometry: Any) -> None:
-    solved = plain.solve_field(api_key="secret", timeout=30)
+    solved = copy(plain).solve_field(api_key="secret", timeout=30)
     kind, (xs, ys, width, height, options, key) = fake_astrometry.calls[0]
     assert kind == "sources" and key == "secret"
     assert (width, height) == (891, 893)
@@ -215,7 +220,7 @@ def test_solve_from_sources(plain: Fits, fake_astrometry: Any) -> None:
 
 
 def test_solve_replaces_old_wcs(sample: Fits, fake_astrometry: Any) -> None:
-    solved = sample.solve_field(api_key="k", force_image_upload=True)
+    solved = copy(sample).solve_field(api_key="k", force_image_upload=True)
     header = solved.pure_header()
     assert header["CRVAL1"] == 85.27 and "AMDX1" not in header and "PLTSCALE" not in header
     kind, (path, content, options, _) = fake_astrometry.calls[0]
@@ -225,13 +230,13 @@ def test_solve_replaces_old_wcs(sample: Fits, fake_astrometry: Any) -> None:
 
 def test_solve_uploads_image_when_few_sources(fake_astrometry: Any) -> None:
     blank = Fits.from_data_header(np.random.default_rng(0).normal(100, 1, (64, 64)))
-    blank.solve_field(api_key="k")
+    copy(blank).solve_field(api_key="k")
     assert fake_astrometry.calls[0][0] == "image"
 
 
 def test_solve_needs_key(plain: Fits) -> None:
     with pytest.raises(ApiKeyError, match="nova.astrometry.net"):
-        plain.solve_field()
+        copy(plain).solve_field()
 
 
 @pytest.mark.parametrize(
@@ -247,4 +252,4 @@ def test_solve_failures(plain: Fits, fake_astrometry: Any, answer: Any, error: E
                         message: str) -> None:
     fake_astrometry.answer, fake_astrometry.error = answer, error
     with pytest.raises(SolveError, match=message):
-        plain.solve_field(api_key="k", force_image_upload=True)
+        copy(plain).solve_field(api_key="k", force_image_upload=True)

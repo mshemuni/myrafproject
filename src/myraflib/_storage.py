@@ -15,8 +15,10 @@ Rules (see the v4 plan, Core design):
 from __future__ import annotations
 
 import logging
+import os
 import re
 from collections.abc import Callable
+from typing import Any
 from pathlib import Path
 
 import numpy as np
@@ -130,15 +132,70 @@ def update_header(path: Path, hdu: int | str | None, change: Callable[[fits.Head
     with fits.open(path, mode="update") as hdul:
         header = hdul[_image_hdu_index(hdul, hdu)].header
         edited = change(header.copy())
-        kept = {key for key in edited if key}
-        for key in [key for key in dict.fromkeys(header) if key and key not in kept]:
-            header.remove(key, remove_all=True)
+        fixed = set(_STORAGE_KEYWORDS) | {"HISTORY", "COMMENT", "XTENSION", "PCOUNT", "GCOUNT", "EXTNAME"}
+        wanted: dict[str, list[fits.Card]] = {}
         for card in edited.cards:
-            if card.keyword and card.keyword not in ("HISTORY", "COMMENT"):
-                header[card.keyword] = (card.value, card.comment)
+            if card.keyword and card.keyword not in fixed:
+                wanted.setdefault(card.keyword, []).append(card)
+        for key in [key for key in dict.fromkeys(header) if key and key not in wanted and key not in fixed]:
+            header.remove(key, remove_all=True)
+        # A keyword may appear more than once: the n-th card replaces the n-th card, never the first one again.
+        for key, cards in wanted.items():
+            count = header.count(key) if key in header else 0
+            for number, card in enumerate(cards):
+                if number < count:
+                    header[(key, number)] = (card.value, card.comment)
+                else:
+                    header.append((key, card.value, card.comment), end=True)
+            for number in range(count - 1, len(cards) - 1, -1):  # extra copies the edit dropped
+                del header[(key, number)]
         old = list(header.get("HISTORY", []))
         for value in list(edited.get("HISTORY", []))[len(old):]:
             header.add_history(str(value))
+
+
+def same_pixels(old: CCDData, new: CCDData) -> bool:
+    """Return True if ``new`` has the same pixels, mask and uncertainty as ``old`` (so only the header changed)."""
+    def same(a: Any, b: Any) -> bool:
+        if a is None or b is None:
+            return a is None and b is None
+        a, b = np.asarray(a), np.asarray(b)
+        return bool(a.shape == b.shape and a.dtype == b.dtype and np.array_equal(a, b, equal_nan=a.dtype.kind == "f"))
+
+    return (same(old.data, new.data) and same(old.mask, new.mask)
+            and same(None if old.uncertainty is None else old.uncertainty.array,
+                     None if new.uncertainty is None else new.uncertainty.array))
+
+
+_OWN_EXTENSIONS = (MASK_EXTENSION, UNCERTAINTY_EXTENSION, "WCSDVARR", "D2IMARR")
+
+
+def rewrite(ccd: CCDData, path: Path, hdu: int | str | None = None) -> None:
+    """Replace the file ``path`` with ``ccd``, through a temporary file next to it, so a crash leaves the old file.
+
+    A file holding other extensions than MYRaf's own (mask, uncertainty, WCS
+    lookup tables) is refused: they would be lost. ``.gz`` and ``.bz2`` stay
+    compressed and ``.fz`` is written as a lossless fpack file (see :func:`save`).
+    """
+    try:
+        hdul = fits.open(path, lazy_load_hdus=True)
+    except OSError as exc:
+        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+    with hdul:
+        index = _image_hdu_index(hdul, hdu)
+        others = [item.name or str(number) for number, item in enumerate(hdul)
+                  if number != index and not (number == 0 and not _has_pixels(item.header))
+                  and item.name not in _OWN_EXTENSIONS]
+    if others:
+        raise FileFormatError(f"{path.name}: has other extensions ({', '.join(others)}) that would be lost; "
+                              "write a copy (save_to=...)")
+    temporary = path.with_name(f".myraf-{os.getpid()}-{path.name}")
+    try:
+        save(ccd, temporary, overwrite=True)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    logger.debug("rewrote %s", path)
 
 
 def stored_size(path: Path, hdu: int | str | None = None) -> tuple[int, int]:
@@ -339,7 +396,12 @@ def save(ccd: CCDData, path: Path, overwrite: bool = False, dtype: npt.DTypeLike
     header = full_header(ccd)
     for keyword in _STORAGE_KEYWORDS:
         header.remove(keyword, ignore_missing=True)
-    hdus: list[fits.PrimaryHDU | fits.ImageHDU] = [fits.PrimaryHDU(data=data.astype(target), header=header)]
+    hdus: list[Any]
+    if path.name.lower().endswith(".fz"):  # fpack: lossless (floats are never quantised)
+        hdus = [fits.PrimaryHDU(), fits.CompImageHDU(data=data.astype(target), header=header,
+                                                     compression_type="GZIP_2", quantize_level=0.0)]
+    else:
+        hdus = [fits.PrimaryHDU(data=data.astype(target), header=header)]
     if ccd.mask is not None:
         hdus.append(fits.ImageHDU(data=np.asarray(ccd.mask).astype(np.uint8), name=MASK_EXTENSION))
     if ccd.uncertainty is not None:
