@@ -339,8 +339,8 @@ def test_arith_with_a_number(capsys: pytest.CaptureFixture[str], star_file: Path
                              factor: float | None) -> None:
     code, _, _ = run(capsys, "arith", str(star_file), operator, "2", "-o", str(tmp_path / "out"))
     assert code == 0
-    result = fits.getdata(tmp_path / "out" / "stars.fits")
-    original = fits.getdata(star_file)
+    result = fits.getdata(tmp_path / "out" / "stars.fits", memmap=False)
+    original = fits.getdata(star_file, memmap=False)
     expected = {"*": original * 2, "mul": original * 2, "+": original + 2, "pow": original**2}[operator]
     np.testing.assert_allclose(result, expected, rtol=1e-6)
 
@@ -349,9 +349,9 @@ def test_arith_with_images(capsys: pytest.CaptureFixture[str], two_files: list[P
                            tmp_path: Path) -> None:
     pattern = str(two_files[0].parent / "*.fits")
     code, _, _ = run(capsys, "arith", pattern, "-", str(star_file), "-o", str(tmp_path / "one"))
-    assert code == 0 and np.all(fits.getdata(tmp_path / "one" / "b.fits") == 0)
+    assert code == 0 and np.all(fits.getdata(tmp_path / "one" / "b.fits", memmap=False) == 0)
     code, _, _ = run(capsys, "arith", pattern, "/", pattern, "--reverse", "-o", str(tmp_path / "pairs"))
-    assert code == 0 and np.all(fits.getdata(tmp_path / "pairs" / "a.fits") == 1)
+    assert code == 0 and np.all(fits.getdata(tmp_path / "pairs" / "a.fits", memmap=False) == 1)
 
 
 @pytest.mark.parametrize("argv", [
@@ -371,7 +371,7 @@ def test_geometry(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path:
 
 def test_bin_shape_and_too_many_factors(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
     run(capsys, "bin", str(star_file), "--factor", "2", "5", "-o", str(tmp_path / "out"))
-    assert fits.getdata(tmp_path / "out" / "stars.fits").shape == (20, 60)
+    assert fits.getdata(tmp_path / "out" / "stars.fits", memmap=False).shape == (20, 60)
     code, _, err = run(capsys, "bin", str(star_file), "--factor", "1", "2", "3", "-o", str(tmp_path / "bad"))
     assert code == 2 and "one bin factor, or two" in err
 
@@ -381,8 +381,8 @@ def test_crop_one_based(capsys: pytest.CaptureFixture[str], star_file: Path, tmp
         "-o", str(tmp_path / "one"))
     run(capsys, "crop", str(star_file), "--x", "10", "--y", "5", "--width", "4", "--height", "3",
         "-o", str(tmp_path / "zero"))
-    np.testing.assert_array_equal(fits.getdata(tmp_path / "one" / "stars.fits"),
-                                  fits.getdata(tmp_path / "zero" / "stars.fits"))
+    np.testing.assert_array_equal(fits.getdata(tmp_path / "one" / "stars.fits", memmap=False),
+                                  fits.getdata(tmp_path / "zero" / "stars.fits", memmap=False))
 
 
 def test_fast_path_refuses_iraf_only_interpolant(capsys: pytest.CaptureFixture[str], star_file: Path,
@@ -397,8 +397,8 @@ def test_align(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Pa
     code, _, err = run(capsys, "align", str(tmp_path / "moved" / "stars.fits"), "-r", str(star_file), "--method",
                        "wcs", "-o", str(tmp_path / "aligned"))
     assert code == 0, err
-    aligned = fits.getdata(tmp_path / "aligned" / "stars.fits")
-    np.testing.assert_allclose(aligned[5:-5, 5:-5], fits.getdata(star_file)[5:-5, 5:-5], rtol=1e-4)
+    aligned = fits.getdata(tmp_path / "aligned" / "stars.fits", memmap=False)
+    np.testing.assert_allclose(aligned[5:-5, 5:-5], fits.getdata(star_file, memmap=False)[5:-5, 5:-5], rtol=1e-4)
 
 
 def test_align_reference_must_exist(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
@@ -429,7 +429,7 @@ def test_combine_presets_and_ccdproc(capsys: pytest.CaptureFixture[str], frames:
     assert run(capsys, "combine", str(frames / "dark*.fits"), "--kind", "dark", "--output", dark)[0] == 0
     assert run(capsys, "combine", str(frames / "flat*.fits"), "--kind", "flat", "--reject", "none",
                "--output", flat)[0] == 0
-    assert np.median(fits.getdata(zero)) == pytest.approx(100, abs=1)
+    assert np.median(fits.getdata(zero, memmap=False)) == pytest.approx(100, abs=1)
 
     code, _, err = run(capsys, "ccdproc", str(frames / "science*.fits"), "--zero", zero, "--dark", dark,
                        "--flat", flat, "--exposure", "EXPTIME", "-o", str(tmp_path / "reduced"))
@@ -558,10 +558,10 @@ def test_background(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_pat
     code, out, _ = run(capsys, "background", str(star_file), "--box-size", "10", "-f", "json")
     assert code == 0 and rows(out)[0]["background"] == pytest.approx(100, abs=5)
     code, _, _ = run(capsys, "background", str(star_file), "--box-size", "10", "-o", str(tmp_path / "bg"))
-    assert code == 0 and fits.getdata(tmp_path / "bg" / "stars.fits").shape == (100, 120)
+    assert code == 0 and fits.getdata(tmp_path / "bg" / "stars.fits", memmap=False).shape == (100, 120)
     code, _, _ = run(capsys, "background", str(star_file), "--box-size", "10", "--rms", "-o", str(tmp_path / "bg"),
                      "--overwrite")
-    assert code == 0 and np.median(fits.getdata(tmp_path / "bg" / "stars.fits")) < 5
+    assert code == 0 and np.median(fits.getdata(tmp_path / "bg" / "stars.fits", memmap=False)) < 5
 
 
 # ----- astrometry ---------------------------------------------------------------------
@@ -639,7 +639,7 @@ def test_from_image(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
         cv2.imwrite(str(tmp_path / f"{name}.png"), np.full((6, 8, 3), 50, np.uint8))
     code, _, err = run(capsys, "from-image", str(tmp_path / "*.png"), "-o", str(tmp_path / "fits"))
     assert code == 0 and "wrote 2 image(s)" in err
-    assert fits.getdata(tmp_path / "fits" / "one.fits").shape == (6, 8)
+    assert fits.getdata(tmp_path / "fits" / "one.fits", memmap=False).shape == (6, 8)
     code, _, err = run(capsys, "from-image", str(tmp_path / "*.jpg"), "-o", str(tmp_path / "fits"))
     assert code == 1 and "no file matches" in err
 
@@ -660,7 +660,7 @@ def test_from_video_and_cube(capsys: pytest.CaptureFixture[str], tmp_path: Path)
     fits.PrimaryHDU(np.arange(2 * 3 * 4, dtype=np.int16).reshape(2, 3, 4)).writeto(cube)
     code, _, err = run(capsys, "from-cube", str(cube), "--hdu", "0", "-o", str(tmp_path / "c"))
     assert code == 0 and "wrote 2 plane(s)" in err
-    assert fits.getdata(tmp_path / "c" / "stack_00001.fits").shape == (3, 4)
+    assert fits.getdata(tmp_path / "c" / "stack_00001.fits", memmap=False).shape == (3, 4)
 
 
 # ----- settings, observatories, temporary sessions, completion --------------------------
@@ -799,16 +799,17 @@ def test_detection_columns_are_printable(capsys: pytest.CaptureFixture[str], sta
 
 def test_image_commands_change_files_in_place(capsys: pytest.CaptureFixture[str], star_file: Path,
                                               tmp_path: Path) -> None:
-    shape = fits.getdata(star_file).shape
+    shape = fits.getdata(star_file, memmap=False).shape
     code, _, err = run(capsys, "bin", str(star_file), "--factor", "2", "-o", str(tmp_path / "copies"))
-    assert code == 0 and fits.getdata(star_file).shape == shape  # a copy: the file is unchanged
+    assert code == 0 and fits.getdata(star_file, memmap=False).shape == shape  # a copy: the file is unchanged
     (tmp_path / "copies" / star_file.name).write_bytes(b"old")
     code, _, err = run(capsys, "bin", str(star_file), "--factor", "2", "-o", str(tmp_path / "copies"), "--overwrite")
-    assert code == 0 and fits.getdata(tmp_path / "copies" / star_file.name).shape == (shape[0] // 2, shape[1] // 2)
-    assert fits.getdata(star_file).shape == shape
+    copied = fits.getdata(tmp_path / "copies" / star_file.name, memmap=False)
+    assert code == 0 and copied.shape == (shape[0] // 2, shape[1] // 2)
+    assert fits.getdata(star_file, memmap=False).shape == shape
     code, _, err = run(capsys, "bin", str(star_file), "--factor", "2")
     assert code == 0 and "changed 1 file(s) in place" in err
-    assert fits.getdata(star_file).shape == (shape[0] // 2, shape[1] // 2)
+    assert fits.getdata(star_file, memmap=False).shape == (shape[0] // 2, shape[1] // 2)
     code, _, err = run(capsys, "crop", str(star_file), "--x", "0", "--y", "0", "--width", "2", "--height", "2",
                        "--overwrite")
     assert code == 2 and "--overwrite needs --output-dir" in err
@@ -816,11 +817,11 @@ def test_image_commands_change_files_in_place(capsys: pytest.CaptureFixture[str]
 
 def test_shift_one_direction_and_negative_values(capsys: pytest.CaptureFixture[str], star_file: Path,
                                                  tmp_path: Path) -> None:
-    original = fits.getdata(star_file).astype(float)
+    original = fits.getdata(star_file, memmap=False).astype(float)
     for options in (["--dx", "-3"], ["--dx=-3"], ["--dx", "-3", "--dy", "0"]):
         code, _, err = run(capsys, "shift", str(star_file), *options, "-o", str(tmp_path / "out"), "--overwrite")
         assert code == 0, err
-        moved = fits.getdata(tmp_path / "out" / star_file.name)
+        moved = fits.getdata(tmp_path / "out" / star_file.name, memmap=False)
         np.testing.assert_array_equal(moved[:, :-3], original[:, 3:])  # moved 3 pixels left, none up or down
     code, _, err = run(capsys, "shift", str(star_file), "--dy", "-2.5", "-o", str(tmp_path / "y"))
     assert code == 0, err
@@ -829,14 +830,14 @@ def test_shift_one_direction_and_negative_values(capsys: pytest.CaptureFixture[s
 
 
 def test_align_reference_by_position(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
-    original = fits.getdata(star_file).astype(np.float32)
+    original = fits.getdata(star_file, memmap=False).astype(np.float32)
     first, second = tmp_path / "a.fits", tmp_path / "b.fits"
     first.write_bytes(star_file.read_bytes())
     run(capsys, "shift", str(star_file), "--dx", "2", "--dy", "1", "-o", str(tmp_path / "moved"))
     (tmp_path / "moved" / "stars.fits").rename(second)
     code, _, err = run(capsys, "align", str(first), str(second), "--method", "wcs")  # default: -r 0, in place
     assert code == 0, err
-    np.testing.assert_allclose(fits.getdata(second)[5:-5, 5:-5], original[5:-5, 5:-5], rtol=1e-4)
-    np.testing.assert_allclose(fits.getdata(first), original, rtol=1e-6)  # the reference onto itself
+    np.testing.assert_allclose(fits.getdata(second, memmap=False)[5:-5, 5:-5], original[5:-5, 5:-5], rtol=1e-4)
+    np.testing.assert_allclose(fits.getdata(first, memmap=False), original, rtol=1e-6)  # the reference onto itself
     code, _, err = run(capsys, "align", str(first), "-r", "3", "--method", "wcs")
     assert code == 1 and "reference=3 is outside the 1 items" in err

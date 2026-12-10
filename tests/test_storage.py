@@ -127,7 +127,7 @@ def test_save_refuses_overwrite(tmp_path: Path, small_file: Path) -> None:
 def test_save_dtype_override(tmp_path: Path, small_file: Path) -> None:
     path = tmp_path / "f64.fits"
     _storage.save(_storage.load(small_file), path, dtype=np.float64)
-    assert fits.getdata(path).dtype == np.dtype(">f8")
+    assert fits.getdata(path, memmap=False).dtype == np.dtype(">f8")
 
 
 @pytest.mark.parametrize("kind", [StdDevUncertainty, VarianceUncertainty, InverseVariance])
@@ -312,7 +312,7 @@ def test_in_place_header_only_keeps_the_pixels_on_disk(tmp_path: Path, monkeypat
     image = Fits.from_path(path)
     image.shift_time(30, "s", output_key="MY-DATE")
     assert fits.getheader(path)["MY-DATE"] == "2026-01-01T00:00:30.000"
-    assert fits.getdata(path).dtype == np.dtype(">i4") and "BITPIX" in fits.getheader(path)
+    assert fits.getdata(path, memmap=False).dtype == np.dtype(">i4") and "BITPIX" in fits.getheader(path)
     assert image.history()[-1].startswith("shift_time(")
 
 
@@ -321,7 +321,7 @@ def test_in_place_refuses_files_with_other_extensions(tmp_path: Path) -> None:
     fits.HDUList([fits.PrimaryHDU(np.zeros((4, 4))), fits.ImageHDU(np.ones((2, 2)), name="EXTRA")]).writeto(path)
     with pytest.raises(FileFormatError, match=r"other extensions \(EXTRA\) that would be lost"):
         Fits.from_path(path).bin(2)
-    assert fits.getdata(path).shape == (4, 4)
+    assert fits.getdata(path, memmap=False).shape == (4, 4)
     assert Fits.from_path(path).bin(2, save_to=tmp_path / "out").data().shape == (2, 2)
 
 
@@ -340,7 +340,7 @@ def test_save_to_writes_a_copy_under_the_file_name(tmp_path: Path, small_file: P
     image = Fits.from_path(small_file)
     copy = image.bin(2, save_to=tmp_path / "out")
     assert copy.path == tmp_path / "out" / small_file.name and copy is not image
-    assert image.data().shape == fits.getdata(small_file).shape != copy.data().shape
+    assert image.data().shape == fits.getdata(small_file, memmap=False).shape != copy.data().shape
     with pytest.raises(OverwriteError):
         image.bin(2, save_to=tmp_path / "out")
     memory = Fits.from_data_header(np.ones((4, 4)))

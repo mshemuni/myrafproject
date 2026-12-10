@@ -318,12 +318,12 @@ def test_in_process_methods_say_so(files: list[Path], caplog: pytest.LogCaptureF
 
 def test_workers_change_images_in_place(files: list[Path], tmp_path: Path) -> None:
     from_files = FitsArray.from_paths(files, workers=2)
-    expected = [np.asarray(fits.getdata(path))[1:4, 2:6] for path in files]
+    expected = [np.asarray(fits.getdata(path, memmap=False))[1:4, 2:6] for path in files]
     assert from_files.crop(2, 1, 4, 3) is from_files
     for image, path, pixels in zip(from_files, files, expected, strict=True):
         assert image.path == path and image._ccd is None  # the worker rewrote the file; read again when needed
         np.testing.assert_array_equal(image.data(), pixels)
-        np.testing.assert_array_equal(fits.getdata(path), pixels)
+        np.testing.assert_array_equal(fits.getdata(path, memmap=False), pixels)
     in_memory = FitsArray([Fits.from_data_header(np.full((6, 8), float(n))) for n in range(4)], workers=2)
     originals = list(in_memory)
     assert in_memory.bin(2) is in_memory

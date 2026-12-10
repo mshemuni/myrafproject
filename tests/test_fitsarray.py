@@ -110,9 +110,9 @@ def test_operations_copy_with_save_to_and_change_in_place_without(files: list[Pa
     assert isinstance(copies, FitsArray) and copies is not images and len(copies) == 3
     assert [image.data().shape for image in copies] == [(3, 4)] * 3
     assert all(image.path is not None and image.path.parent == tmp_path / "copies" for image in copies)
-    assert images[0].data().shape == (6, 8) and fits.getdata(files[0]).shape == (6, 8)
+    assert images[0].data().shape == (6, 8) and fits.getdata(files[0], memmap=False).shape == (6, 8)
     assert images.crop(1, 1, 4, 3) is images
-    assert [fits.getdata(path).shape for path in files] == [(3, 4)] * 3
+    assert [fits.getdata(path, memmap=False).shape for path in files] == [(3, 4)] * 3
     assert [image.data().shape for image in images] == [(3, 4)] * 3
     assert all("crop(" in image.history()[-1] for image in images)
 
