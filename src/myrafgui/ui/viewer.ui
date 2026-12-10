@@ -309,24 +309,60 @@
         <number>0</number>
        </property>
        <item>
-        <widget class="QToolButton" name="first">
-         <property name="text">
-          <string>|◀</string>
+        <layout class="QHBoxLayout" name="frameNav">
+         <property name="leftMargin">
+          <number>0</number>
          </property>
-         <property name="toolTip">
-          <string>First frame (Ctrl+Left)</string>
+         <property name="topMargin">
+          <number>0</number>
          </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="previous">
-         <property name="text">
-          <string>◀</string>
+         <property name="rightMargin">
+          <number>0</number>
          </property>
-         <property name="toolTip">
-          <string>Previous frame (Left)</string>
+         <property name="bottomMargin">
+          <number>0</number>
          </property>
-        </widget>
+         <item>
+          <widget class="QToolButton" name="first">
+           <property name="text">
+            <string>|◀</string>
+           </property>
+           <property name="toolTip">
+            <string>First frame (Ctrl+Left)</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QToolButton" name="previous">
+           <property name="text">
+            <string>◀</string>
+           </property>
+           <property name="toolTip">
+            <string>Previous frame (Left)</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QToolButton" name="next">
+           <property name="text">
+            <string>▶|</string>
+           </property>
+           <property name="toolTip">
+            <string>Next frame (Right)</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QToolButton" name="last">
+           <property name="text">
+            <string>▶▶|</string>
+           </property>
+           <property name="toolTip">
+            <string>Last frame (Ctrl+Right)</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
        </item>
        <item>
         <widget class="QToolButton" name="play">
@@ -338,26 +374,6 @@
          </property>
          <property name="checkable">
           <bool>true</bool>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="next">
-         <property name="text">
-          <string>▶|</string>
-         </property>
-         <property name="toolTip">
-          <string>Next frame (Right)</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="last">
-         <property name="text">
-          <string>▶▶|</string>
-         </property>
-         <property name="toolTip">
-          <string>Last frame (Ctrl+Right)</string>
          </property>
         </widget>
        </item>
@@ -418,74 +434,106 @@
         <number>0</number>
        </property>
        <item>
-        <widget class="QToolButton" name="fit">
-         <property name="text">
-          <string>fit</string>
+        <layout class="QHBoxLayout" name="zoomNav">
+         <property name="leftMargin">
+          <number>0</number>
          </property>
-         <property name="toolTip">
-          <string>Fit the image to the window (Home)</string>
+         <property name="topMargin">
+          <number>0</number>
          </property>
-        </widget>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QToolButton" name="fit">
+           <property name="text">
+            <string>fit</string>
+           </property>
+           <property name="toolTip">
+            <string>Fit the image to the window (Home)</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QToolButton" name="oneToOne">
+           <property name="text">
+            <string>1:1</string>
+           </property>
+           <property name="toolTip">
+            <string>One image pixel per screen pixel</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QToolButton" name="zoomIn">
+           <property name="text">
+            <string>in</string>
+           </property>
+           <property name="toolTip">
+            <string>Zoom in (x2)</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QToolButton" name="zoomOut">
+           <property name="text">
+            <string>out</string>
+           </property>
+           <property name="toolTip">
+            <string>Zoom out (/2)</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
        </item>
        <item>
-        <widget class="QToolButton" name="oneToOne">
-         <property name="text">
-          <string>1:1</string>
+        <layout class="QHBoxLayout" name="turnNav">
+         <property name="leftMargin">
+          <number>0</number>
          </property>
-         <property name="toolTip">
-          <string>One image pixel per screen pixel</string>
+         <property name="topMargin">
+          <number>0</number>
          </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="zoomIn">
-         <property name="text">
-          <string>in</string>
+         <property name="rightMargin">
+          <number>0</number>
          </property>
-         <property name="toolTip">
-          <string>Zoom in (x2)</string>
+         <property name="bottomMargin">
+          <number>0</number>
          </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="zoomOut">
-         <property name="text">
-          <string>out</string>
-         </property>
-         <property name="toolTip">
-          <string>Zoom out (/2)</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="rotate90">
-         <property name="text">
-          <string>↻90</string>
-         </property>
-         <property name="toolTip">
-          <string>Rotate the view by 90°</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="flipX">
-         <property name="text">
-          <string>flip x</string>
-         </property>
-         <property name="toolTip">
-          <string>Flip the view left to right</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="flipY">
-         <property name="text">
-          <string>flip y</string>
-         </property>
-         <property name="toolTip">
-          <string>Flip the view top to bottom</string>
-         </property>
-        </widget>
+         <item>
+          <widget class="QToolButton" name="rotate90">
+           <property name="text">
+            <string>↻90</string>
+           </property>
+           <property name="toolTip">
+            <string>Rotate the view by 90°</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QToolButton" name="flipX">
+           <property name="text">
+            <string>flip x</string>
+           </property>
+           <property name="toolTip">
+            <string>Flip the view left to right</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QToolButton" name="flipY">
+           <property name="text">
+            <string>flip y</string>
+           </property>
+           <property name="toolTip">
+            <string>Flip the view top to bottom</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
        </item>
        <item>
         <widget class="QToolButton" name="reset">
@@ -493,7 +541,7 @@
           <string>reset</string>
          </property>
          <property name="toolTip">
-          <string>Reset zoom, rotation and flips</string>
+          <string>Reset zoom, rotation, flips and contrast</string>
          </property>
         </widget>
        </item>

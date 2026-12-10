@@ -87,7 +87,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
     "log": {"level": "INFO"},
     "gui": {
-        "theme": "one_dark_two",  # "system", "myraf" or a qt-themes name
+        "theme": "flat-dark",  # "flat-dark", "flat-light", "system", "myraf" or a qt-themes name
         "geometry": "",  # the main window's size and place (Qt, base64)
         "state": "",  # its docks and toolbars (Qt, base64)
     },

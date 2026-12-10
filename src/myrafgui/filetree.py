@@ -87,8 +87,6 @@ class FileTree(QtCore.QObject):
         self.tree = tree
         self.window = window
         self._next = 1
-        tree.header().setStretchLastSection(True)
-        tree.setColumnWidth(0, 220)
         tree.setItemDelegateForColumn(0, _GroupNameDelegate(tree))
         self.display_action = self._action("Display", "Return", self.display)
         self.rename_action = self._action("Rename group", "F2", self.rename)
@@ -100,6 +98,11 @@ class FileTree(QtCore.QObject):
         self.remove_files_action = QtGui.QAction("Remove from group", self.tree)
         self.remove_files_action.triggered.connect(lambda checked=False: self.remove())
         tree.customContextMenuRequested.connect(self._context_menu)
+        tree.setHeaderHidden(True)
+        header = tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         tree.itemChanged.connect(self._renamed)
         tree.itemDoubleClicked.connect(self._double_clicked)
         tree.selectionModel().selectionChanged.connect(self._selection_changed)

@@ -39,6 +39,7 @@ from ginga.canvas.CanvasObject import get_canvas_types
 from ginga.qtw.ImageViewQt import CanvasView
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from myrafgui import style
 from myrafgui.ui.ui_viewer import Ui_Viewer
 from myraflib.config import config
 from myraflib.fits import Fits
@@ -152,6 +153,25 @@ def _quiet_logger() -> logging.Logger:
     return quiet
 
 
+class SquareBox(QtWidgets.QWidget):
+    """Holds one widget as the largest square that fits, centred (most FITS images are square)."""
+
+    resized = QtCore.Signal()
+
+    def __init__(self, child: QtWidgets.QWidget, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.child = child
+        child.setParent(self)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
+        self.setMinimumSize(150, 150)
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:  # noqa: N802 (Qt's name)
+        side = min(self.width(), self.height())
+        self.child.setGeometry((self.width() - side) // 2, (self.height() - side) // 2, side, side)
+        super().resizeEvent(event)
+        self.resized.emit()
+
+
 class Viewer(QtWidgets.QWidget):
     """An image window: one file, or several as frames to step through and play."""
 
@@ -168,6 +188,8 @@ class Viewer(QtWidgets.QWidget):
         self.cache = FrameCache()
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._tick)
+        self.auto_fit = True  # fit the image until the user zooms
+        self._fitting = False
         self.canvas = self._make_canvas()
         self.panner = self._make_panel(self.ui.pannerHostLayout)
         self.magnifier = self._make_panel(self.ui.magnifierHostLayout)
@@ -181,6 +203,7 @@ class Viewer(QtWidgets.QWidget):
         self.color_buttons = self._buttons(self.ui.colorButtons, list(COLOR_BUTTONS),
                                            lambda name: self.set_color_map(COLOR_BUTTONS[name]), "Colour map: {}")
         self._fill_controls()
+        self._style()
         self._connect()
         self.set_frames(paths)
 
@@ -188,8 +211,8 @@ class Viewer(QtWidgets.QWidget):
 
     def _make_canvas(self) -> CanvasView:
         view = CanvasView(logger=_quiet_logger(), render="widget")
-        view.enable_autozoom("once")
-        view.enable_autocenter("once")
+        view.enable_autozoom("off")  # fitted by _fit (ginga's "once" runs before the window has a size)
+        view.enable_autocenter("on")
         view.enable_autocuts("off")
         view.set_bg(0.1, 0.1, 0.1)
         bindings = view.get_bindings()
@@ -205,8 +228,11 @@ class Viewer(QtWidgets.QWidget):
         view.add_callback("motion", self._motion)
         view.add_callback("redraw", self._redrawn)
         widget = view.get_widget()
-        widget.setMinimumSize(200, 150)
-        self.ui.canvasHostLayout.addWidget(widget)
+        widget.setMinimumSize(150, 150)
+        self.square = SquareBox(widget)
+        self.square.resized.connect(self._square_resized)
+        self.ui.canvasHostLayout.addWidget(self.square)
+        view.get_settings().get_setting("scale").add_callback("set", self._scale_set)
         return view
 
     def _make_panel(self, layout: QtWidgets.QLayout) -> CanvasView:
@@ -224,7 +250,11 @@ class Viewer(QtWidgets.QWidget):
         view = CanvasView(logger=_quiet_logger(), render="widget")
         view.get_bindmap().clear_event_map()
         self.canvas.copy_attributes(view, ["cutlevels", "rgbmap"], share=True)
-        view.get_canvas().add(get_canvas_types().ColorBar(side="bottom", offset=0, height=40))
+        theme = style.colours()
+        background = QtGui.QColor(theme.window)
+        view.set_bg(background.redF(), background.greenF(), background.blueF())
+        view.get_canvas().add(get_canvas_types().ColorBar(side="bottom", offset=0, height=40, color=theme.text,
+                                                          bgcolor=theme.window))
         self.ui.colorbarHostLayout.addWidget(view.get_widget())
         return view
 
@@ -257,6 +287,28 @@ class Viewer(QtWidgets.QWidget):
         self.limit_buttons["zscale"].setChecked(True)
         self.color_buttons["grey"].setChecked(True)
 
+    def _style(self) -> None:
+        """Mark widgets for the flat themes: joined button rows, group tabs, quiet labels, monospace values."""
+        ui = self.ui
+        for button in self.groups:
+            style.set_role(button, "switcher")
+        style.link(self.groups, ui.groupLayout)
+        style.link([ui.first, ui.previous, ui.next, ui.last], ui.frameNav)
+        style.link([ui.fit, ui.oneToOne, ui.zoomIn, ui.zoomOut], ui.zoomNav)
+        style.link([ui.rotate90, ui.flipX, ui.flipY], ui.turnNav)
+        style.link(list(self.scale_buttons.values()), ui.scaleButtons)
+        style.link(list(self.limit_buttons.values()), ui.limitButtons)
+        style.link(list(self.color_buttons.values()), ui.colorButtons)
+        ui.info.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        for name in ("file", "object", "value", "wcs", "image", "view"):
+            style.set_role(getattr(ui, f"{name}ValueLabel"), "dim")
+            style.set_role(getattr(ui, f"{name}Value"), "value")
+        for note in (ui.regionNote, ui.analysisNote, ui.scaleSeparator):
+            style.set_role(note, "dim")
+        for button, when in ((ui.groupRegion, "coordinate picking"), (ui.groupAnalysis, "photometry")):
+            button.setEnabled(False)  # nothing there yet
+            button.setToolTip(f"Comes with {when}")
+
     def _connect(self) -> None:
         ui = self.ui
         for index, button in enumerate(self.groups):
@@ -264,7 +316,7 @@ class Viewer(QtWidgets.QWidget):
         ui.colorMap.textActivated.connect(self.set_color_map)
         ui.invert.toggled.connect(self._apply_invert)
         ui.perFrame.toggled.connect(self._per_frame)
-        ui.fit.clicked.connect(self.canvas.zoom_fit)
+        ui.fit.clicked.connect(self.fit)
         ui.oneToOne.clicked.connect(lambda: self.canvas.scale_to(1.0, 1.0))
         ui.zoomIn.clicked.connect(lambda: self._zoom(2.0))
         ui.zoomOut.clicked.connect(lambda: self._zoom(0.5))
@@ -280,7 +332,7 @@ class Viewer(QtWidgets.QWidget):
         ui.frame.valueChanged.connect(self.show_frame)
         ui.fps.valueChanged.connect(self._fps_changed)
         self.panner.get_widget().installEventFilter(self)
-        shortcuts = {"Home": self.canvas.zoom_fit, "Left": lambda: self.step(-1), "Right": lambda: self.step(1),
+        shortcuts = {"Home": self.fit, "Left": lambda: self.step(-1), "Right": lambda: self.step(1),
                      "Space": self.ui.play.toggle, "Ctrl+Left": lambda: self.show_frame(0),
                      "Ctrl+Right": lambda: self.show_frame(len(self.paths) - 1)}
         for key, slot in shortcuts.items():
@@ -328,6 +380,8 @@ class Viewer(QtWidgets.QWidget):
         self.image = AstroImage(logger=_quiet_logger())
         self.image.set_data(frame.data)
         self.canvas.set_image(self.image)
+        if self.auto_fit:
+            self._fit()
         if not self.timer.isActive():
             self._update_panels()
         if not self._levels_set and not self.ui.perFrame.isChecked():
@@ -478,12 +532,35 @@ class Viewer(QtWidgets.QWidget):
         flip_x, flip_y, swap = self.canvas.get_transforms()
         self.canvas.transform(not flip_x if x else flip_x, flip_y if x else not flip_y, swap)
 
+    def fit(self) -> None:
+        """Fit the whole image in the view, and keep fitting it when the window resizes (until the user zooms)."""
+        self.auto_fit = True
+        self._fit()
+
+    def _fit(self) -> None:
+        if self.image is None:
+            return
+        self._fitting = True
+        try:
+            self.canvas.zoom_fit()
+        finally:
+            self._fitting = False
+
+    def _scale_set(self, setting: Any, value: Any) -> None:
+        """A zoom not made by fitting (wheel, buttons) stops the automatic fit."""
+        if not self._fitting:
+            self.auto_fit = False
+
+    def _square_resized(self) -> None:
+        if self.auto_fit:
+            QtCore.QTimer.singleShot(0, self._fit)
+
     def reset_view(self) -> None:
         """Undo rotation, flips and the contrast drag, and fit the image to the window."""
         self.canvas.get_settings().set(contrast=0.5, brightness=0.5)
         self.canvas.rotate(0)
         self.canvas.transform(False, False, False)
-        self.canvas.zoom_fit()
+        self.fit()
 
     def _scroll_rotate(self, view: Any, event: Any) -> bool:
         """Shift+wheel: rotate the view by 5° per notch (either wheel axis, for macOS)."""

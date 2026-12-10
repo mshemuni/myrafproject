@@ -183,31 +183,37 @@ class Ui_Viewer(object):
         self.framePageLayout = QHBoxLayout(self.framePage)
         self.framePageLayout.setObjectName(u"framePageLayout")
         self.framePageLayout.setContentsMargins(0, 0, 0, 0)
+        self.frameNav = QHBoxLayout()
+        self.frameNav.setObjectName(u"frameNav")
+        self.frameNav.setContentsMargins(0, 0, 0, 0)
         self.first = QToolButton(self.framePage)
         self.first.setObjectName(u"first")
 
-        self.framePageLayout.addWidget(self.first)
+        self.frameNav.addWidget(self.first)
 
         self.previous = QToolButton(self.framePage)
         self.previous.setObjectName(u"previous")
 
-        self.framePageLayout.addWidget(self.previous)
+        self.frameNav.addWidget(self.previous)
+
+        self.next = QToolButton(self.framePage)
+        self.next.setObjectName(u"next")
+
+        self.frameNav.addWidget(self.next)
+
+        self.last = QToolButton(self.framePage)
+        self.last.setObjectName(u"last")
+
+        self.frameNav.addWidget(self.last)
+
+
+        self.framePageLayout.addLayout(self.frameNav)
 
         self.play = QToolButton(self.framePage)
         self.play.setObjectName(u"play")
         self.play.setCheckable(True)
 
         self.framePageLayout.addWidget(self.play)
-
-        self.next = QToolButton(self.framePage)
-        self.next.setObjectName(u"next")
-
-        self.framePageLayout.addWidget(self.next)
-
-        self.last = QToolButton(self.framePage)
-        self.last.setObjectName(u"last")
-
-        self.framePageLayout.addWidget(self.last)
 
         self.frame = QSlider(self.framePage)
         self.frame.setObjectName(u"frame")
@@ -239,40 +245,52 @@ class Ui_Viewer(object):
         self.zoomPageLayout = QHBoxLayout(self.zoomPage)
         self.zoomPageLayout.setObjectName(u"zoomPageLayout")
         self.zoomPageLayout.setContentsMargins(0, 0, 0, 0)
+        self.zoomNav = QHBoxLayout()
+        self.zoomNav.setObjectName(u"zoomNav")
+        self.zoomNav.setContentsMargins(0, 0, 0, 0)
         self.fit = QToolButton(self.zoomPage)
         self.fit.setObjectName(u"fit")
 
-        self.zoomPageLayout.addWidget(self.fit)
+        self.zoomNav.addWidget(self.fit)
 
         self.oneToOne = QToolButton(self.zoomPage)
         self.oneToOne.setObjectName(u"oneToOne")
 
-        self.zoomPageLayout.addWidget(self.oneToOne)
+        self.zoomNav.addWidget(self.oneToOne)
 
         self.zoomIn = QToolButton(self.zoomPage)
         self.zoomIn.setObjectName(u"zoomIn")
 
-        self.zoomPageLayout.addWidget(self.zoomIn)
+        self.zoomNav.addWidget(self.zoomIn)
 
         self.zoomOut = QToolButton(self.zoomPage)
         self.zoomOut.setObjectName(u"zoomOut")
 
-        self.zoomPageLayout.addWidget(self.zoomOut)
+        self.zoomNav.addWidget(self.zoomOut)
 
+
+        self.zoomPageLayout.addLayout(self.zoomNav)
+
+        self.turnNav = QHBoxLayout()
+        self.turnNav.setObjectName(u"turnNav")
+        self.turnNav.setContentsMargins(0, 0, 0, 0)
         self.rotate90 = QToolButton(self.zoomPage)
         self.rotate90.setObjectName(u"rotate90")
 
-        self.zoomPageLayout.addWidget(self.rotate90)
+        self.turnNav.addWidget(self.rotate90)
 
         self.flipX = QToolButton(self.zoomPage)
         self.flipX.setObjectName(u"flipX")
 
-        self.zoomPageLayout.addWidget(self.flipX)
+        self.turnNav.addWidget(self.flipX)
 
         self.flipY = QToolButton(self.zoomPage)
         self.flipY.setObjectName(u"flipY")
 
-        self.zoomPageLayout.addWidget(self.flipY)
+        self.turnNav.addWidget(self.flipY)
+
+
+        self.zoomPageLayout.addLayout(self.turnNav)
 
         self.reset = QToolButton(self.zoomPage)
         self.reset.setObjectName(u"reset")
@@ -438,10 +456,6 @@ class Ui_Viewer(object):
 #if QT_CONFIG(tooltip)
         self.previous.setToolTip(QCoreApplication.translate("Viewer", u"Previous frame (Left)", None))
 #endif // QT_CONFIG(tooltip)
-        self.play.setText(QCoreApplication.translate("Viewer", u"\u25b6", None))
-#if QT_CONFIG(tooltip)
-        self.play.setToolTip(QCoreApplication.translate("Viewer", u"Play or pause (Space)", None))
-#endif // QT_CONFIG(tooltip)
         self.next.setText(QCoreApplication.translate("Viewer", u"\u25b6|", None))
 #if QT_CONFIG(tooltip)
         self.next.setToolTip(QCoreApplication.translate("Viewer", u"Next frame (Right)", None))
@@ -449,6 +463,10 @@ class Ui_Viewer(object):
         self.last.setText(QCoreApplication.translate("Viewer", u"\u25b6\u25b6|", None))
 #if QT_CONFIG(tooltip)
         self.last.setToolTip(QCoreApplication.translate("Viewer", u"Last frame (Ctrl+Right)", None))
+#endif // QT_CONFIG(tooltip)
+        self.play.setText(QCoreApplication.translate("Viewer", u"\u25b6", None))
+#if QT_CONFIG(tooltip)
+        self.play.setToolTip(QCoreApplication.translate("Viewer", u"Play or pause (Space)", None))
 #endif // QT_CONFIG(tooltip)
         self.frameLabel.setText(QCoreApplication.translate("Viewer", u"1 / 1", None))
         self.fps.setSuffix(QCoreApplication.translate("Viewer", u" fps", None))
@@ -486,7 +504,7 @@ class Ui_Viewer(object):
 #endif // QT_CONFIG(tooltip)
         self.reset.setText(QCoreApplication.translate("Viewer", u"reset", None))
 #if QT_CONFIG(tooltip)
-        self.reset.setToolTip(QCoreApplication.translate("Viewer", u"Reset zoom, rotation and flips", None))
+        self.reset.setToolTip(QCoreApplication.translate("Viewer", u"Reset zoom, rotation, flips and contrast", None))
 #endif // QT_CONFIG(tooltip)
         self.scaleSeparator.setText(QCoreApplication.translate("Viewer", u"\u2502", None))
         self.perFrame.setText(QCoreApplication.translate("Viewer", u"per frame", None))

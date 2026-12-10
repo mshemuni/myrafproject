@@ -56,6 +56,8 @@ def test_one_image_opens_on_the_scale_buttons(qtbot: Any, solved: Path) -> None:
     assert shown.ui.colorMap.count() > 100
     shown.ui.groupColor.click()
     assert shown.ui.buttons.currentWidget() is shown.ui.colorPage and shown.ui.groupColor.isChecked()
+    assert not shown.ui.groupRegion.isEnabled() and not shown.ui.groupAnalysis.isEnabled()  # nothing there yet
+    assert shown.ui.groupRegion.toolTip() == "Comes with coordinate picking"
     assert shown.ui.viewValue.text().startswith("Zoom ")  # no frame number for one file
 
 
@@ -343,3 +345,26 @@ def test_mouse_zooms_pans_and_sets_contrast(qtbot: Any, solved: Path) -> None:
     assert (settings.get("contrast"), settings.get("brightness")) != (0.5, 0.5)  # DS9-like: not the limits
     shown.reset_view()
     assert (settings.get("contrast"), settings.get("brightness")) == (0.5, 0.5)
+
+
+def test_square_view_fits_until_the_user_zooms(qtbot: Any, solved: Path) -> None:
+    shown = _viewer(qtbot, [solved])
+    shown.resize(640, 860)
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() < 1, timeout=5000)  # fitted, not 1:1
+    widget = shown.canvas.get_widget()
+    assert widget.width() == widget.height() > 0  # square
+    fitted = shown.canvas.get_scale()
+    shown.resize(640, 700)  # shorter: a smaller square, refitted
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() < fitted, timeout=5000)
+    assert shown.auto_fit
+    shown.ui.zoomIn.click()  # the user zooms: no more automatic fit
+    assert not shown.auto_fit
+    zoomed = shown.canvas.get_scale()
+    shown.resize(640, 860)
+    qtbot.wait(100)
+    assert shown.canvas.get_scale() == pytest.approx(zoomed)
+    shown.ui.fit.click()
+    assert shown.auto_fit and shown.canvas.get_scale() < zoomed
+    shown.ui.oneToOne.click()
+    shown.reset_view()
+    assert shown.auto_fit

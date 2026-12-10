@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from myrafgui import settings
+from myrafgui import settings, style
 from myrafgui.filetree import FileTree
 from myrafgui.importing import FILE_FILTER, ImportDialog
 from myrafgui.jobs import Jobs
@@ -40,6 +40,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.files = FileTree(self.ui.fileTree, self)
         self.files.display_requested.connect(self.display)
         self.ui.actionImport.triggered.connect(lambda checked=False: self.import_files())
+        self.ui.dockFiles.setTitleBarWidget(QtWidgets.QWidget())  # no title bar: the tree starts at the top
         if not settings.restore_window(self):
             self.resize(1280, 800)
 
@@ -50,6 +51,7 @@ class MainWindow(QtWidgets.QMainWindow):
         window = self.ui.mdi.addSubWindow(widget)
         window.setWindowTitle(title)
         window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        style.flatten_title(window)
         window.show()
         return window
 
@@ -63,7 +65,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return viewer
         viewer = Viewer(paths)
         window = self.add_window(viewer, title)
-        window.resize(820, 680)
+        window.resize(640, 860)  # tall enough for a square image under the info and buttons
         return viewer
 
     # ----- files ------------------------------------------------------------

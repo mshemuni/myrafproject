@@ -14,9 +14,9 @@ import pytest
 from astropy.io import fits
 
 pytest.importorskip("PySide6")
-from PySide6 import QtCore, QtWidgets  # noqa: E402
+from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 
-from myrafgui import app, filetree, groupby, importing, settings  # noqa: E402
+from myrafgui import app, filetree, groupby, importing, settings, style  # noqa: E402
 from myrafgui.filetree import STATS, Imported, format_value  # noqa: E402
 from myrafgui.main_window import MainWindow, icon  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
@@ -61,7 +61,10 @@ def _messages(window: MainWindow) -> str:
 
 def test_window_has_only_import(window: MainWindow) -> None:
     assert "MYRaf" in window.windowTitle() and not window.windowIcon().isNull()
-    assert [menu.title() for menu in window.menuBar().findChildren(QtWidgets.QMenu)] == ["&File"]
+    assert [action.text() for action in window.menuBar().actions()] == ["&File"]
+    assert window.ui.fileTree.isHeaderHidden()  # no Name / Value header
+    title = window.ui.dockFiles.titleBarWidget()
+    assert title is not None and title.sizeHint().height() <= 0  # no "Files" title bar
     assert [action.text() for action in window.ui.menuFile.actions()] == ["&Import files…"]
     assert window.ui.mdi is window.centralWidget() and window.ui.dockFiles.isVisible()
 
@@ -415,13 +418,43 @@ def test_add_group_with_a_name(window: MainWindow) -> None:
 
 def test_themes(qtbot: Any, caplog: pytest.LogCaptureFixture) -> None:
     names = settings.themes()
-    assert names[:2] == ["system", "myraf"] and settings.DEFAULT_THEME in names
-    assert settings.apply_theme() == settings.DEFAULT_THEME  # from the gui.theme setting
+    assert names[:4] == ["system", "flat-dark", "flat-light", "myraf"] and "one_dark_two" in names
+    qt = QtWidgets.QApplication.instance()
+    assert isinstance(qt, QtWidgets.QApplication)
+    assert settings.apply_theme() == settings.DEFAULT_THEME == "flat-dark"  # from the gui.theme setting
+    assert "QToolButton[linked" in qt.styleSheet()
+    assert style.colours() == style.COLOURS["flat-dark"]
+    assert settings.apply_theme("flat-light") == "flat-light"
+    assert qt.palette().color(QtGui.QPalette.ColorRole.Window).name() == "#fafafa"
     assert settings.apply_theme("myraf") == "myraf"
+    assert qt.styleSheet() == ""  # the flat look is gone
     assert settings.apply_theme("system") == "system"
     with caplog.at_level(logging.WARNING):
         assert settings.apply_theme("no such theme") == settings.DEFAULT_THEME
     assert "unknown theme" in caplog.text
+
+
+def test_flat_style_helpers(qtbot: Any, window: MainWindow) -> None:
+    buttons = [QtWidgets.QToolButton() for _ in range(3)]
+    layout = QtWidgets.QHBoxLayout()
+    style.link(buttons, layout)
+    assert [button.property("linked") for button in buttons] == ["first", "middle", "last"]
+    assert layout.spacing() == 0
+    style.link(buttons[:1])
+    assert buttons[0].property("linked") == "only"
+    label = QtWidgets.QLabel()
+    style.set_role(label, "dim")
+    assert label.property("role") == "dim"
+    for name in style.names():
+        sheet = style.style_sheet(name)
+        assert "{" in sheet and "check.svg" in sheet and style.COLOURS[name].accent in sheet
+    assert Path(style.asset("check.svg")).is_file()
+    settings.apply_theme("system")
+    fallback = style.colours()  # not a flat theme: read from the palette
+    assert fallback.window == QtWidgets.QApplication.palette().color(QtGui.QPalette.ColorRole.Window).name()
+    sub = window.add_window(QtWidgets.QLabel("x"), "x")
+    assert sub.palette().color(QtGui.QPalette.ColorRole.Highlight).name() == fallback.hover
+    settings.apply_theme("flat-dark")
 
 
 def test_logging_goes_to_the_settings_folder(config_folder: Path) -> None:
