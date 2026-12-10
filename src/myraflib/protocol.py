@@ -148,6 +148,31 @@ METHODS: tuple[str, ...] = tuple(
 """The shared method names, in declaration order."""
 
 
+# ----- job control ----------------------------------------------------------
+
+
+class Progress(Protocol):
+    """A progress reporter a ``FitsArray`` accepts as ``progress`` (besides ``True`` and ``False``).
+
+    ``start`` is called once per operation with one size per segment (one
+    segment per worker, or one in all without workers), ``advance`` each time
+    a frame of ``segment`` finishes, and ``close`` at the end, also after an
+    error or a cancel. The GUI passes one that emits Qt signals.
+    """
+
+    def start(self, desc: str, sizes: Sequence[int]) -> None: ...
+
+    def advance(self, segment: int) -> None: ...
+
+    def close(self) -> None: ...
+
+
+class CancelEvent(Protocol):
+    """What ``FitsArray(cancel=...)`` accepts, such as ``threading.Event``: set means stop."""
+
+    def is_set(self) -> bool: ...
+
+
 if TYPE_CHECKING:
     def _both_satisfy_the_protocol(image: Fits, images: FitsArray) -> tuple[ImageOps, ImageOps]:
         """Not run: mypy fails here if ``Fits`` or ``FitsArray`` stops matching ``ImageOps``."""

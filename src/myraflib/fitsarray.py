@@ -1,8 +1,8 @@
 """``FitsArray``: many images, with the same methods as ``Fits`` applied to each.
 
 Every per-image method goes through one helper, :meth:`FitsArray._each`, which
-calls the ``Fits`` method of that name on every image (with an optional tqdm
-progress bar). Results are gathered by kind: images become a new
+calls the ``Fits`` method of that name on every image (with optional progress
+reporting and a cancel event). Results are gathered by kind: images become a new
 ``FitsArray``, tables are stacked into one ``QTable`` with ``image`` first, and
 anything else is a list with one item per image. Operations never change a
 ``FitsArray`` in place; only :meth:`FitsArray.merge` does.
@@ -19,11 +19,11 @@ from typing import Any, overload
 import numpy as np
 import numpy.typing as npt
 from astropy.table import QTable, vstack
-from tqdm.auto import tqdm
 
 from myraflib import _calibration, _header, _photometry, _plotting, _readers, _timing, _worker, temp
-from myraflib.errors import FileFormatError, OverwriteError
+from myraflib.errors import Cancelled, FileFormatError, OverwriteError
 from myraflib.fits import Fits
+from myraflib.protocol import CancelEvent, Progress
 from myraflib.utils import Checker
 
 logger = logging.getLogger(__name__)
@@ -46,13 +46,18 @@ class FitsArray:
     """Many astronomical images, handled together.
 
     Create it with :meth:`from_paths` or :meth:`from_pattern`, or from a list
-    of ``Fits``. ``progress=True`` shows a progress bar for each operation.
-    ``workers`` is how many worker processes a batch may use (``None``: the
-    ``workers`` setting, by default half the CPUs; ``1``: this process only).
+    of ``Fits``. ``progress=True`` shows a progress bar for each operation;
+    a :class:`~myraflib.protocol.Progress` object receives the progress
+    instead (the GUI's). ``workers`` is how many worker processes a batch may
+    use (``None``: the ``workers`` setting, by default half the CPUs; ``1``:
+    this process only). ``cancel`` (such as ``threading.Event``) stops a batch
+    when set, as Ctrl+C does: the finished frames are kept, and
+    :class:`~myraflib.errors.Cancelled` is raised.
     """
 
-    def __init__(self, images: Sequence[Fits], progress: bool = False, names: Sequence[str] | None = None,
-                 workers: int | None = None) -> None:
+    def __init__(self, images: Sequence[Fits], progress: bool | Progress = False,
+                 names: Sequence[str] | None = None, workers: int | None = None,
+                 cancel: CancelEvent | None = None) -> None:
         self._images = list(images)
         for image in self._images:
             if not isinstance(image, Fits):
@@ -61,22 +66,25 @@ class FitsArray:
         Checker.length("names", self._names, len(self._images))
         self.progress = progress
         self.workers = workers
+        self.cancel = cancel
 
     def _new(self, images: Sequence[Fits], names: Sequence[str] | None = None) -> FitsArray:
         """Return a ``FitsArray`` of ``images`` with this one's settings."""
-        return FitsArray(images, self.progress, names, self.workers)
+        return FitsArray(images, self.progress, names, self.workers, self.cancel)
 
     # ----- constructors -------------------------------------------------
 
     @classmethod
-    def from_paths(cls, paths: Sequence[str | Path], hdu: int | str | None = None, progress: bool = False,
-                   workers: int | None = None) -> FitsArray:
+    def from_paths(cls, paths: Sequence[str | Path], hdu: int | str | None = None,
+                   progress: bool | Progress = False, workers: int | None = None,
+                   cancel: CancelEvent | None = None) -> FitsArray:
         """Return the images in ``paths`` (each read when first needed)."""
-        return cls([Fits.from_path(path, hdu=hdu) for path in paths], progress=progress, workers=workers)
+        return cls([Fits.from_path(path, hdu=hdu) for path in paths], progress=progress, workers=workers,
+                   cancel=cancel)
 
     @classmethod
-    def restore(cls, session: str, batch: int | None = None, progress: bool = False,
-                workers: int | None = None) -> FitsArray:
+    def restore(cls, session: str, batch: int | None = None, progress: bool | Progress = False,
+                workers: int | None = None, cancel: CancelEvent | None = None) -> FitsArray:
         """Return the finished frames of a leftover temporary ``session`` (a name from ``temp.analyze()``).
 
         Only frames that finished are reopened; unfinished ones are not rerun.
@@ -86,11 +94,12 @@ class FitsArray:
         """
         files = temp.finished_frames(session, batch)
         names = [file.name.split("_", 1)[1] if "_" in file.name else file.name for file in files]
-        return cls([Fits.from_path(file) for file in files], progress=progress, names=names, workers=workers)
+        return cls([Fits.from_path(file) for file in files], progress=progress, names=names, workers=workers,
+                   cancel=cancel)
 
     @classmethod
-    def from_video(cls, path: str | Path, start_time: Any = None, progress: bool = False,
-                   workers: int | None = None) -> FitsArray:
+    def from_video(cls, path: str | Path, start_time: Any = None, progress: bool | Progress = False,
+                   workers: int | None = None, cancel: CancelEvent | None = None) -> FitsArray:
         """Return one grey image per frame of a video (read with OpenCV), with generated headers.
 
         Each frame gets ``DATE-OBS`` (and ``EXPTIME`` = 1 / frame rate when the
@@ -111,11 +120,12 @@ class FitsArray:
             logger.warning("%s states no frame rate: frames are one day apart", file.name)
         frames = ((frame, _readers.video_header(file, index, start, fps, start_time))
                   for index, frame in enumerate(_readers.video_frames(file)))
-        return cls._from_planes(frames, _stem(file), count, count * width * height, "from_video", progress, workers)
+        return cls._from_planes(frames, _stem(file), count, count * width * height, "from_video", progress, workers,
+                                cancel)
 
     @classmethod
-    def from_cube(cls, path: str | Path, hdu: int | str | None = None, progress: bool = False,
-                  workers: int | None = None) -> FitsArray:
+    def from_cube(cls, path: str | Path, hdu: int | str | None = None, progress: bool | Progress = False,
+                  workers: int | None = None, cancel: CancelEvent | None = None) -> FitsArray:
         """Return one image per plane of a FITS cube (the first 3-D image, or ``hdu``).
 
         Each plane keeps the cube's header without its third axis, and a
@@ -126,11 +136,12 @@ class FitsArray:
         file = Path(path)
         planes, pixels, size = _readers.cube_info(file, hdu) if file.is_file() else (0, 0, 0)
         return cls._from_planes(_readers.cube_planes(file, hdu), _stem(file), planes, planes * pixels * size,
-                                "from_cube", progress, workers)
+                                "from_cube", progress, workers, cancel)
 
     @classmethod
     def _from_planes(cls, planes: Iterator[tuple[npt.NDArray[Any], Any]], stem: str, count: int, estimate: int,
-                     operation: str, progress: bool, workers: int | None) -> FitsArray:
+                     operation: str, progress: bool | Progress, workers: int | None,
+                     cancel: CancelEvent | None) -> FitsArray:
         """Return a ``FitsArray`` of ``(pixels, header)`` items, spilling them as they come when over budget."""
         names = [f"{stem}_{index:05d}.fits" for index in range(count)]
         output = None
@@ -138,27 +149,38 @@ class FitsArray:
             session = temp.session()
             output = _Output(names, session=session, batch=session.start_batch(operation, names))
         images = []
-        bar = tqdm(planes, desc=operation, total=count, unit="image", disable=not progress, leave=False)
-        for index, (pixels, header) in enumerate(bar):
-            if index >= len(names):
-                names.append(f"{stem}_{index:05d}.fits")
-                if output is not None:
-                    output.names.append(names[-1])
-            image = Fits.from_data_header(pixels, header)
-            images.append(output.keep(index, image) if output is not None else image)
+        bar = _worker.open_progress(progress, operation, [count])
+        try:
+            for index, (pixels, header) in enumerate(planes):
+                _worker.check_cancel(cancel)
+                if index >= len(names):
+                    names.append(f"{stem}_{index:05d}.fits")
+                    if output is not None:
+                        output.names.append(names[-1])
+                image = Fits.from_data_header(pixels, header)
+                images.append(output.keep(index, image) if output is not None else image)
+                if bar is not None:
+                    bar.advance(0)
+        except (KeyboardInterrupt, Cancelled):
+            if output is not None:
+                output.cancelled()
+            raise
+        finally:
+            if bar is not None:
+                bar.close()
         if not images:
             raise FileFormatError(f"{stem}: no frames could be read")
-        return cls(images, progress=progress, names=names[:len(images)], workers=workers)
+        return cls(images, progress=progress, names=names[:len(images)], workers=workers, cancel=cancel)
 
     @classmethod
-    def from_pattern(cls, pattern: str | Path, hdu: int | str | None = None, progress: bool = False,
-                     workers: int | None = None) -> FitsArray:
+    def from_pattern(cls, pattern: str | Path, hdu: int | str | None = None, progress: bool | Progress = False,
+                     workers: int | None = None, cancel: CancelEvent | None = None) -> FitsArray:
         """Return the images whose paths match ``pattern`` (``*``, ``?``, ``[...]``, ``**``), sorted by path."""
         paths = sorted(Path(path) for path in glob.glob(str(Path(pattern).expanduser()), recursive=True)
                        if Path(path).is_file())
         if not paths:
             raise FileNotFoundError(f"no file matches {str(pattern)!r}")
-        return cls.from_paths(paths, hdu=hdu, progress=progress, workers=workers)
+        return cls.from_paths(paths, hdu=hdu, progress=progress, workers=workers, cancel=cancel)
 
     # ----- the list -----------------------------------------------------
 
@@ -242,18 +264,24 @@ class FitsArray:
         if workers > 1:
             return self._in_workers(method, args, kwargs, extras, output, workers, desc)
         results = []
-        images = tqdm(self._images, desc=desc or method, unit="image", disable=not self.progress, leave=False)
+        bar = _worker.open_progress(self.progress, desc or method, [len(self)])
         try:
-            for index, image in enumerate(images):
+            for index, image in enumerate(self._images):
+                _worker.check_cancel(self.cancel)
                 was_loaded = image._is_loaded()
                 result = getattr(image, method)(*args, **kwargs, **extras[index])
                 if not was_loaded:
                     image._unload()
                 results.append(output.keep(index, result) if output is not None else result)
-        except KeyboardInterrupt:
+                if bar is not None:
+                    bar.advance(0)
+        except (KeyboardInterrupt, Cancelled):
             if output is not None:
                 output.cancelled()
             raise
+        finally:
+            if bar is not None:
+                bar.close()
         return results
 
     def _in_workers(self, method: str, args: Sequence[Any], kwargs: dict[str, Any], extras: list[dict[str, Any]],
@@ -274,7 +302,7 @@ class FitsArray:
         targets = [output.target(index) if output is not None else None for index in range(len(self))]
         return _worker.run(method, self._images, args, kwargs, extras, targets, workers, answer,
                            progress=self.progress, on_cancel=output.cancelled if output is not None else None,
-                           desc=desc)
+                           desc=desc, cancel=self.cancel)
 
     def _in_process(self, method: str, reason: str) -> None:
         """Log at INFO that ``method`` runs in this process although workers are allowed, and why."""

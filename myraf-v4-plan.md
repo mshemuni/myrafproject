@@ -163,6 +163,8 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - Every per-image method runs in workers, header reads included (`header`, `hselect`, `history`, `group_by`, `pure_header`): `workers` is never ignored to save start-up time. The exceptions are those that hand back the images themselves or need this process: `data`, `ccd`, `value`, `background`, `coordinate_picker` (clicks), `hedit` without `save_to` (the edits must reach these images), and reading the images for `combine`. When more than one worker is allowed, they log at INFO that they run in this process and why.
   - Errors: the first error stops every worker and is raised in the calling process, as it would be without workers.
   - Progress bar, JDM style: frames are split into equal chunks, one per worker; the bar is divided into that many segments, each filling independently. The CLI draws it on one line; the GUI uses a segmented progress widget in the status bar.
+  - Progress reporting (since v0.0.100): `progress` takes `False`, `True` (the terminal bar) or a reporter object with `start(desc, sizes)`, `advance(segment)` and `close()`, the shape of `_worker.SegmentedBar`. Sequential runs and the readers (`from_video`, `from_cube`) report as one segment. The GUI's `jobs.Worker` passes a reporter that emits Qt signals to the segmented widget; `myraflib` still never imports Qt.
+  - Cancel event (since v0.0.100): `FitsArray(cancel=...)` (also an attribute, like `workers`) takes any object with `is_set()`, such as `threading.Event`. It is checked between images and while waiting for workers; when set, MYRaf stops as on Ctrl+C (workers stopped, finished frames kept, temporary files per `temp.auto_clean`) and raises `myraflib.errors.Cancelled`. The GUI's Cancel button sets it; the CLI keeps Ctrl+C.
   - Cancelling: Ctrl+C in the CLI or Cancel in the GUI stops the workers, keeps the finished frames, and cleans up or keeps temporary files according to `temp.auto_clean`: when it is off, the session folder is kept at exit, so `FitsArray.restore` can reopen the frames that finished. Workers run in their own process group, so Ctrl+C reaches only the calling process, which stops them.
 - Batch-only methods: `from_pattern`, `from_paths`, `from_video`, `merge`, `append`, `files`, `group_by`, `combine`, `zero_combine`, `dark_combine`, `flat_combine`, `save(directory, overwrite=False)`.
   - Image operations follow the `Fits` rule: without `save_to` every image changes in place (in workers too: a worker rewrites a file itself and only the path travels back; an image only in memory comes back as pixels and replaces the original) and this `FitsArray` is returned; with `save_to` the copies are a new `FitsArray`. The same file (or image) twice in a `FitsArray` is refused for in-place work. The operators return a new `FitsArray` in memory, spilling to temporary files over the memory budget. `append(image)` returns a new `FitsArray`; `merge(other)` adds `other`'s images to this one and returns nothing.
@@ -242,11 +244,11 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 | `cosmic_clean` / Cosmic cleaner form | `myraf clean` |
 | `zero/dark/flat_correction`, `ccdproc` / CCDProc form | `myraf ccdproc` |
 | `combine`, `zero/dark/flat_combine` / Combine form | `myraf combine --kind zero|dark|flat|plain` |
-| `background`, `extract`, `daofind` | `myraf background`, `myraf extract`, `myraf daofind` |
+| `background`, `extract`, `daofind` / Detection form | `myraf background`, `myraf extract`, `myraf daofind` |
 | `photometry` / Photometry form | `myraf phot` |
 | `pixels_to_skys`, `skys_to_pixels`, `map_to_sky` / WCS form | `myraf p2s`, `myraf s2p`, `myraf map2sky` |
-| `solve_field` | `myraf solve` |
-| `from_image`, `from_video` / video import | `myraf from-image`, `myraf from-video` |
+| `solve_field` / Astrometry form | `myraf solve` |
+| `from_image`, `from_video`, `from_cube` / Import form | `myraf from-image`, `myraf from-video`, `myraf from-cube` |
 | `show` / Display form | `myraf show` |
 | Settings form | `myraf config` |
 | Observatories form | `myraf observatory` |
@@ -295,18 +297,31 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 src/myrafgui/
   __init__.py
   app.py            main(): started by `myraf gui`; logging setup, QApplication, theme, MainWindow
-  main_window.py    MainWindow: file tree, MDI area, menu actions -> open forms
+  main_window.py    MainWindow: tool panel, file table, MDI area, menu bar, Ctrl+K palette; menu actions -> open forms
+  viewer.py         image window (ginga): Single, Play and Compare modes, view controls, picking
+  results.py        result window for any QTable: sort, filter, Copy, Export, Plot
   forms/
     base.py         BaseForm: load/save settings by key, get the selected FitsArray from the tree, run a job, save results to a directory, report errors
     photometry.py, arithmetic.py, ccdproc.py, combine.py, align.py, geometry.py (shift/rotate/crop/bin),
-    cosmic.py, header.py (header/hedit/hselect/hcalc), display.py, wcs.py, statistics.py, analyze.py (Tools → Analyze storage),
+    cosmic.py, header.py (header/hedit/hselect/hcalc), wcs.py, detection.py, astrometry.py, importing.py, statistics.py, analyze.py (Tools → Analyze storage),
     observatories.py, settings.py, about.py, log.py
   jobs.py           Worker (QRunnable) + signals: progress, result, error; runs library calls off the main thread
   settings.py       thin Qt-side wrapper around myraflib.config (the store itself is shared with the CLI)
-  widgets.py        QToaster, MultiSelectDialog, CustomQTreeWidgetItem, table/list helpers (from functions.py)
-  ui/               .ui files + generated Ui_* modules (pyside6-uic output, never edited by hand)
+  widgets.py        QToaster, MultiSelectDialog, the file table model, segmented progress bar, table/list helpers
+  ui/               .ui files + generated Ui_* modules (pyside6-uic output, committed, never edited by hand; a test checks they match)
   assets/           myraf.png and other icons (package data)
 ```
+- **Main window layout** (agreed in v0.0.96 from mockups; replaces v3's right-click menus):
+  - Left, a narrow tool panel of icons grouped as Calibrate (CCDProc, Combine, Cosmic), Geometry (Align, Shift, Rotate, Crop, Bin), Measure (Statistics, Detection, Photometry, WCS), Header (Header, Hedit, Hselect, Hcalc) and Tools. Clicking a group lists its tools; picking one opens its form.
+  - Left, next to it, the file table: one row per file, with columns for header keywords the user chooses (default `FILTER`, `EXPTIME`, time). "Group by" a keyword (default `IMAGETYP`, through `group_by`) folds the rows into groups; a filter box takes a name or `KEY=value`. An "unsaved" group holds images that exist only in memory (operator results, imported video frames, restored sessions); they can be shown and used in forms, and "Save as…" writes them. Files are added with the menu, the + button or drag and drop.
+  - Right, the MDI area (`QMdiArea`). Viewers, forms and result tables open as windows in it; the menu bar and the toolbar offer Tile, Cascade and Tabs (tabs for small screens).
+  - Menu bar: File, Edit, View, Calibrate, Geometry, Measure, Header, Window, Tools, Help, with keyboard shortcuts. Ctrl+K opens a command palette that finds any tool by name.
+  - Status bar: the running job, the segmented progress bar (one segment per worker), Cancel, and the cursor's 0-based position and value.
+  - Keeping the MDI area tidy: a form opens once (opening it again brings it to the front) and runs on the files selected when Run is pressed; double-clicking a file reuses the active viewer, Shift+double-click opens a new one; results open in a new result window; the window layout is saved and restored.
+- **Viewer modes:**
+  - Single: one image. Double-click a file, or select it and press Space.
+  - Play: the selected files in order, with a frame slider, play/pause, fps and loop, all on one scale so changes in brightness are real; "Blink 2" switches between two files.
+  - Compare: two selected files side by side with pan, zoom, rotation and cursor linked; "Show A − B" shows the difference image; "Swap" exchanges them. More than two images are compared by tiling viewers.
 - **Dependencies go one way:** `myrafcli` and `myrafgui` both use `myraflib`; `myraflib` imports neither of them and never imports Qt (a test checks this). The one `myraf` script points to `myrafcli:main`; `myraf gui` imports `myrafgui` only when run and calls `myrafgui.app:main`. Without the `gui` extra, `myraf gui` prints "install myraf[gui]" instead of an import traceback.
 - **`BaseForm`** holds the shared behaviour: settings load/save, getting files from the tree, drag and drop, running a job, and saving results. Each form only builds its parameters and calls one `Fits`/`FitsArray` method. This removes the 14 copied settings methods and the per-form helpers.
 - **Background jobs:** every library call runs through `jobs.Worker` on a `QThreadPool`. Progress shows in the status bar and errors in a toast. The window stays responsive. Viewer updates stay on the main thread.
@@ -315,10 +330,39 @@ src/myrafgui/
   - Forms load them lazily (`FitsArray.from_paths`) and write results with `FitsArray.save(directory)` or `save_to`. An operation that would rewrite files in place asks for confirmation once ("don't ask again" is a setting).
   - `import_video` saves the frames to a folder the user picks, which removes the `is_temp` workaround.
   - The display keeps an in-memory `Fits`, so a preview doesn't need a file.
-- **Photometry form:** fields for the IRAF parameters (apertures, annulus, dannulus, zmag, itime, epadu, readnoise, centering and sky algorithms), passed to `photometry(...)`. The readnoise field's tooltip says it is recorded only and does not change the errors. The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
+- **Photometry form:** fields for the IRAF parameters (apertures, annulus, dannulus, zmag, itime, epadu, readnoise, centering and sky algorithms) and for tracking (`track`, `reference`), passed to `photometry(...)`. The readnoise field's tooltip says it is recorded only and does not change the errors. The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
 - **Theme setting:** "System" or a qt-themes theme (default `one_dark_two`); v3's custom colours (`SCHEMA`) become a MYRaf theme.
 - **Analyze storage window** (Tools → Analyze storage): lists leftover temporary sessions with size, date, frames and status, with Restore (opens the finished frames) and Delete for each. It never opens on its own. At startup and before spilling, the GUI checks free disk space; only if it is low and MYRaf leftovers use space does a small notice offer to open the window.
+- **Detection form:** `background` opens as an image in the "unsaved" group; stars from `extract` and `daofind` show as marks in the viewer, and the result table has "Use in Photometry", which copies them into the Photometry form's list.
+- **Astrometry form:** calls `solve_field`, with the astrometry.net API key field from the settings.
+- **Import form:** `from_image` (pictures), `from_video` and `from_cube`; the frames go to the "unsaved" group until saved.
 - **WCS form:** `skys_to_pixels` accepts typed RA/Dec in degrees or sexagesimal.
+- **Image view controls:** these change only the view, never the data (the Rotate tool changes pixels). The cursor readout always shows the true 0-based pixel position and value.
+  - Mouse wheel: zoom, centred on the cursor.
+  - Left drag (not starting on a selected mark), or drag with the wheel pressed (Qt's `MiddleButton`): pan. No modifier, so a forgotten key never picks by accident.
+  - Shift+wheel: rotate. The viewer reads whichever wheel axis moved, since macOS reports Shift+wheel as a sideways scroll. Ctrl+wheel is not used (users expect it to zoom, and touchpad pinch often arrives as Ctrl+wheel).
+  - Right drag: contrast and brightness, as in DS9.
+  - Viewer toolbar: rotate 90°, flip X/Y, fit to window (Home) and reset.
+  - Linked views (Compare, Play) pan, zoom and rotate together.
+- **Picking positions on the image** (Photometry, WCS, Align, the coordinate picker):
+  - Picking is a mode a form turns on with its "Pick on image" button; it binds the form to the active viewer, and a bar over the image says which form is picking. Esc or the button ends it. Outside the mode, clicks only show the pixel's value.
+  - Double-click on empty sky: add a mark ("Snap to star" in the form moves it to the centroid). An accidental double-click is rarer than an accidental click.
+  - Click on a mark: select it; click more marks to add them to the selection; click a selected mark to deselect it; click empty sky or Esc clears the selection. Selecting changes nothing by itself.
+  - Delete or Backspace (or the form's "Remove selected"): remove the selected marks. Dragging a selected mark moves all selected marks. Ctrl+Z undoes the last add, remove or move.
+  - The form lists the marks (`id, x, y`, plus `ra, dec` with a WCS), kept in step with the image both ways: rows can be typed or edited, deleted or cleared; "Detect" fills the list from `daofind`; "Load"/"Save" read and write a table file.
+  - In a batch, marks are placed on one frame (the photometry reference) and tracking follows them (phase 4e).
+  - Crop uses the same mode with a rectangle: drag to draw it, drag its edges to adjust; panning then uses the wheel-press drag.
+- **Context menus (right click):**
+  - At most two levels (a menu and, only when needed, one submenu); the menus below are all flat. Nothing lives only in a context menu: every item is also in the menu bar, a form or a key, and the menu shows the key next to the item. Operations (Photometry, Combine, ...) are not in context menus; they are in the tool panel, the menu bar and Ctrl+K.
+  - In the viewer, a right click without moving opens the menu; a right drag sets contrast.
+
+    | Where | Items |
+    |---|---|
+    | Viewer, while picking | Select all (Ctrl+A), Deselect all (Esc), Remove selected (Delete), Remove all (asks when there are many), Snap to star, Add mark here, Undo (Ctrl+Z), Finish picking |
+    | Viewer, otherwise | Fit (Home), Reset view, Copy position (x, y, and RA/Dec with a WCS) |
+    | File table | Show, Show in new viewer, Play, Compare (two selected), Rename, Remove from list, Show in folder, Save as… |
+    | Result table | Copy, Export…, Plot… |
+    | Empty MDI area | Tile, Cascade, Tabs |
 - **Settings:**
   - `settings.json` and `observatories.json` keep their current file names and structure, so existing users keep their settings.
   - Missing keys are filled from the defaults.
@@ -369,12 +413,14 @@ src/myrafgui/
    - **4e.** Star tracking: `FitsArray.photometry(..., track=True, reference=...)`, as described under Core design → Fits → Tracking (matching against the reference, stable `id`s, the fallback chain and the `flag` states).
 5. ~~**Remove the old code**~~ Dropped in v0.0.55: the restart begins from an empty tree, so there is nothing to remove.
 6. **CLI.** Build `myrafcli/` as described under "CLI": the command registry, shared options, the three bug fixes, every command in the parity table, and tab completion with `argcomplete`. Test each command through `main(argv)`, plus the parity test and the completion tests.
-7. **GUI.** Build `myrafgui/` fresh in PySide6, following the layout described under "GUI" (v3's GUI is only a reference for features and form contents). Steps:
-   - `app.py`, `main_window.py`, `settings.py` (on top of `myraflib.config`), `jobs.py`, `widgets.py`, `BaseForm`.
-   - Draw each form in Qt Designer as a `.ui` file in `myrafgui/ui/` (v3's forms in git history are the reference for their contents), compiled with `pyside6-uic`; generated `Ui_*` modules are never edited by hand.
-   - Each form in `forms/`, calling one `Fits`/`FitsArray` method.
-   - All work through background jobs; segmented progress bar; Analyze storage window; theme setting.
-   - `pytest-qt` smoke tests.
+7. **GUI.** Build `myrafgui/` fresh in PySide6, following the layout described under "GUI" (v3's GUI is only a reference for features and form contents). Forms are drawn in Qt Designer as `.ui` files in `myrafgui/ui/` (v3's forms in git history are the reference for their contents) and compiled with `pyside6-uic`; generated `Ui_*` modules are never edited by hand. Each form in `forms/` calls one `Fits`/`FitsArray` method, and all work runs through background jobs. Six steps, one commit each (split in v0.0.97), each with its `pytest-qt` tests:
+   - **Before 7a**, in `myraflib`, with tests: the progress reporter and the cancel event (question 78).
+   - **7a.** Skeleton: `app.py`, `main_window.py` (tool panel, menu bar, MDI area, Ctrl+K palette, status bar), `settings.py` (on top of `myraflib.config`), theme setting, logging, `jobs.py` with the segmented progress bar and Cancel, `widgets.py`, `BaseForm`, and the offscreen smoke test.
+   - **7b.** Files and viewing: the file table (keyword columns, Group by, filter, unsaved group), `viewer.py` (Single, Play, Compare, view controls, picking), `results.py`, and the context menus.
+   - **7c.** Header forms: Header, Hedit, Hselect, Hcalc, history.
+   - **7d.** Processing forms: Arithmetic, Shift, Rotate, Crop, Bin, Align, Cosmic, CCDProc, Combine.
+   - **7e.** Measurement forms: Statistics, Detection, Photometry (with tracking), WCS, Astrometry.
+   - **7f.** Tools: import video and cubes, Analyze storage window and disk notice, Observatories, Settings, About, Log.
 8. **Docs.**
    - Write the docs fresh: an overview of the in-memory model, per-method API pages (generated), the CLI with tab-completion setup, the GUI, and example notebooks.
    - Add a v3 to v4 migration page and a changelog. Both, and the README, state that v3 is discontinued.
@@ -472,9 +518,13 @@ Decide these before writing code. Each one names the place in this plan it affec
 75. ~~**Command name**~~ Decided in v0.0.84: one command, `myraf`, for the CLI (`myrafcli:main`); `im` is dropped. `myraf` alone prints the help; `myraf gui` opens the GUI, importing `myrafgui` only then, and prints the install hint without `myraf[gui]`. See CLI and GUI.
 76. ~~**`hedit` in place**~~ Decided in v0.0.85: without `save_to`, `hedit` edits in place, in Python and the CLI, as IRAF `hedit` does: a file's header is updated in the file (pixels untouched, history entry included) and the same `Fits` returned; an image only in memory has its own header changed. `save_to` (a folder) writes an edited copy and leaves the original unchanged. `myraf hedit FILES ...` edits the files; `-o DIR` writes copies (`--overwrite` replaces files there). See Fits and FitsArray.
 77. ~~**In place unless `save_to` is given**~~ Decided in v0.0.88 ([#18](https://github.com/mshemuni/myrafproject/issues/18)): every method that changes headers or pixels works in place without `save_to` and writes a copy with it, in `Fits` and `FitsArray`, with workers too; header-only changes rewrite only the header; whole files are replaced through a temporary file; files with other HDUs are refused. The operators return new images in memory; `combine` needs `save_to` (a file); `Fits` `save_to` is a folder; the CLI rewrites without asking, the GUI asks once; temporary files remain for operator results over budget. See Fits, FitsArray, CLI and GUI.
+78. ~~**Progress and Cancel for the GUI**~~ Decided in v0.0.100: `progress` accepts a reporter object (`start`, `advance`, `close`) besides `True`/`False`, and `FitsArray(cancel=...)` takes an event that stops the batch as Ctrl+C does and raises `myraflib.errors.Cancelled`. The library change is done before phase 7a. See Core design → FitsArray.
+79. ~~**Forms the GUI section does not list yet**~~ Decided in v0.0.99: `detection.py` (`background`, `extract`, `daofind`), `astrometry.py` (`solve_field`), `importing.py` (`from_image`, `from_video`, `from_cube`) in `forms/`, and tracking fields (`track`, `reference`) in the Photometry form; the parity table names each form. See GUI → Design.
+80. ~~**Generated `Ui_*` modules**~~ Decided in v0.0.98: committed next to their `.ui` files; a test regenerates each with `pyside6-uic` and fails when it differs from the committed module.
+81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.91**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.100**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -569,3 +619,12 @@ The document is at **v0.0.91**. This is the version of this design document, not
 | v0.0.89 | 2026-12-10 | Timing keys use one `MY-` prefix: `MY-JD`, `MY-HJD`, `MY-BJD`, `MY-ARMSS` (with `MY-DATE`); question 66 updated. `myraf hcalc timing` names its table's columns exactly as the header keys it writes (`MY-*`, or IRAF's with `--iraf-keys`), plus `altitude`. |
 | v0.0.90 | 2026-12-10 | `shift(x_shift=0.0, y_shift=0.0)`: either direction may be left out; `myraf shift` takes `--dx`/`--dy` (default 0, negative values such as `--dx -200` work) and refuses a shift with neither. |
 | v0.0.91 | 2026-12-10 | `FitsArray.align(reference=0)`: the reference is a position in the array (default the first image) or any `Fits`; when it is one of the images changed in place, all are aligned onto a copy taken before the batch. `myraf align --reference N|FILE` (default 0). |
+| v0.0.92 | 2026-12-10 | GUI image view controls: wheel zooms at the cursor, Ctrl+left or middle drag pans, Shift+wheel rotates (not Ctrl+wheel), right drag sets contrast; 90° rotate, flips, fit and reset in the viewer toolbar; view-only, linked in Compare and Play. |
+| v0.0.93 | 2026-12-10 | GUI image view: Shift is the one modifier for moving the view: Shift+left drag or wheel-press drag pans, Shift+wheel rotates (either wheel axis, for macOS); plain clicks add or remove picks; Ctrl not used. |
+| v0.0.94 | 2026-12-10 | GUI picking: a mode a form turns on; double-click adds a mark, click selects (multi-select by clicking more), Delete removes, drag moves selected marks, Ctrl+Z undoes; the form's list mirrors the marks (edit, Detect, Load/Save). Plain drag pans (Shift+drag dropped); Shift+wheel still rotates. |
+| v0.0.95 | 2026-12-10 | GUI context menus: at most two levels, all flat for now; every item also in the menu bar, a form or a key; no operations in context menus. Menus for the viewer (picking and not), file table, result table and MDI area. Right click opens the menu, right drag sets contrast. |
+| v0.0.96 | 2026-12-10 | GUI layout: tool panel, file table (keyword columns, Group by, filter, unsaved group), MDI area with Tile/Cascade/Tabs, menu bar, Ctrl+K palette, status bar; viewer modes Single, Play, Compare; `viewer.py` and `results.py` added, `display.py` dropped. Added open questions 78–81 (progress and Cancel hook, missing forms, generated `Ui_*` modules, phase 7 steps). |
+| v0.0.97 | 2026-12-10 | Open question 81 decided: phase 7 in six steps, one commit each (7a skeleton, 7b files and viewing, 7c header forms, 7d processing forms, 7e measurement forms, 7f tools). |
+| v0.0.98 | 2026-12-10 | Open question 80 decided: generated `Ui_*` modules are committed; a test regenerates them with `pyside6-uic` and fails on any difference. |
+| v0.0.99 | 2026-12-10 | Open question 79 decided: Detection, Astrometry and Import forms, tracking fields in Photometry; Detection's background opens as an unsaved image, its stars show as marks and can be sent to Photometry; parity table names the forms. |
+| v0.0.100 | 2026-12-10 | Open question 78 decided: `progress` accepts a reporter object (`start`, `advance`, `close`); `FitsArray(cancel=...)` takes an event that stops the batch as Ctrl+C does and raises `errors.Cancelled`. Done in `myraflib` before phase 7a. |

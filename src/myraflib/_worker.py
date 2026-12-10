@@ -23,8 +23,9 @@ then ``("done",)`` when the chunk is over.
 
 The parent side, :class:`Pool`, starts workers when a batch first needs them
 and keeps them for the rest of the session; :func:`run` splits a batch into one
-equal chunk per worker, draws a segmented progress bar, and stops every worker
-on Ctrl+C.
+equal chunk per worker, reports progress (a segmented bar on the terminal, or
+the caller's :class:`~myraflib.protocol.Progress`), and stops every worker on
+Ctrl+C or when the caller's cancel event is set.
 """
 
 from __future__ import annotations
@@ -41,9 +42,15 @@ import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any, Protocol
+
+from tqdm.auto import tqdm
 
 from myraflib import _pickling  # noqa: F401  (registers the pickling fixes on both sides of the pipe)
+from myraflib.errors import Cancelled
+
+if TYPE_CHECKING:
+    from myraflib.protocol import CancelEvent, Progress
 
 logger = logging.getLogger(__name__)
 
@@ -250,31 +257,75 @@ class SegmentedBar:
         self.stream.flush()
 
 
+class _Bar(Protocol):
+    """A started progress report: what :func:`open_progress` returns."""
+
+    def advance(self, segment: int) -> None: ...
+
+    def close(self) -> None: ...
+
+
+class _LineBar:
+    """The terminal bar for one segment (no workers): tqdm, cleared when done."""
+
+    def __init__(self, desc: str, total: int) -> None:
+        self._bar = tqdm(desc=desc, total=total, unit="image", leave=False)
+
+    def advance(self, segment: int) -> None:
+        self._bar.update(1)
+
+    def close(self) -> None:
+        self._bar.close()
+
+
+def open_progress(progress: bool | Progress, desc: str, sizes: Sequence[int]) -> _Bar | None:
+    """Start reporting one operation of ``sizes`` frames per segment; ``None`` when ``progress`` is off.
+
+    ``True`` draws on the terminal (tqdm for one segment, :class:`SegmentedBar`
+    for more); a :class:`~myraflib.protocol.Progress` is started and returned.
+    """
+    if progress is True:
+        return SegmentedBar(desc, sizes) if len(sizes) > 1 else _LineBar(desc, sum(sizes))
+    if not progress:
+        return None
+    progress.start(desc, list(sizes))
+    return progress
+
+
+def check_cancel(cancel: CancelEvent | None) -> None:
+    """Raise :class:`~myraflib.errors.Cancelled` when ``cancel`` is set."""
+    if cancel is not None and cancel.is_set():
+        raise Cancelled("cancelled: the frames that finished were kept")
+
+
 def run(method: str, frames: Sequence[Any], args: Sequence[Any], kwargs: dict[str, Any],
         extras: Sequence[dict[str, Any]], outputs: Sequence[tuple[Path, bool] | None], workers: int,
-        on_answer: Callable[[str, int, Any], Any], progress: bool = False,
-        on_cancel: Callable[[], None] | None = None, desc: str | None = None) -> list[Any]:
+        on_answer: Callable[[str, int, Any], Any], progress: bool | Progress = False,
+        on_cancel: Callable[[], None] | None = None, desc: str | None = None,
+        cancel: CancelEvent | None = None) -> list[Any]:
     """Run ``method`` on every frame across ``workers`` processes; return the results in frame order.
 
     ``outputs[i]`` is where the worker writes frame ``i``'s image result, or
     ``None`` to send it back as pixels. ``on_answer(kind, index, payload)``
     turns each answer into the result kept (it runs in this process, in the
-    order answers arrive). On Ctrl+C every worker is stopped, ``on_cancel``
-    runs, and ``KeyboardInterrupt`` is raised again; frames that finished
-    before stay where they were written. On an error every worker is stopped
+    order answers arrive). On Ctrl+C, or when ``cancel`` is set, every worker
+    is stopped, ``on_cancel`` runs, and ``KeyboardInterrupt`` is raised again
+    (``Cancelled`` for ``cancel``); frames that finished before stay where they
+    were written. On an error every worker is stopped
     and the first error is raised.
     """
     runs = chunks(len(frames), workers)
     processes = pool.get(len(runs))
     owner = {index: part for part, run_ in enumerate(runs) for index in run_}
-    bar = SegmentedBar(desc or method, [len(run_) for run_ in runs]) if progress else None
     results: list[Any] = [None] * len(frames)
+    bar = open_progress(progress, desc or method, [len(run_) for run_ in runs])
     try:
         for process, run_ in zip(processes, runs, strict=True):
             process.send({"method": method, "args": list(args), "kwargs": kwargs,
                           "frames": [(index, frames[index], extras[index], outputs[index]) for index in run_]})
         waiting = set(range(len(processes)))
         while waiting:
+            check_cancel(cancel)
             for part in list(waiting):
                 try:
                     answer = processes[part].answers.get(timeout=0.05)
@@ -295,7 +346,7 @@ def run(method: str, frames: Sequence[Any], args: Sequence[Any], kwargs: dict[st
                     results[index] = on_answer(kind, index, answer[2])
                     if bar is not None:
                         bar.advance(owner[index])
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, Cancelled):
         pool.stop()
         if on_cancel is not None:
             on_cancel()

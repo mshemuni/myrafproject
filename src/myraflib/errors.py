@@ -59,3 +59,7 @@ class DisplayError(MYRafError, RuntimeError):
 
 class ConfigError(MYRafError, ValueError):
     """A setting or an observatory cannot be read, set or removed."""
+
+
+class Cancelled(MYRafError, RuntimeError):
+    """A batch was stopped through its cancel event; the frames that finished were kept."""

@@ -1,4 +1,7 @@
-"""Phase 4c: worker processes, chunks, the segmented bar, errors, cancelling and the frozen-app safety net."""
+"""Phase 4c: worker processes, chunks, the segmented bar, errors, cancelling and the frozen-app safety net.
+
+Also the job control the GUI uses: progress reporters and the cancel event (question 78).
+"""
 
 import io
 import json
@@ -6,6 +9,7 @@ import logging
 import pickle
 import queue
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +20,7 @@ from astropy.io import fits
 from myraflib import _worker, temp
 from myraflib._worker import worker_count  # the real one: conftest patches the module's for other tests
 from myraflib.config import config
-from myraflib.errors import OverwriteError
+from myraflib.errors import Cancelled, OverwriteError
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray, _Output
 
@@ -330,3 +334,116 @@ def test_workers_change_images_in_place(files: list[Path], tmp_path: Path) -> No
     assert all(image is original for image, original in zip(in_memory, originals, strict=True))
     assert [image.data().shape for image in in_memory] == [(3, 4)] * 4
     assert [float(image.data()[0, 0]) for image in in_memory] == [0.0, 1.0, 2.0, 3.0]
+
+
+# ----- job control: progress reporters and the cancel event ------------------------------
+
+
+class _Reporter:
+    """A ``Progress`` that records its calls, and can set a cancel event after some frames."""
+
+    def __init__(self, cancel: threading.Event | None = None, after: int = 0) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self.cancel, self.after = cancel, after
+
+    def start(self, desc: str, sizes: list[int]) -> None:
+        self.calls.append(("start", desc, list(sizes)))
+
+    def advance(self, segment: int) -> None:
+        self.calls.append(("advance", segment))
+        if self.cancel is not None and len(self.advanced()) == self.after:
+            self.cancel.set()
+
+    def close(self) -> None:
+        self.calls.append(("close",))
+
+    def advanced(self) -> list[tuple[Any, ...]]:
+        return [call for call in self.calls if call[0] == "advance"]
+
+
+def test_open_progress_kinds() -> None:
+    assert _worker.open_progress(False, "op", [3]) is None
+    assert isinstance(_worker.open_progress(True, "op", [2, 2]), _worker.SegmentedBar)
+    line = _worker.open_progress(True, "op", [3])
+    assert isinstance(line, _worker._LineBar)
+    line.advance(0)
+    line.close()
+    reporter = _Reporter()
+    assert _worker.open_progress(reporter, "op", [2, 1]) is reporter
+    assert reporter.calls == [("start", "op", [2, 1])]
+
+
+def test_check_cancel() -> None:
+    _worker.check_cancel(None)
+    event = threading.Event()
+    _worker.check_cancel(event)
+    event.set()
+    with pytest.raises(Cancelled):
+        _worker.check_cancel(event)
+
+
+def test_reporter_without_workers(files: list[Path]) -> None:
+    reporter = _Reporter()
+    stats = FitsArray.from_paths(files, progress=reporter).imstat()
+    assert len(stats) == 5
+    assert reporter.calls[0] == ("start", "imstat", [5])
+    assert reporter.advanced() == [("advance", 0)] * 5
+    assert reporter.calls[-1] == ("close",)
+
+
+def test_reporter_with_workers(files: list[Path]) -> None:
+    reporter = _Reporter()
+    shifted = FitsArray.from_paths(files, workers=2, progress=reporter) + 1.0
+    assert len(shifted) == 5 and shifted.progress is reporter
+    start = reporter.calls[0]
+    assert start[0] == "start" and start[2] == [3, 2]
+    assert sorted(call[1] for call in reporter.advanced()) == [0, 0, 0, 1, 1]
+    assert reporter.calls[-1] == ("close",)
+
+
+def test_cancel_without_workers_keeps_finished(files: list[Path]) -> None:
+    cancel = threading.Event()
+    reporter = _Reporter(cancel, after=2)
+    images = FitsArray.from_paths(files, progress=reporter, cancel=cancel)
+    with pytest.raises(Cancelled):
+        images.imstat()
+    assert len(reporter.advanced()) == 2 and reporter.calls[-1] == ("close",)
+    cancel.clear()
+    assert images.cancel is cancel and (images + 1).cancel is cancel  # carried to new arrays
+
+
+def test_cancel_before_start(files: list[Path]) -> None:
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(Cancelled):
+        FitsArray.from_paths(files, cancel=cancel).imstat()
+
+
+def test_cancel_stops_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    stopped, cancelled, kept = [], [], []
+    cancel = threading.Event()
+    process = _FakeProcess(("value", 0, "first"))
+    monkeypatch.setattr(_worker.pool, "get", lambda count: [process])
+    monkeypatch.setattr(_worker.pool, "stop", lambda: stopped.append(True))
+
+    def answer(kind: str, index: int, payload: Any) -> Any:
+        kept.append(payload)
+        cancel.set()
+        return payload
+
+    reporter = _Reporter()
+    with pytest.raises(Cancelled):
+        _worker.run("imstat", ["a", "b"], [], {}, [{}, {}], [None, None], 1, answer,
+                    progress=reporter, on_cancel=lambda: cancelled.append(True), cancel=cancel)
+    assert kept == ["first"] and stopped and cancelled
+    assert reporter.calls[-1] == ("close",)
+
+
+def test_cancel_while_reading_planes(temp_folder: Path) -> None:
+    cancel = threading.Event()
+    reporter = _Reporter(cancel, after=2)
+    planes = ((np.zeros((2, 2)), fits.Header()) for _ in range(5))
+    with pytest.raises(Cancelled):
+        FitsArray._from_planes(planes, "cube", 5, 80, "from_cube", reporter, None, cancel)
+    assert reporter.calls[0] == ("start", "from_cube", [5])
+    assert len(reporter.advanced()) == 2 and reporter.calls[-1] == ("close",)
