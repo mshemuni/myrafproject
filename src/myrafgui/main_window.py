@@ -6,7 +6,7 @@ import logging
 from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -70,10 +70,15 @@ class MainWindow(QtWidgets.QMainWindow):
         window.resize(640, 860)  # tall enough for a square image under the info and buttons
         return viewer
 
-    def open_hedit(self, paths: Sequence[Path], headers: Any, name: str) -> HeditWindow:
-        """Open an Hedit window for ``paths`` (their ``headers`` already read)."""
-        editor = HeditWindow(self, paths, headers)
-        window = self.add_window(editor, f"Hedit — {name}")
+    def open_hedit(self) -> HeditWindow:
+        """Open the one Hedit window, or bring it to the front; it follows the file tree."""
+        for window in self.ui.mdi.subWindowList():
+            if isinstance(window.widget(), HeditWindow):
+                window.showNormal()
+                self.ui.mdi.setActiveSubWindow(window)
+                return cast(HeditWindow, window.widget())
+        editor = HeditWindow(self)
+        window = self.add_window(editor, "Hedit")
         window.resize(620, 620)
         return editor
 

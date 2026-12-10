@@ -26,10 +26,10 @@ from typing import TYPE_CHECKING, Any, cast
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui.groupby import GroupByDialog, Headers, read_header, read_headers, split
-from myrafgui.hedit import read_all
 from myrafgui.widgets import JobDialog
 
 if TYPE_CHECKING:
+    from myrafgui.hedit import HeditWindow
     from myrafgui.main_window import MainWindow
 
 logger = logging.getLogger(__name__)
@@ -82,6 +82,7 @@ class FileTree(QtCore.QObject):
     """Runs the tree widget of the main window's Files dock."""
 
     display_requested = QtCore.Signal(list, str, bool)  # paths, window title, in a new window
+    selection_changed = QtCore.Signal()  # the selection, the current row or the rows changed
 
     def __init__(self, tree: QtWidgets.QTreeWidget, window: MainWindow) -> None:
         super().__init__(window)
@@ -108,6 +109,10 @@ class FileTree(QtCore.QObject):
         tree.itemChanged.connect(self._renamed)
         tree.itemDoubleClicked.connect(self._double_clicked)
         tree.selectionModel().selectionChanged.connect(self._selection_changed)
+        tree.currentItemChanged.connect(lambda *args: self.selection_changed.emit())
+        model = tree.model()
+        model.rowsInserted.connect(lambda *args: self.selection_changed.emit())
+        model.rowsRemoved.connect(lambda *args: self.selection_changed.emit())
 
     def _action(self, text: str, shortcut: str, slot: Any) -> QtGui.QAction:
         action = QtGui.QAction(text, self.tree)
@@ -155,6 +160,10 @@ class FileTree(QtCore.QObject):
 
     def _selection_changed(self, selected: QtCore.QItemSelection, deselected: QtCore.QItemSelection) -> None:
         """Keep the selection to groups only, or to files of one group: the newest choice wins."""
+        self._keep_selection(selected)
+        self.selection_changed.emit()
+
+    def _keep_selection(self, selected: QtCore.QItemSelection) -> None:
         indexes = selected.indexes()
         if not indexes:
             return
@@ -272,39 +281,43 @@ class FileTree(QtCore.QObject):
 
         One file shows alone; several become frames. Display opens a new viewer.
         """
-        chosen = self._targets()
+        chosen = self.targets()
         if chosen is None:
             return False
-        group, paths = chosen
+        group, paths, _ = chosen
         title = paths[0].name if len(paths) == 1 else f"{self.name(group)} ({len(paths)} frames)"
         self.display_requested.emit(paths, title, True)
         return True
 
-    def _targets(self) -> tuple[QtWidgets.QTreeWidgetItem, list[Path]] | None:
-        """Return the selected files (or the selected group's files) and their group, or ``None``."""
+    def targets(self) -> tuple[QtWidgets.QTreeWidgetItem, list[Path], bool] | None:
+        """Return the chosen files: ``(group, paths, whole)``, or ``None`` when nothing is selected.
+
+        The selected files (``whole`` false), or else every file of the first
+        selected group (``whole`` true).
+        """
         files = self.selected_files()
         if files:
-            return cast(QtWidgets.QTreeWidgetItem, files[0].parent()), [Path(file.data(0, PATH)) for file in files]
+            group = cast(QtWidgets.QTreeWidgetItem, files[0].parent())
+            return group, [Path(file.data(0, PATH)) for file in files], False
         groups = self.selected_groups()
         if not groups or not groups[0].childCount():
             return None
-        return groups[0], self.paths(groups[0])
+        return groups[0], self.paths(groups[0]), True
 
-    def edit_header(self) -> JobDialog | None:
-        """Read the chosen files' headers (modal, with Cancel), then open an Hedit window for them."""
-        chosen = self._targets()
-        if chosen is None:
-            self.window.show_message("Select a group or files to edit")
+    def current_file(self) -> Path | None:
+        """Return the last clicked file (of a group: its first file), or ``None``."""
+        item = self.tree.currentItem()
+        if item is None:
             return None
-        group, paths = chosen
-        name = paths[0].name if len(paths) == 1 else f"{self.name(group)} ({len(paths)} files)"
-        dialog = JobDialog(self.window, self.window.jobs, "Edit header", f"Reading {len(paths)} header(s)…",
-                           len(paths))
-        dialog.run("Read headers", lambda progress, cancel: read_all(paths, progress, cancel),
-                   on_result=lambda headers: self.window.open_hedit(paths, headers, name),
-                   on_error=lambda exc: self.window.show_message(f"Edit header: {exc}", error=True),
-                   on_cancelled=lambda: self.window.show_message("Edit header cancelled"))
-        return dialog
+        if item.data(0, KIND) == GROUP:
+            if not item.childCount():
+                return None
+            item = item.child(0)
+        return Path(cast(QtWidgets.QTreeWidgetItem, item).data(0, PATH))
+
+    def edit_header(self) -> HeditWindow:
+        """Open the Hedit window (or bring it to the front); it follows the tree's selection."""
+        return self.window.open_hedit()
 
     def _double_clicked(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
         """Double-click on a file shows it in the active viewer (Shift: in a new one)."""

@@ -1,4 +1,4 @@
-"""Phase 7a: the Hedit window (a header table; Delete; Key, Value, Comment and Save), editing files in place."""
+"""Phase 7a: the Hedit window: one file's header, following the file tree; edits the chosen files in place."""
 
 import threading
 from pathlib import Path
@@ -15,7 +15,6 @@ from myrafgui import app, hedit  # noqa: E402
 from myrafgui.hedit import HeditWindow  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
-from myraflib.errors import Cancelled  # noqa: E402
 
 
 @pytest.fixture
@@ -54,7 +53,7 @@ def _open(window: MainWindow, qtbot: Any, frames: list[Path], monkeypatch: pytes
     dialog = window.import_files(frames)
     assert dialog is not None
     qtbot.waitUntil(lambda: dialog.result_ is not None, timeout=10000)
-    window.files.groups()[0].setSelected(True)
+    window.files.tree.setCurrentItem(window.files.groups()[0])  # selects the group, shows frame0
     monkeypatch.setattr(HeditWindow, "confirm", lambda editor, text: answer)
     window.files.hedit_action.trigger()
     qtbot.waitUntil(lambda: bool(window.ui.mdi.findChildren(HeditWindow)), timeout=10000)
@@ -74,21 +73,31 @@ def _column(editor: HeditWindow, column: int) -> dict[str, str]:
     return {table.item(row, 0).text(): table.item(row, column).text() for row in range(table.rowCount())}
 
 
-def test_table_lists_every_keyword(window: MainWindow, qtbot: Any, frames: list[Path],
-                                   monkeypatch: pytest.MonkeyPatch) -> None:
+def _click(window: MainWindow, qtbot: Any, editor: HeditWindow, *files: int) -> None:
+    """Select files of group 1 (the last one becomes the current, last clicked, file)."""
+    tree = window.files.tree
+    group = window.files.groups()[0]
+    tree.clearSelection()
+    for index in files:
+        tree.setCurrentItem(group.child(index), 0, QtCore.QItemSelectionModel.SelectionFlag.Select)
+    qtbot.waitUntil(lambda: editor.shown is not None and editor.shown.name == f"frame{files[-1]}.fits",
+                    timeout=5000)
+
+
+def test_shows_the_last_clicked_file(window: MainWindow, qtbot: Any, frames: list[Path],
+                                     monkeypatch: pytest.MonkeyPatch) -> None:
     editor = _open(window, qtbot, frames, monkeypatch)
-    assert window.ui.mdi.subWindowList()[-1].windowTitle() == "Hedit — Group 1 (4 files)"
+    assert window.ui.mdi.subWindowList()[-1].windowTitle() == "Hedit"
+    assert editor.shown == frames[0]  # the group's first file
     values = _column(editor, 1)
-    assert values["OBJECT"] == "M42" and values["FILTER"] == "(2 values)" and values["EXPTIME"] == "(2 values)"
-    assert "COMMENT" not in values and "HISTORY" not in values
-    table = editor.ui.table
-    tips = {table.item(row, 0).text(): table.item(row, 1).toolTip() for row in range(table.rowCount())}
-    assert tips["OBJECT"] == "in 2 of 4 files" and tips["FILTER"].startswith("differs")
-    if "BITPIX" in values:  # the pixel array's keywords: shown, not selectable
-        row = list(values).index("BITPIX")
-        assert not table.item(row, 0).flags() & QtCore.Qt.ItemFlag.ItemIsSelectable
-    assert editor.ui.summary.text().endswith("keywords · 4 file(s)")
-    assert not editor.ui.deleteButton.isEnabled() and not editor.ui.saveButton.isEnabled()
+    assert values["OBJECT"] == "M42" and values["FILTER"] == "V" and "COMMENT" not in values
+    assert editor.ui.summary.text() == "frame0.fits · applies to all 4 file(s) of Group 1"
+    assert "BITPIX" not in values and "NAXIS" not in values  # the pixel array's keywords are left out
+    _click(window, qtbot, editor, 1, 3)
+    assert _column(editor, 1)["FILTER"] == "R" and "OBJECT" not in _column(editor, 1)
+    assert editor.ui.summary.text() == "frame3.fits · applies to 2 file(s)"
+    assert window.files.edit_header() is editor  # one window: opening again brings it to the front
+    assert len(window.ui.mdi.findChildren(HeditWindow)) == 1
 
 
 def test_clicking_a_row_fills_the_boxes(window: MainWindow, qtbot: Any, frames: list[Path],
@@ -96,15 +105,13 @@ def test_clicking_a_row_fills_the_boxes(window: MainWindow, qtbot: Any, frames: 
     editor = _open(window, qtbot, frames, monkeypatch)
     editor.select("OBJECT")
     assert (editor.ui.key.text(), editor.ui.value.text()) == ("OBJECT", "M42")
-    editor.select("FILTER")
-    assert editor.ui.key.text() == "FILTER" and editor.ui.value.text() == ""  # values differ
     editor.select("OBJECT", "FILTER")  # several: the boxes stay
-    assert editor.selected_keys() == ["FILTER", "OBJECT"] or editor.selected_keys() == ["OBJECT", "FILTER"]
-    assert editor.ui.summary.text() == "2 selected · 4 file(s)" and editor.ui.deleteButton.isEnabled()
+    assert sorted(editor.selected_keys()) == ["FILTER", "OBJECT"] and editor.ui.deleteButton.isEnabled()
+    assert editor.ui.key.text() == "OBJECT"
 
 
-def test_save_writes_every_file(window: MainWindow, qtbot: Any, frames: list[Path],
-                                monkeypatch: pytest.MonkeyPatch) -> None:
+def test_add_update_the_group_or_the_selected_files(window: MainWindow, qtbot: Any, frames: list[Path],
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     editor = _open(window, qtbot, frames, monkeypatch)
     editor.ui.key.setText("gain")
     editor.ui.value.setText("1.5")
@@ -114,10 +121,26 @@ def test_save_writes_every_file(window: MainWindow, qtbot: Any, frames: list[Pat
         assert _header(path)["GAIN"] == 1.5 and _header(path).comments["GAIN"] == "e-/ADU"
     assert _column(editor, 1)["GAIN"] == "1.5" and editor.selected_keys() == ["GAIN"]
     assert _messages(window) == ""  # success says nothing: the table shows it
+    _click(window, qtbot, editor, 2)
+    editor.ui.key.setText("GAIN")
     editor.ui.value.setText("true")
     editor.ui.value.returnPressed.emit()  # Enter saves too
     qtbot.waitUntil(lambda: _column(editor, 1)["GAIN"] == "true", timeout=10000)
-    assert _header(frames[0])["GAIN"] is True
+    assert [_header(path)["GAIN"] for path in frames] == [1.5, 1.5, True, 1.5]
+
+
+def test_nothing_selected_is_refused(window: MainWindow, qtbot: Any, frames: list[Path],
+                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    editor = _open(window, qtbot, frames, monkeypatch)
+    window.files.tree.clearSelection()
+    qtbot.waitUntil(lambda: "select files or a group" in editor.ui.summary.text(), timeout=5000)
+    assert editor.shown == frames[0]  # still shows the last file
+    editor.ui.key.setText("GAIN")
+    editor.ui.value.setText("1")
+    assert editor.save() is None and "select files or a group in the tree" in _messages(window)
+    editor.select("FILTER")
+    assert editor.delete() is None
+    assert all("GAIN" not in _header(path) and "FILTER" in _header(path) for path in frames)
 
 
 def test_value_from_another_key(window: MainWindow, qtbot: Any, frames: list[Path],
@@ -127,12 +150,13 @@ def test_value_from_another_key(window: MainWindow, qtbot: Any, frames: list[Pat
     editor.ui.fromKey.setChecked(True)
     assert not editor.ui.source.isHidden() and editor.ui.value.isHidden()
     texts = [editor.ui.source.itemText(index) for index in range(editor.ui.source.count())]
-    assert "OBJECT = M42" in texts and "FILTER = (2 values)" in texts
-    editor.ui.source.setCurrentIndex(editor.ui.source.findData("FILTER"))
-    editor.ui.key.setText("BAND")
+    assert "OBJECT = M42" in texts and "FILTER = V" in texts
+    editor.ui.source.setCurrentIndex(editor.ui.source.findData("OBJECT"))
+    editor.ui.key.setText("TARGET")
     _run(editor, qtbot, editor.save)
-    assert [_header(path)["BAND"] for path in frames] == ["V", "R", "V", "R"]  # each file's own FILTER
-    assert editor.ui.source.currentData() == "FILTER"  # kept after the refresh
+    assert [_header(path)["TARGET"] for path in frames] == ["M42", "M42", None, None]  # missing: undefined
+    assert editor.ui.source.currentData() == "OBJECT"  # kept after the refresh
+    assert _messages(window) == ""
     editor.ui.source.clear()
     assert not editor.ui.saveButton.isEnabled() and editor.save() is None
     assert "Pick the key" in _messages(window)
@@ -140,23 +164,24 @@ def test_value_from_another_key(window: MainWindow, qtbot: Any, frames: list[Pat
     assert editor.ui.source.isHidden()
 
 
-def test_buttons_sit_below_the_boxes(window: MainWindow, qtbot: Any, frames: list[Path],
-                                     monkeypatch: pytest.MonkeyPatch) -> None:
+def test_layout_and_minimum_size(window: MainWindow, qtbot: Any, frames: list[Path],
+                                 monkeypatch: pytest.MonkeyPatch) -> None:
     editor = _open(window, qtbot, frames, monkeypatch)
     assert editor.ui.saveButton.text() == "Add/Update" and editor.ui.deleteButton.text() == "Delete"
     assert editor.ui.deleteButton.y() > editor.ui.comment.y() and editor.ui.saveButton.y() > editor.ui.comment.y()
-    sub = window.ui.mdi.subWindowList()[-1]
-    sub.resize(50, 50)  # cannot shrink below the minimum
+    window.ui.mdi.subWindowList()[-1].resize(50, 50)  # cannot shrink below the minimum
     assert editor.width() >= 480 and editor.height() >= 400
 
 
-def test_delete_removes_the_selected_keys(window: MainWindow, qtbot: Any, frames: list[Path],
-                                          monkeypatch: pytest.MonkeyPatch) -> None:
+def test_delete_follows_the_selection(window: MainWindow, qtbot: Any, frames: list[Path],
+                                      monkeypatch: pytest.MonkeyPatch) -> None:
     editor = _open(window, qtbot, frames, monkeypatch)
     assert editor.delete() is None and "Select the keys" in _messages(window)
+    _click(window, qtbot, editor, 0, 1)
     editor.select("OBJECT", "EXPTIME")
     _run(editor, qtbot, editor.delete)
-    assert all("OBJECT" not in _header(path) and "EXPTIME" not in _header(path) for path in frames)
+    assert ["OBJECT" in _header(path) or "EXPTIME" in _header(path) for path in frames] == [
+        False, False, True, True]
     assert "OBJECT" not in _column(editor, 1) and not editor.ui.deleteButton.isEnabled()
     assert "Delete" not in _messages(window)  # success says nothing
 
@@ -216,9 +241,8 @@ def test_cancel_stops_before_the_next_file(window: MainWindow, qtbot: Any, frame
     assert edited < 4 and "Add/Update GAIN: cancelled" in _messages(window)
 
 
-def test_job_errors_and_nothing_selected(window: MainWindow, qtbot: Any, frames: list[Path],
+def test_job_errors_and_unreadable_files(window: MainWindow, qtbot: Any, frames: list[Path],
                                          monkeypatch: pytest.MonkeyPatch) -> None:
-    assert window.files.edit_header() is None and "Select a group or files" in _messages(window)
     editor = _open(window, qtbot, frames, monkeypatch)
 
     def broken(*args: Any) -> Any:
@@ -229,34 +253,17 @@ def test_job_errors_and_nothing_selected(window: MainWindow, qtbot: Any, frames:
     editor.ui.value.setText("1")
     _run(editor, qtbot, editor.save)
     assert "Add/Update GAIN failed: disk gone" in _messages(window)
-
-
-def test_reading_headers_fails_or_is_cancelled(window: MainWindow, qtbot: Any, frames: list[Path],
-                                               monkeypatch: pytest.MonkeyPatch) -> None:
-    dialog = window.import_files(frames)
-    assert dialog is not None
-    qtbot.waitUntil(lambda: dialog.result_ is not None, timeout=10000)
-    group = window.files.groups()[0]
-    group.child(1).setSelected(True)
-    frames[1].unlink()
-    reading = window.files.edit_header()
-    assert reading is not None
-    qtbot.waitUntil(lambda: "Edit header:" in _messages(window), timeout=10000)
-    assert not window.ui.mdi.findChildren(HeditWindow)
-    cancel = threading.Event()
-    cancel.set()
-    with pytest.raises(Cancelled):
-        hedit.read_all(frames[:1], _Progress(), cancel)
+    frames[3].unlink()
+    _click(window, qtbot, editor, 3)
+    assert editor.ui.table.rowCount() == 0 and "Cannot read the header of frame3.fits" in _messages(window)
 
 
 def test_helpers(frames: list[Path]) -> None:
     assert hedit.show_value(True) == "true" and hedit.show_value(2.5) == "2.5"
-    listed = hedit.rows([{"A": (1, "one"), "B": (1, "")}, {"A": (1.0, ""), "B": (True, "b")}])
-    assert [(row.key, row.values, row.comment) for row in listed] == [("A", 2, "one"), ("B", 2, "b")]
-    assert listed[0].tip(3) == "in 2 of 3 files"
+    assert hedit.show_value(None) == "" and hedit.show_value(fits.card.UNDEFINED) == ""
     result = hedit.edit_files([frames[0], frames[0].with_name("gone.fits")], ["GAIN"], 1, None, False,
                               _Progress(), threading.Event())
-    assert result.headers[1] is None and len(result.failed) == 1 and result.headers[0]["GAIN"] == (1, "")
+    assert len(result.failed) == 1 and hedit.read_cards(frames[0])["GAIN"] == (1, "")
 
 
 class _Progress:
