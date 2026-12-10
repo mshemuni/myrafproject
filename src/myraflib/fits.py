@@ -506,6 +506,12 @@ class Fits:
             salgorithm=salgorithm, headers=headers, fwhm_gauss=fwhm_gauss, file=self._label,
         )
 
+    def _tracked_photometry(self, reference_xy: Any, reference_sources: Any, reference_wcs: Any,
+                            **options: Any) -> tuple[QTable | None, str]:
+        """Return this frame's photometry of the tracked stars, and how they were placed (for ``FitsArray``)."""
+        return _photometry.track_frame(self._loaded(), reference_xy, reference_sources, reference_wcs,
+                                       file=self._label, **options)
+
     # ----- astrometry ---------------------------------------------------
 
     def pixels_to_skys(self, xs: Any, ys: npt.ArrayLike | None = None) -> QTable:

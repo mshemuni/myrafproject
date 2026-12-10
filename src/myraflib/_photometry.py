@@ -543,3 +543,62 @@ def predict_positions(
         if not _inside(shape, x, y):
             flags[index] = FLAG_OFF_IMAGE
     return Prediction(np.asarray(xs), np.asarray(ys), how, flags)
+
+
+def source_positions(ccd: CCDData) -> FloatArray:
+    """Return the clean sources of ``ccd`` as ``(x, y)`` rows, brightest first (for matching)."""
+    from myraflib import _detection
+
+    try:
+        table = _detection.clean_sources(ccd)
+    except ValueError as exc:  # e.g. an image smaller than the background box
+        logger.info("no sources for matching: %s", exc)
+        return np.empty((0, 2))
+    return np.column_stack([np.asarray(table["x_centroid"], dtype=np.float64),
+                            np.asarray(table["y_centroid"], dtype=np.float64)]).reshape(-1, 2)
+
+
+def track_frame(
+    ccd: CCDData,
+    reference_xy: npt.ArrayLike,
+    reference_sources: npt.ArrayLike,
+    reference_wcs: WCS | None,
+    file: str = "",
+    **options: Any,
+) -> tuple[QTable | None, str]:
+    """Return the photometry of the tracked stars on one frame, and how they were placed.
+
+    The fallback chain: star match, else WCS (a star keeps its ``id`` only if
+    centring finds it; if centring finds none, the WCS is taken as wrong),
+    else an unmatched measurement at the reference positions (``id`` empty,
+    flagged "frame not matched"). ``how`` is ``"match"``, ``"wcs"``, ``"none"``,
+    or ``"skipped"`` (with no table) when centring fails for every star or
+    every star is off the image. ``options`` go to :func:`photometry`.
+    """
+    points = np.atleast_2d(np.asarray(reference_xy, dtype=np.float64))
+    count = len(points)
+    prediction = predict_positions(points, reference_sources, source_positions(ccd), ccd.shape, reference_wcs,
+                                   ccd.wcs)
+    how = prediction.how
+    ids: list[int | None] = list(range(1, count + 1)) if how != "none" else [None] * count
+    table = photometry(ccd, prediction.xs, prediction.ys, file=file, ids=ids, flags=prediction.flags, **options)
+    found = _found(table, count)
+    if how == "wcs" and not found.any():
+        logger.info("%s: centring found no star at the WCS positions; frame not matched", file or "frame")
+        how = "none"
+        flags = [FLAG_OFF_IMAGE if not _inside(ccd.shape, x, y) else FLAG_NOT_MATCHED for x, y in points]
+        table = photometry(ccd, points[:, 0], points[:, 1], file=file, ids=[None] * count, flags=flags, **options)
+        found = _found(table, count)
+    elif how == "wcs":
+        rows = np.repeat(~found, len(table) // count)
+        table["id"].mask = np.asarray(table["id"].mask) | rows
+    if not found.any():
+        logger.info("%s skipped: no star could be measured (all off the image or not centred)", file or "frame")
+        return None, "skipped"
+    return table, how
+
+
+def _found(table: QTable, count: int) -> npt.NDArray[np.bool_]:
+    """Return, per star, whether centring found it on the image (``cier`` 0 or 102, an edge box)."""
+    codes = np.asarray(table["cier"]).reshape(count, -1)[:, 0]
+    return np.isin(codes, (0, 102))

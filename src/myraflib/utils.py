@@ -65,6 +65,14 @@ class Checker:
             raise ValueError(f"{name} has {len(items)} items, expected {expected}")
 
     @staticmethod
+    def index(name: str, value: object, size: int) -> None:
+        """Raise ``TypeError`` unless ``value`` is an int, ``IndexError`` unless it is a position in ``size`` items."""
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+            raise TypeError(f"{name} must be a position (int), not {type(value).__name__}")
+        if not -size <= int(value) < size:
+            raise IndexError(f"{name}={value} is outside the {size} items")
+
+    @staticmethod
     def editable_keyword(key: str, storage_keywords: Sequence[str]) -> None:
         """Raise ``ValueError`` if ``key`` is empty or describes the stored array (``BITPIX``, ``NAXIS``, ...)."""
         if not key or not key.strip():

@@ -21,7 +21,7 @@ import numpy.typing as npt
 from astropy.table import QTable, vstack
 from tqdm.auto import tqdm
 
-from myraflib import _calibration, _header, _plotting, _readers, _timing, _worker, temp
+from myraflib import _calibration, _header, _photometry, _plotting, _readers, _timing, _worker, temp
 from myraflib.errors import FileFormatError
 from myraflib.fits import Fits
 from myraflib.utils import Checker
@@ -561,24 +561,80 @@ class FitsArray:
                               exclude_border)
 
     def photometry(
-        self, xs: Any, ys: npt.ArrayLike | None = None, apertures: float | Sequence[float] = 3.0, annulus: float = 10.0,
-        dannulus: float = 10.0, zmag: float = 25.0, itime: float | str = 1.0, epadu: float | str = 1.0,
-        readnoise: float = 0.0, calgorithm: str = "none", cbox: float = 5.0, salgorithm: str = "mode",
-        headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
+        self, xs: Any = None, ys: npt.ArrayLike | None = None, apertures: float | Sequence[float] = 3.0,
+        annulus: float = 10.0, dannulus: float = 10.0, zmag: float = 25.0, itime: float | str = 1.0,
+        epadu: float | str = 1.0, readnoise: float = 0.0, calgorithm: str | None = None, cbox: float = 5.0,
+        salgorithm: str = "mode", headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
+        track: bool = False, reference: int | Fits = 0,
     ) -> QTable:
-        """Return the photometry of the same positions on every image, one table (see ``Fits.photometry``).
+        """Return the photometry of every image, one table (see ``Fits.photometry``).
 
-        ``order`` is the image's position in this array, from 1. Sky positions
-        are placed on each image with its own WCS.
+        ``order`` is the image's position in this array, from 1.
+
+        Without ``track``, the same positions are measured on every image (sky
+        positions are placed with each image's own WCS); ``calgorithm``
+        defaults to ``"none"``, as in IRAF.
+
+        With ``track=True``, positions are given once, on ``reference`` (a
+        position in this array, or any ``Fits``); without ``xs``, the
+        reference's clean sources are tracked, ``id`` numbered from the
+        brightest. Every frame is matched against the reference and the
+        positions carried through that match, then centred (``calgorithm``
+        defaults to ``"centroid"``), so frames need not be aligned. A frame that
+        cannot be matched falls back to its WCS, then to an unmatched
+        measurement (``id`` empty, flagged "frame not matched"); a frame where
+        no star can be measured is skipped. ``table.meta["tracking"]`` says,
+        per image, ``"match"``, ``"wcs"``, ``"none"`` or ``"skipped"``.
         """
-        tables = self._each(
-            "photometry", xs, ys, apertures=apertures, annulus=annulus, dannulus=dannulus, zmag=zmag, itime=itime,
-            epadu=epadu, readnoise=readnoise, calgorithm=calgorithm, cbox=cbox, salgorithm=salgorithm,
-            headers=headers, fwhm_gauss=fwhm_gauss, parallel=True,
-        )
-        for order, table in enumerate(tables, start=1):
-            table["order"] = order
-        return _stack(tables)
+        options: dict[str, Any] = {
+            "apertures": apertures, "annulus": annulus, "dannulus": dannulus, "zmag": zmag, "itime": itime,
+            "epadu": epadu, "readnoise": readnoise, "cbox": cbox, "salgorithm": salgorithm, "headers": headers,
+            "fwhm_gauss": fwhm_gauss,
+        }
+        if not track:
+            if xs is None:
+                raise ValueError("give the positions to measure (xs), or track=True to track the reference's stars")
+            tables = self._each("photometry", xs, ys, calgorithm=calgorithm or "none", parallel=True, **options)
+            for order, table in enumerate(tables, start=1):
+                table["order"] = order
+            return _stack(tables)
+        return self._tracked(xs, ys, reference, calgorithm or "centroid", options)
+
+    def _tracked(self, xs: Any, ys: Any, reference: int | Fits, calgorithm: str,
+                 options: dict[str, Any]) -> QTable:
+        """Return the tracked photometry (see :meth:`photometry`)."""
+        if isinstance(reference, Fits):
+            chosen = reference
+        else:
+            Checker.index("reference", reference, len(self))
+            chosen = self._images[int(reference)]
+        was_loaded = chosen._is_loaded()
+        try:
+            ccd = chosen._loaded()
+            sources = _photometry.source_positions(ccd)
+            if xs is None:
+                if not len(sources):
+                    raise ValueError("the reference has no clean sources to track; give the positions (xs)")
+                points = sources
+            else:
+                points = np.column_stack(chosen._pixels(xs, ys))
+            wcs = ccd.wcs
+        finally:
+            if not was_loaded:
+                chosen._unload()
+        results = self._each("_tracked_photometry", points, sources, wcs, calgorithm=calgorithm,
+                             desc="photometry", parallel=True, **options)
+        tables, tracking = [], {}
+        for order, (image, (table, how)) in enumerate(zip(self._images, results, strict=True), start=1):
+            tracking[image.label] = how
+            if table is not None:
+                table["order"] = order
+                tables.append(table)
+        if not tables:
+            raise ValueError("no frame could be measured: every star was off the image or not centred")
+        stacked = _stack(tables)
+        stacked.meta["tracking"] = tracking
+        return stacked
 
     # ----- astrometry ---------------------------------------------------
 

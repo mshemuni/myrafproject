@@ -40,6 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
+from myraflib import _pickling  # noqa: F401  (registers the pickling fixes on both sides of the pipe)
+
 logger = logging.getLogger(__name__)
 
 _frozen_logged = False
@@ -143,6 +145,8 @@ class _Process:
                 self.answers.put(pickle.load(stream))
         except (EOFError, OSError, pickle.UnpicklingError):
             self.answers.put(("gone",))
+        except Exception as exc:  # an answer that cannot be rebuilt here; the rest of the stream is out of step
+            self.answers.put(("unreadable", None, exc))
 
     def send(self, task: dict[str, Any]) -> None:
         stream = self.process.stdin
@@ -275,6 +279,9 @@ def run(method: str, frames: Sequence[Any], args: Sequence[Any], kwargs: dict[st
                     waiting.discard(part)
                 elif kind == "gone":
                     raise RuntimeError("a MYRaf worker process stopped unexpectedly")
+                elif kind == "unreadable":
+                    raise RuntimeError(f"an answer from a MYRaf worker could not be read back: {answer[2]!r}"
+                                       ) from answer[2]
                 elif kind == "error":
                     raise answer[2]
                 else:

@@ -130,7 +130,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - `fwhm_gauss`, `fwhm_moment`, `fwhm_radial`: the star's FWHM three ways: 2-D Gaussian fit (photutils `fit_fwhm`), image moments (from the source catalogue), and the radial profile's half-maximum width (as IRAF's `imexam`). The Gaussian fit is slow (~1 ms per star), so it is off by default: `fwhm_gauss=True` in Python, `--fwhm-gauss` in the CLI, or a "Gaussian FWHM" checkbox in the GUI turns it on. When off, the `fwhm_gauss` column stays in the table but is empty (masked), so the columns never change. `fwhm_moment` and `fwhm_radial` are always computed.
   - `*keys`: header values the user asks for, each with the suffix `_hea` (e.g. `BITPIX_hea`, `FLUX_hea`), so they never clash with a column.
   - `table.meta`: MYRaf version and all photometry settings (`annulus`, `dannulus`, `zmag`, `salgorithm`, ...).
-- Tracking: `photometry(..., track=True, reference=...)`. Star positions are given once, on the reference frame. Every frame is matched against the reference (never the previous frame) with `_matching`, and the positions are carried through that transform, then refined by centering in `cbox`. Photometry runs on the original pixels, so frames may be shifted or rotated and need not be aligned first. If frames were already aligned, the known transform is reused.
+- Tracking: `photometry(..., track=True, reference=...)`. Star positions are given once, on the reference frame. Every frame is matched against the reference (never the previous frame) with `_matching`, and the positions are carried through that transform, then refined by centering in `cbox`. Photometry runs on the original pixels, so frames may be shifted or rotated and need not be aligned first. Frames already aligned are matched like any other (the match finds the identity); there is no special case.
   - A star off the image gets flux NaN and an "off image" flag.
   - A faint or clouded star is measured at its predicted position without recentering and flagged ("low SNR" / "centering failed").
   - A star that reappears keeps its `id`, because its position never depends on earlier frames.
@@ -140,6 +140,10 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
     2. WCS: if the frame is plate-solved, stars are placed by RA/Dec and keep their `id` only if centering finds them there; if not (wrong or stale WCS), go to 3.
     3. Unmatched measurement: photometry at the given positions with `cbox` centering. Flux and magnitudes are calculated, `id` is empty (masked in the `QTable`), and the row is flagged "frame not matched".
     4. Skip: if nothing can be measured (all positions off the image, or centering fails for every star), the frame is skipped and logged.
+  - API: `FitsArray.photometry(xs=None, ys=None, ..., calgorithm=None, track=False, reference=0)`. `reference` is a position in the array or any `Fits`; `xs` (pixels or sky positions) are on the reference. `calgorithm` defaults to `"centroid"` with tracking and `"none"` without (IRAF's default); an explicit `"none"` measures at the predicted positions.
+  - "Centring finds the star" means `cier` 0 (or 102, a box at the edge). In the WCS step, stars not found keep their row with `id` masked; if none is found, the frame goes to step 3.
+  - `table.meta["tracking"]` maps each image to `"match"`, `"wcs"`, `"none"` or `"skipped"`; skipped frames have no rows. If every frame is skipped, `photometry` raises.
+  - Each frame's work (finding its sources, matching, measuring) runs in the worker processes.
 - Use photutils 3 names from the start (`n_pixels`, `x_centroid`, ...), so there are no deprecation warnings.
 - `skys_to_pixels(skys=None, ra=None, dec=None)`: the parsing lives in `_astrometry.parse_coords`, which accepts SkyCoord, numbers in degrees and sexagesimal strings. Also fix its docstring and stop reporting a bad input as `Unsolvable`.
 
@@ -459,7 +463,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 73. ~~**`readnoise` and the photometry error**~~ Decided in v0.0.77 (issue #16): documented only. As in IRAF `phot` for stars, `readnoise` is recorded in `table.meta` and does not change `flux_error` or `mag_err`; IRAF uses it only for absorption features (`emission=no`). No opt-in CCD-equation term. See Photometry.
 
 ## Version
-The document is at **v0.0.81**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.82**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -544,3 +548,4 @@ The document is at **v0.0.81**. This is the version of this design document, not
 | v0.0.79 | 2026-12-09 | Phase 4b details: `save_to` on every image-making `FitsArray` method, images read for one operation dropped afterwards, `restore(session, batch=None)`, `temp.analyze()` columns, leftover detection by process start time, when `auto_clean` runs. |
 | v0.0.80 | 2026-12-09 | Phase 4c details: under budget, workers send image results back as pixels (paths only with `save_to` or over budget); workers kept for the session, one-image batches in process; which methods run in workers; errors and Ctrl+C stop every worker; a cancelled session is kept at exit when `temp.auto_clean` is off. |
 | v0.0.81 | 2026-12-10 | Phase 4d details: `from_video(path, start_time=None)` and `from_cube(path, hdu=None)`, the MP4/QuickTime creation date, frame names, `Fits.from_path` refusing cubes, both readers spilling over budget. |
+| v0.0.82 | 2026-12-10 | Phase 4e details: tracking API (`reference` as a position or a `Fits`, `calgorithm` default per mode), what "centring finds the star" means, `meta["tracking"]`, skipped frames; aligned frames get no special case. |

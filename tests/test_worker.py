@@ -223,6 +223,44 @@ def test_a_lost_worker_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
         _worker.run("imstat", ["a"], [], {}, [{}], [None], 1, lambda kind, index, payload: payload)
 
 
+def test_an_unreadable_answer_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_worker.pool, "get", lambda count: [_FakeProcess(("unreadable", None, ValueError("bad")))])
+    monkeypatch.setattr(_worker.pool, "stop", lambda: None)
+    with pytest.raises(RuntimeError, match="could not be read back: ValueError"):
+        _worker.run("imstat", ["a"], [], {}, [{}], [None], 1, lambda kind, index, payload: payload)
+
+
+def _refuse() -> None:
+    raise ValueError("cannot rebuild")
+
+
+class _Unbuildable:
+    def __reduce__(self) -> tuple[Any, tuple[()]]:
+        return _refuse, ()
+
+
+class _FakePopen:
+    def __init__(self, stdout: io.BytesIO) -> None:
+        self.stdout = stdout
+
+
+def test_the_reader_reports_an_answer_it_cannot_rebuild() -> None:
+    stream = io.BytesIO(pickle.dumps(("value", 0, _Unbuildable())))
+    process = _worker._Process(_FakePopen(stream))  # type: ignore[arg-type]
+    kind, _, error = process.answers.get(timeout=5)
+    assert kind == "unreadable" and isinstance(error, ValueError)
+
+
+def test_masked_times_survive_pickling() -> None:
+    from astropy.table import QTable
+    from astropy.time import Time
+
+    table = QTable({"datetime": Time(np.ma.masked_array([0.0, 2460000.5], mask=[True, False]), format="jd")})
+    back = pickle.loads(pickle.dumps(table))
+    assert list(back["datetime"].mask) == [True, False] and back["datetime"][1].jd == 2460000.5
+    assert len(back.copy()) == 2
+
+
 def test_cancelled_sessions_follow_auto_clean(temp_folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def interrupt(self: Fits, *args: object) -> Fits:
         raise KeyboardInterrupt
