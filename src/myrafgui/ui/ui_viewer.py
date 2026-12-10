@@ -1,0 +1,506 @@
+# -*- coding: utf-8 -*-
+
+################################################################################
+## Form generated from reading UI file 'viewer.ui'
+##
+## Created by: Qt User Interface Compiler version 6.12.1
+##
+## WARNING! All changes made in this file will be lost when recompiling UI file!
+################################################################################
+
+from PySide6.QtCore import (QCoreApplication, QDate, QDateTime, QLocale,
+    QMetaObject, QObject, QPoint, QRect,
+    QSize, QTime, QUrl, Qt)
+from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
+    QFont, QFontDatabase, QGradient, QIcon,
+    QImage, QKeySequence, QLinearGradient, QPainter,
+    QPalette, QPixmap, QRadialGradient, QTransform)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout,
+    QFrame, QHBoxLayout, QLabel, QSizePolicy,
+    QSlider, QSpacerItem, QSpinBox, QStackedWidget,
+    QToolButton, QVBoxLayout, QWidget)
+
+class Ui_Viewer(object):
+    def setupUi(self, Viewer):
+        if not Viewer.objectName():
+            Viewer.setObjectName(u"Viewer")
+        Viewer.resize(820, 720)
+        self.layout = QVBoxLayout(Viewer)
+        self.layout.setObjectName(u"layout")
+        self.topLayout = QHBoxLayout()
+        self.topLayout.setObjectName(u"topLayout")
+        self.topLayout.setContentsMargins(0, 0, 0, 0)
+        self.info = QFormLayout()
+        self.info.setObjectName(u"info")
+        self.fileValueLabel = QLabel(Viewer)
+        self.fileValueLabel.setObjectName(u"fileValueLabel")
+
+        self.info.setWidget(0, QFormLayout.ItemRole.LabelRole, self.fileValueLabel)
+
+        self.fileValue = QLabel(Viewer)
+        self.fileValue.setObjectName(u"fileValue")
+        self.fileValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        self.info.setWidget(0, QFormLayout.ItemRole.FieldRole, self.fileValue)
+
+        self.objectValueLabel = QLabel(Viewer)
+        self.objectValueLabel.setObjectName(u"objectValueLabel")
+
+        self.info.setWidget(1, QFormLayout.ItemRole.LabelRole, self.objectValueLabel)
+
+        self.objectValue = QLabel(Viewer)
+        self.objectValue.setObjectName(u"objectValue")
+        self.objectValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        self.info.setWidget(1, QFormLayout.ItemRole.FieldRole, self.objectValue)
+
+        self.valueValueLabel = QLabel(Viewer)
+        self.valueValueLabel.setObjectName(u"valueValueLabel")
+
+        self.info.setWidget(2, QFormLayout.ItemRole.LabelRole, self.valueValueLabel)
+
+        self.valueValue = QLabel(Viewer)
+        self.valueValue.setObjectName(u"valueValue")
+        self.valueValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        self.info.setWidget(2, QFormLayout.ItemRole.FieldRole, self.valueValue)
+
+        self.wcsValueLabel = QLabel(Viewer)
+        self.wcsValueLabel.setObjectName(u"wcsValueLabel")
+
+        self.info.setWidget(3, QFormLayout.ItemRole.LabelRole, self.wcsValueLabel)
+
+        self.wcsValue = QLabel(Viewer)
+        self.wcsValue.setObjectName(u"wcsValue")
+        self.wcsValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        self.info.setWidget(3, QFormLayout.ItemRole.FieldRole, self.wcsValue)
+
+        self.imageValueLabel = QLabel(Viewer)
+        self.imageValueLabel.setObjectName(u"imageValueLabel")
+
+        self.info.setWidget(4, QFormLayout.ItemRole.LabelRole, self.imageValueLabel)
+
+        self.imageValue = QLabel(Viewer)
+        self.imageValue.setObjectName(u"imageValue")
+        self.imageValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        self.info.setWidget(4, QFormLayout.ItemRole.FieldRole, self.imageValue)
+
+        self.viewValueLabel = QLabel(Viewer)
+        self.viewValueLabel.setObjectName(u"viewValueLabel")
+
+        self.info.setWidget(5, QFormLayout.ItemRole.LabelRole, self.viewValueLabel)
+
+        self.viewValue = QLabel(Viewer)
+        self.viewValue.setObjectName(u"viewValue")
+        self.viewValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        self.info.setWidget(5, QFormLayout.ItemRole.FieldRole, self.viewValue)
+
+
+        self.topLayout.addLayout(self.info)
+
+        self.topSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.topLayout.addItem(self.topSpacer)
+
+        self.pannerHost = QFrame(Viewer)
+        self.pannerHost.setObjectName(u"pannerHost")
+        self.pannerHost.setMinimumSize(QSize(170, 170))
+        self.pannerHost.setMaximumSize(QSize(170, 170))
+        self.pannerHost.setFrameShape(QFrame.Shape.StyledPanel)
+        self.pannerHostLayout = QVBoxLayout(self.pannerHost)
+        self.pannerHostLayout.setObjectName(u"pannerHostLayout")
+        self.pannerHostLayout.setContentsMargins(0, 0, 0, 0)
+
+        self.topLayout.addWidget(self.pannerHost)
+
+        self.magnifierHost = QFrame(Viewer)
+        self.magnifierHost.setObjectName(u"magnifierHost")
+        self.magnifierHost.setMinimumSize(QSize(170, 170))
+        self.magnifierHost.setMaximumSize(QSize(170, 170))
+        self.magnifierHost.setFrameShape(QFrame.Shape.StyledPanel)
+        self.magnifierHostLayout = QVBoxLayout(self.magnifierHost)
+        self.magnifierHostLayout.setObjectName(u"magnifierHostLayout")
+        self.magnifierHostLayout.setContentsMargins(0, 0, 0, 0)
+
+        self.topLayout.addWidget(self.magnifierHost)
+
+
+        self.layout.addLayout(self.topLayout)
+
+        self.groupLayout = QHBoxLayout()
+        self.groupLayout.setObjectName(u"groupLayout")
+        self.groupLayout.setContentsMargins(0, 0, 0, 0)
+        self.groupFrame = QToolButton(Viewer)
+        self.groupFrame.setObjectName(u"groupFrame")
+        self.groupFrame.setCheckable(True)
+
+        self.groupLayout.addWidget(self.groupFrame)
+
+        self.groupZoom = QToolButton(Viewer)
+        self.groupZoom.setObjectName(u"groupZoom")
+        self.groupZoom.setCheckable(True)
+
+        self.groupLayout.addWidget(self.groupZoom)
+
+        self.groupScale = QToolButton(Viewer)
+        self.groupScale.setObjectName(u"groupScale")
+        self.groupScale.setCheckable(True)
+
+        self.groupLayout.addWidget(self.groupScale)
+
+        self.groupColor = QToolButton(Viewer)
+        self.groupColor.setObjectName(u"groupColor")
+        self.groupColor.setCheckable(True)
+
+        self.groupLayout.addWidget(self.groupColor)
+
+        self.groupRegion = QToolButton(Viewer)
+        self.groupRegion.setObjectName(u"groupRegion")
+        self.groupRegion.setCheckable(True)
+
+        self.groupLayout.addWidget(self.groupRegion)
+
+        self.groupAnalysis = QToolButton(Viewer)
+        self.groupAnalysis.setObjectName(u"groupAnalysis")
+        self.groupAnalysis.setCheckable(True)
+
+        self.groupLayout.addWidget(self.groupAnalysis)
+
+        self.groupSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.groupLayout.addItem(self.groupSpacer)
+
+
+        self.layout.addLayout(self.groupLayout)
+
+        self.buttons = QStackedWidget(Viewer)
+        self.buttons.setObjectName(u"buttons")
+        self.framePage = QWidget()
+        self.framePage.setObjectName(u"framePage")
+        self.framePageLayout = QHBoxLayout(self.framePage)
+        self.framePageLayout.setObjectName(u"framePageLayout")
+        self.framePageLayout.setContentsMargins(0, 0, 0, 0)
+        self.first = QToolButton(self.framePage)
+        self.first.setObjectName(u"first")
+
+        self.framePageLayout.addWidget(self.first)
+
+        self.previous = QToolButton(self.framePage)
+        self.previous.setObjectName(u"previous")
+
+        self.framePageLayout.addWidget(self.previous)
+
+        self.play = QToolButton(self.framePage)
+        self.play.setObjectName(u"play")
+        self.play.setCheckable(True)
+
+        self.framePageLayout.addWidget(self.play)
+
+        self.next = QToolButton(self.framePage)
+        self.next.setObjectName(u"next")
+
+        self.framePageLayout.addWidget(self.next)
+
+        self.last = QToolButton(self.framePage)
+        self.last.setObjectName(u"last")
+
+        self.framePageLayout.addWidget(self.last)
+
+        self.frame = QSlider(self.framePage)
+        self.frame.setObjectName(u"frame")
+        self.frame.setOrientation(Qt.Orientation.Horizontal)
+
+        self.framePageLayout.addWidget(self.frame)
+
+        self.frameLabel = QLabel(self.framePage)
+        self.frameLabel.setObjectName(u"frameLabel")
+
+        self.framePageLayout.addWidget(self.frameLabel)
+
+        self.fps = QSpinBox(self.framePage)
+        self.fps.setObjectName(u"fps")
+        self.fps.setMinimum(1)
+        self.fps.setMaximum(60)
+
+        self.framePageLayout.addWidget(self.fps)
+
+        self.loop = QCheckBox(self.framePage)
+        self.loop.setObjectName(u"loop")
+        self.loop.setChecked(True)
+
+        self.framePageLayout.addWidget(self.loop)
+
+        self.buttons.addWidget(self.framePage)
+        self.zoomPage = QWidget()
+        self.zoomPage.setObjectName(u"zoomPage")
+        self.zoomPageLayout = QHBoxLayout(self.zoomPage)
+        self.zoomPageLayout.setObjectName(u"zoomPageLayout")
+        self.zoomPageLayout.setContentsMargins(0, 0, 0, 0)
+        self.fit = QToolButton(self.zoomPage)
+        self.fit.setObjectName(u"fit")
+
+        self.zoomPageLayout.addWidget(self.fit)
+
+        self.oneToOne = QToolButton(self.zoomPage)
+        self.oneToOne.setObjectName(u"oneToOne")
+
+        self.zoomPageLayout.addWidget(self.oneToOne)
+
+        self.zoomIn = QToolButton(self.zoomPage)
+        self.zoomIn.setObjectName(u"zoomIn")
+
+        self.zoomPageLayout.addWidget(self.zoomIn)
+
+        self.zoomOut = QToolButton(self.zoomPage)
+        self.zoomOut.setObjectName(u"zoomOut")
+
+        self.zoomPageLayout.addWidget(self.zoomOut)
+
+        self.rotate90 = QToolButton(self.zoomPage)
+        self.rotate90.setObjectName(u"rotate90")
+
+        self.zoomPageLayout.addWidget(self.rotate90)
+
+        self.flipX = QToolButton(self.zoomPage)
+        self.flipX.setObjectName(u"flipX")
+
+        self.zoomPageLayout.addWidget(self.flipX)
+
+        self.flipY = QToolButton(self.zoomPage)
+        self.flipY.setObjectName(u"flipY")
+
+        self.zoomPageLayout.addWidget(self.flipY)
+
+        self.reset = QToolButton(self.zoomPage)
+        self.reset.setObjectName(u"reset")
+
+        self.zoomPageLayout.addWidget(self.reset)
+
+        self.zoomSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.zoomPageLayout.addItem(self.zoomSpacer)
+
+        self.buttons.addWidget(self.zoomPage)
+        self.scalePage = QWidget()
+        self.scalePage.setObjectName(u"scalePage")
+        self.scalePageLayout = QHBoxLayout(self.scalePage)
+        self.scalePageLayout.setObjectName(u"scalePageLayout")
+        self.scalePageLayout.setContentsMargins(0, 0, 0, 0)
+        self.scaleButtons = QHBoxLayout()
+        self.scaleButtons.setObjectName(u"scaleButtons")
+        self.scaleButtons.setContentsMargins(0, 0, 0, 0)
+
+        self.scalePageLayout.addLayout(self.scaleButtons)
+
+        self.scaleSeparator = QLabel(self.scalePage)
+        self.scaleSeparator.setObjectName(u"scaleSeparator")
+
+        self.scalePageLayout.addWidget(self.scaleSeparator)
+
+        self.limitButtons = QHBoxLayout()
+        self.limitButtons.setObjectName(u"limitButtons")
+        self.limitButtons.setContentsMargins(0, 0, 0, 0)
+
+        self.scalePageLayout.addLayout(self.limitButtons)
+
+        self.perFrame = QCheckBox(self.scalePage)
+        self.perFrame.setObjectName(u"perFrame")
+        self.perFrame.setChecked(False)
+
+        self.scalePageLayout.addWidget(self.perFrame)
+
+        self.scaleSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.scalePageLayout.addItem(self.scaleSpacer)
+
+        self.buttons.addWidget(self.scalePage)
+        self.colorPage = QWidget()
+        self.colorPage.setObjectName(u"colorPage")
+        self.colorPageLayout = QHBoxLayout(self.colorPage)
+        self.colorPageLayout.setObjectName(u"colorPageLayout")
+        self.colorPageLayout.setContentsMargins(0, 0, 0, 0)
+        self.colorButtons = QHBoxLayout()
+        self.colorButtons.setObjectName(u"colorButtons")
+        self.colorButtons.setContentsMargins(0, 0, 0, 0)
+
+        self.colorPageLayout.addLayout(self.colorButtons)
+
+        self.colorMap = QComboBox(self.colorPage)
+        self.colorMap.setObjectName(u"colorMap")
+
+        self.colorPageLayout.addWidget(self.colorMap)
+
+        self.invert = QCheckBox(self.colorPage)
+        self.invert.setObjectName(u"invert")
+        self.invert.setChecked(False)
+
+        self.colorPageLayout.addWidget(self.invert)
+
+        self.colorSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.colorPageLayout.addItem(self.colorSpacer)
+
+        self.buttons.addWidget(self.colorPage)
+        self.regionPage = QWidget()
+        self.regionPage.setObjectName(u"regionPage")
+        self.regionPageLayout = QHBoxLayout(self.regionPage)
+        self.regionPageLayout.setObjectName(u"regionPageLayout")
+        self.regionPageLayout.setContentsMargins(0, 0, 0, 0)
+        self.regionNote = QLabel(self.regionPage)
+        self.regionNote.setObjectName(u"regionNote")
+
+        self.regionPageLayout.addWidget(self.regionNote)
+
+        self.buttons.addWidget(self.regionPage)
+        self.analysisPage = QWidget()
+        self.analysisPage.setObjectName(u"analysisPage")
+        self.analysisPageLayout = QHBoxLayout(self.analysisPage)
+        self.analysisPageLayout.setObjectName(u"analysisPageLayout")
+        self.analysisPageLayout.setContentsMargins(0, 0, 0, 0)
+        self.analysisNote = QLabel(self.analysisPage)
+        self.analysisNote.setObjectName(u"analysisNote")
+
+        self.analysisPageLayout.addWidget(self.analysisNote)
+
+        self.buttons.addWidget(self.analysisPage)
+
+        self.layout.addWidget(self.buttons)
+
+        self.canvasHost = QFrame(Viewer)
+        self.canvasHost.setObjectName(u"canvasHost")
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(1)
+        sizePolicy.setHeightForWidth(self.canvasHost.sizePolicy().hasHeightForWidth())
+        self.canvasHost.setSizePolicy(sizePolicy)
+        self.canvasHostLayout = QVBoxLayout(self.canvasHost)
+        self.canvasHostLayout.setObjectName(u"canvasHostLayout")
+        self.canvasHostLayout.setContentsMargins(0, 0, 0, 0)
+
+        self.layout.addWidget(self.canvasHost)
+
+        self.colorbarHost = QFrame(Viewer)
+        self.colorbarHost.setObjectName(u"colorbarHost")
+        self.colorbarHost.setMinimumSize(QSize(0, 40))
+        self.colorbarHost.setMaximumSize(QSize(16777215, 40))
+        self.colorbarHostLayout = QVBoxLayout(self.colorbarHost)
+        self.colorbarHostLayout.setObjectName(u"colorbarHostLayout")
+        self.colorbarHostLayout.setContentsMargins(0, 0, 0, 0)
+
+        self.layout.addWidget(self.colorbarHost)
+
+
+        self.retranslateUi(Viewer)
+
+        QMetaObject.connectSlotsByName(Viewer)
+    # setupUi
+
+    def retranslateUi(self, Viewer):
+        Viewer.setWindowTitle(QCoreApplication.translate("Viewer", u"Display", None))
+        self.fileValueLabel.setText(QCoreApplication.translate("Viewer", u"File", None))
+        self.objectValueLabel.setText(QCoreApplication.translate("Viewer", u"Object", None))
+        self.valueValueLabel.setText(QCoreApplication.translate("Viewer", u"Value", None))
+        self.wcsValueLabel.setText(QCoreApplication.translate("Viewer", u"WCS", None))
+        self.imageValueLabel.setText(QCoreApplication.translate("Viewer", u"Image", None))
+        self.viewValueLabel.setText(QCoreApplication.translate("Viewer", u"View", None))
+        self.groupFrame.setText(QCoreApplication.translate("Viewer", u"frame", None))
+#if QT_CONFIG(tooltip)
+        self.groupFrame.setToolTip(QCoreApplication.translate("Viewer", u"Show the frame buttons", None))
+#endif // QT_CONFIG(tooltip)
+        self.groupZoom.setText(QCoreApplication.translate("Viewer", u"zoom", None))
+#if QT_CONFIG(tooltip)
+        self.groupZoom.setToolTip(QCoreApplication.translate("Viewer", u"Show the zoom buttons", None))
+#endif // QT_CONFIG(tooltip)
+        self.groupScale.setText(QCoreApplication.translate("Viewer", u"scale", None))
+#if QT_CONFIG(tooltip)
+        self.groupScale.setToolTip(QCoreApplication.translate("Viewer", u"Show the scale buttons", None))
+#endif // QT_CONFIG(tooltip)
+        self.groupColor.setText(QCoreApplication.translate("Viewer", u"color", None))
+#if QT_CONFIG(tooltip)
+        self.groupColor.setToolTip(QCoreApplication.translate("Viewer", u"Show the color buttons", None))
+#endif // QT_CONFIG(tooltip)
+        self.groupRegion.setText(QCoreApplication.translate("Viewer", u"region", None))
+#if QT_CONFIG(tooltip)
+        self.groupRegion.setToolTip(QCoreApplication.translate("Viewer", u"Show the region buttons", None))
+#endif // QT_CONFIG(tooltip)
+        self.groupAnalysis.setText(QCoreApplication.translate("Viewer", u"analysis", None))
+#if QT_CONFIG(tooltip)
+        self.groupAnalysis.setToolTip(QCoreApplication.translate("Viewer", u"Show the analysis buttons", None))
+#endif // QT_CONFIG(tooltip)
+        self.first.setText(QCoreApplication.translate("Viewer", u"|\u25c0", None))
+#if QT_CONFIG(tooltip)
+        self.first.setToolTip(QCoreApplication.translate("Viewer", u"First frame (Ctrl+Left)", None))
+#endif // QT_CONFIG(tooltip)
+        self.previous.setText(QCoreApplication.translate("Viewer", u"\u25c0", None))
+#if QT_CONFIG(tooltip)
+        self.previous.setToolTip(QCoreApplication.translate("Viewer", u"Previous frame (Left)", None))
+#endif // QT_CONFIG(tooltip)
+        self.play.setText(QCoreApplication.translate("Viewer", u"\u25b6", None))
+#if QT_CONFIG(tooltip)
+        self.play.setToolTip(QCoreApplication.translate("Viewer", u"Play or pause (Space)", None))
+#endif // QT_CONFIG(tooltip)
+        self.next.setText(QCoreApplication.translate("Viewer", u"\u25b6|", None))
+#if QT_CONFIG(tooltip)
+        self.next.setToolTip(QCoreApplication.translate("Viewer", u"Next frame (Right)", None))
+#endif // QT_CONFIG(tooltip)
+        self.last.setText(QCoreApplication.translate("Viewer", u"\u25b6\u25b6|", None))
+#if QT_CONFIG(tooltip)
+        self.last.setToolTip(QCoreApplication.translate("Viewer", u"Last frame (Ctrl+Right)", None))
+#endif // QT_CONFIG(tooltip)
+        self.frameLabel.setText(QCoreApplication.translate("Viewer", u"1 / 1", None))
+        self.fps.setSuffix(QCoreApplication.translate("Viewer", u" fps", None))
+        self.loop.setText(QCoreApplication.translate("Viewer", u"Loop", None))
+#if QT_CONFIG(tooltip)
+        self.loop.setToolTip(QCoreApplication.translate("Viewer", u"Start again after the last frame", None))
+#endif // QT_CONFIG(tooltip)
+        self.fit.setText(QCoreApplication.translate("Viewer", u"fit", None))
+#if QT_CONFIG(tooltip)
+        self.fit.setToolTip(QCoreApplication.translate("Viewer", u"Fit the image to the window (Home)", None))
+#endif // QT_CONFIG(tooltip)
+        self.oneToOne.setText(QCoreApplication.translate("Viewer", u"1:1", None))
+#if QT_CONFIG(tooltip)
+        self.oneToOne.setToolTip(QCoreApplication.translate("Viewer", u"One image pixel per screen pixel", None))
+#endif // QT_CONFIG(tooltip)
+        self.zoomIn.setText(QCoreApplication.translate("Viewer", u"in", None))
+#if QT_CONFIG(tooltip)
+        self.zoomIn.setToolTip(QCoreApplication.translate("Viewer", u"Zoom in (x2)", None))
+#endif // QT_CONFIG(tooltip)
+        self.zoomOut.setText(QCoreApplication.translate("Viewer", u"out", None))
+#if QT_CONFIG(tooltip)
+        self.zoomOut.setToolTip(QCoreApplication.translate("Viewer", u"Zoom out (/2)", None))
+#endif // QT_CONFIG(tooltip)
+        self.rotate90.setText(QCoreApplication.translate("Viewer", u"\u21bb90", None))
+#if QT_CONFIG(tooltip)
+        self.rotate90.setToolTip(QCoreApplication.translate("Viewer", u"Rotate the view by 90\u00b0", None))
+#endif // QT_CONFIG(tooltip)
+        self.flipX.setText(QCoreApplication.translate("Viewer", u"flip x", None))
+#if QT_CONFIG(tooltip)
+        self.flipX.setToolTip(QCoreApplication.translate("Viewer", u"Flip the view left to right", None))
+#endif // QT_CONFIG(tooltip)
+        self.flipY.setText(QCoreApplication.translate("Viewer", u"flip y", None))
+#if QT_CONFIG(tooltip)
+        self.flipY.setToolTip(QCoreApplication.translate("Viewer", u"Flip the view top to bottom", None))
+#endif // QT_CONFIG(tooltip)
+        self.reset.setText(QCoreApplication.translate("Viewer", u"reset", None))
+#if QT_CONFIG(tooltip)
+        self.reset.setToolTip(QCoreApplication.translate("Viewer", u"Reset zoom, rotation and flips", None))
+#endif // QT_CONFIG(tooltip)
+        self.scaleSeparator.setText(QCoreApplication.translate("Viewer", u"\u2502", None))
+        self.perFrame.setText(QCoreApplication.translate("Viewer", u"per frame", None))
+#if QT_CONFIG(tooltip)
+        self.perFrame.setToolTip(QCoreApplication.translate("Viewer", u"Compute the limits on each frame; off: every frame uses the same limits", None))
+#endif // QT_CONFIG(tooltip)
+#if QT_CONFIG(tooltip)
+        self.colorMap.setToolTip(QCoreApplication.translate("Viewer", u"Every colour map", None))
+#endif // QT_CONFIG(tooltip)
+        self.invert.setText(QCoreApplication.translate("Viewer", u"invert", None))
+#if QT_CONFIG(tooltip)
+        self.invert.setToolTip(QCoreApplication.translate("Viewer", u"Invert the colour map", None))
+#endif // QT_CONFIG(tooltip)
+        self.regionNote.setText(QCoreApplication.translate("Viewer", u"Regions come with coordinate picking.", None))
+        self.analysisNote.setText(QCoreApplication.translate("Viewer", u"Analysis comes with photometry.", None))
+    # retranslateUi
+

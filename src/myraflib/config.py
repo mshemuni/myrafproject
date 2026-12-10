@@ -86,6 +86,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "min_share": 0.05,  # ... and MYRaf leftovers use at least this share of it
     },
     "log": {"level": "INFO"},
+    "gui": {
+        "theme": "one_dark_two",  # "system", "myraf" or a qt-themes name
+        "geometry": "",  # the main window's size and place (Qt, base64)
+        "state": "",  # its docks and toolbars (Qt, base64)
+    },
 }
 
 ALIASES = {"api_key": "edit.wcs.astrometry_apikey"}

@@ -51,10 +51,9 @@ def test_myraf_gui_without_gui_extra_prints_hint(
     assert app.INSTALL_HINT in capsys.readouterr().err
 
 
-def test_myraf_gui_with_gui_extra(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(app, "missing_modules", lambda: [])
-    assert myrafcli.main(["gui"]) == 1
-    assert app.NOT_BUILT in capsys.readouterr().err
+def test_myraf_gui_starts_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app, "main", lambda: 0)
+    assert myrafcli.main(["gui"]) == 0
 
 
 def test_missing_modules_lists_only_uninstalled(monkeypatch: pytest.MonkeyPatch) -> None:

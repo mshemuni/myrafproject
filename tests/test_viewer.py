@@ -1,0 +1,345 @@
+"""Phase 7a: the image viewer (ginga): colours, scales, limits, readout, frames and animation."""
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from astropy.io import fits
+
+pytest.importorskip("PySide6")
+from PySide6 import QtCore, QtWidgets  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
+from myrafgui import app, viewer  # noqa: E402
+from myrafgui.main_window import MainWindow  # noqa: E402
+from myrafgui.viewer import FrameCache, Viewer  # noqa: E402
+from myraflib.fits import Fits  # noqa: E402
+
+
+@pytest.fixture
+def frames(tmp_path: Path) -> list[Path]:
+    """Four 20x30 frames, each brighter than the one before."""
+    paths = []
+    for index in range(4):
+        path = tmp_path / f"frame{index}.fits"
+        data = np.arange(600, dtype=np.float32).reshape(20, 30) + 1000 * index
+        fits.PrimaryHDU(data).writeto(path)
+        paths.append(path)
+    return paths
+
+
+@pytest.fixture
+def solved(tmp_path: Path) -> Path:
+    path = tmp_path / "sample.fits"
+    Fits.sample().save(path)
+    return path
+
+
+def _viewer(qtbot: Any, paths: list[Path]) -> Viewer:
+    shown = Viewer(paths)
+    qtbot.addWidget(shown)
+    shown.resize(700, 500)
+    shown.show()
+    return shown
+
+
+# ----- one image ----------------------------------------------------------------------
+
+
+def test_one_image_opens_on_the_scale_buttons(qtbot: Any, solved: Path) -> None:
+    shown = _viewer(qtbot, [solved])
+    assert not shown.ui.groupFrame.isEnabled() and shown.ui.buttons.currentWidget() is shown.ui.scalePage
+    assert shown.ui.fileValue.text() == "sample.fits" and shown.ui.objectValue.text() == "data"
+    assert shown.limit_buttons["zscale"].isChecked() and shown.scale_buttons["linear"].isChecked()
+    assert shown.color_buttons["grey"].isChecked() and "asinh" in shown.scale_buttons
+    assert shown.ui.colorMap.count() > 100
+    shown.ui.groupColor.click()
+    assert shown.ui.buttons.currentWidget() is shown.ui.colorPage and shown.ui.groupColor.isChecked()
+    assert shown.ui.viewValue.text().startswith("Zoom ")  # no frame number for one file
+
+
+def test_info_panel(qtbot: Any, solved: Path, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, [solved])
+    info = shown.info(10, 20)
+    assert info["image"] == "x 10.0  y 20.0 (0-based)" and info["value"]
+    assert info["wcs"].startswith("α ") and "δ " in info["wcs"]  # sample.fits is plate solved
+    assert shown.info(-5, 3)["value"] == "" and shown.info(-5, 3)["wcs"] == ""  # outside the image
+    shown._motion(None, None, 1.0, 2.0)
+    assert shown.ui.imageValue.text().startswith("x 1.0  y 2.0") and shown.ui.wcsValue.text()
+    plain = _viewer(qtbot, frames[:1])
+    assert plain.info(3, 2) == {"image": "x 3.0  y 2.0 (0-based)", "value": "63", "wcs": ""}  # no WCS
+    assert plain.info(3.4, 1.6)["value"] == "63"  # the nearest pixel centre
+    assert plain.ui.objectValue.text() == ""
+
+
+def test_panner_and_magnifier(qtbot: Any, solved: Path) -> None:
+    shown = _viewer(qtbot, [solved])
+    qtbot.waitUntil(lambda: shown.panner.get_scale() < 1, timeout=5000)  # fitted: the whole image
+    assert shown._pan_box is not None
+    shown.ui.groupZoom.click()
+    shown.ui.zoomIn.click()
+    assert shown.ui.viewValue.text().startswith("Zoom ")
+    shown._motion(None, None, 50.0, 60.0)
+    assert shown.magnifier.get_pan() == (50.0, 60.0)
+    assert shown.magnifier.get_scale() == pytest.approx(shown.canvas.get_scale() * viewer.PANEL_ZOOM)
+    shown.ui.zoomOut.click()
+    shown.set_color_map("heat")
+    assert shown.panner.get_rgbmap().get_cmap().name == "heat"  # shared with the main view
+    assert shown.colorbar.get_rgbmap().get_cmap().name == "heat"
+    widget = shown.panner.get_widget()
+    target = widget.rect().center()
+    x, y = shown.panner.get_data_xy(target.x() * widget.devicePixelRatioF(),
+                                    target.y() * widget.devicePixelRatioF())
+    qtbot.mouseClick(widget, QtCore.Qt.MouseButton.LeftButton, pos=target)
+    assert shown.canvas.get_pan() == pytest.approx((x, y))
+    qtbot.mouseClick(widget, QtCore.Qt.MouseButton.RightButton, pos=QtCore.QPoint(2, 2))
+    assert shown.canvas.get_pan() == pytest.approx((x, y))  # only the left button pans
+
+
+def test_colours_scales_limits_and_view(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames[:1])
+    shown.color_buttons["he"].click()
+    assert shown.canvas.get_settings().get("color_map") == "ds9_he"
+    shown.ui.colorMap.textActivated.emit("heat")
+    assert shown.canvas.get_settings().get("color_map") == "heat" and shown.color_buttons["heat"].isChecked()
+    shown.ui.invert.setChecked(True)
+    assert shown.canvas.get_settings().get("color_map_invert") is True
+    shown.scale_buttons["log"].click()
+    assert shown.canvas.get_settings().get("color_algorithm") == "log" and shown.scale_buttons["log"].isChecked()
+    shown.limit_buttons["minmax"].click()
+    assert shown.levels() == (0.0, 599.0) and not shown.limit_buttons["zscale"].isChecked()
+    for name in viewer.LIMITS:
+        shown.set_limits(name)
+    shown.ui.rotate90.click()
+    assert shown.canvas.get_rotation() == 90
+    shown.ui.flipX.click()
+    shown.ui.flipY.click()
+    assert shown.canvas.get_transforms()[:2] == (True, True)
+    shown.ui.oneToOne.click()
+    assert shown.canvas.get_scale() == pytest.approx(1.0)
+    shown.ui.reset.click()
+    assert shown.canvas.get_rotation() == 0 and shown.canvas.get_transforms() == (False, False, False)
+    shown.ui.fit.click()
+
+
+def test_shift_wheel_rotates(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames[:1])
+
+    class Wheel:
+        def __init__(self, direction: float) -> None:
+            self.direction = direction
+
+    shown._scroll_rotate(shown.canvas, Wheel(0.0))
+    assert shown.canvas.get_rotation() == pytest.approx(5.0)
+    shown._scroll_rotate(shown.canvas, Wheel(180.0))
+    shown._scroll_rotate(shown.canvas, Wheel(180.0))
+    assert shown.canvas.get_rotation() == pytest.approx(355.0)
+    events = {(key[1], key[2]): value.name for key, value in shown.canvas.get_bindmap().eventmap.items()
+              if key[0] is None}
+    assert events[(frozenset(), "ms_left")] == "pan" and events[(frozenset(), "ms_middle")] == "pan"
+    assert events[(frozenset(), "ms_right")] == "contrast"
+    assert events[(frozenset(), "sc_scroll")] == "zoom_origin"
+    assert events[(frozenset({"shift"}), "sc_scroll")] == "myraf_rotate"
+
+
+def test_unreadable_and_empty(qtbot: Any, tmp_path: Path) -> None:
+    missing = tmp_path / "gone.fits"
+    shown = _viewer(qtbot, [missing])
+    assert "cannot be read" in shown.ui.fileValue.text() and shown.frame is None
+    assert shown.info(1, 1) == {"image": "x 1.0  y 1.0 (0-based)", "value": "", "wcs": ""}
+    shown._update_panels()  # no image: nothing to do
+    shown._magnify(1, 1)
+    with pytest.raises(ValueError):
+        shown.set_frames([])
+
+
+def test_celestial_wcs() -> None:
+    assert viewer.celestial_wcs(fits.Header({"NAXIS": 2})) is None
+    assert viewer.celestial_wcs(Fits.sample().pure_header()) is not None
+    assert viewer.celestial_wcs(fits.Header({"CTYPE1": "nonsense", "NAXIS": "x"})) is None
+
+
+# ----- frames and animation -----------------------------------------------------------
+
+
+def test_frames_step_and_loop(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames)
+    assert shown.ui.buttons.currentWidget() is shown.ui.framePage and shown.ui.frameLabel.text() == "1 / 4"
+    shown.ui.next.click()
+    assert shown.index == 1 and shown.ui.fileValue.text() == "frame1.fits" and shown.ui.frame.value() == 1
+    assert shown.ui.viewValue.text().startswith("Frame 2/4  Zoom ")
+    shown.ui.last.click()
+    assert shown.ui.frameLabel.text() == "4 / 4"
+    shown.ui.next.click()  # Loop is on: back to the first
+    assert shown.index == 0
+    shown.ui.previous.click()
+    assert shown.index == 3
+    shown.ui.loop.setChecked(False)
+    shown.ui.next.click()
+    assert shown.index == 3
+    shown.ui.first.click()
+    shown.ui.frame.setValue(2)
+    assert shown.index == 2
+
+
+def test_limits_stay_unless_per_frame(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames)
+    shown.set_limits("minmax")
+    first = shown.levels()
+    shown.step(1)
+    assert shown.levels() == first  # the same limits: frame 2 looks brighter
+    shown.ui.perFrame.setChecked(True)
+    shown.step(1)
+    assert shown.levels() == (2000.0, 2599.0)
+    shown.ui.perFrame.setChecked(False)
+
+
+def test_play_and_pause(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames)
+    shown.ui.fps.setValue(50)
+    shown.ui.play.click()
+    assert shown.timer.isActive() and shown.timer.interval() == 20 and shown.ui.play.text() == "⏸"
+    shown.ui.fps.setValue(25)
+    assert shown.timer.interval() == 40
+    qtbot.waitUntil(lambda: shown.index == 3, timeout=5000)
+    assert shown.panner.get_image() is not shown.image  # not redrawn while playing
+    shown._motion(None, None, 1.0, 1.0)
+    shown.ui.play.click()
+    assert shown.panner.get_image() is shown.image  # caught up on stop
+    assert not shown.timer.isActive() and shown.ui.play.text() == "▶"
+    shown.ui.loop.setChecked(False)
+    shown.ui.play.click()
+    qtbot.waitUntil(lambda: not shown.timer.isActive(), timeout=5000)  # stops at the last frame
+    assert shown.index == 3
+    one = _viewer(qtbot, frames[:1])
+    one.set_playing(True)
+    assert not one.timer.isActive()
+
+
+def test_keys(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames)
+    shown.activateWindow()
+    shown.ui.frame.setFocus()
+    shortcuts = {item.key().toString(): item for item in shown.findChildren(type(_shortcut(shown)))}
+    shortcuts["Right"].activated.emit()
+    assert shown.index == 1
+    shortcuts["Ctrl+Right"].activated.emit()
+    assert shown.index == 3
+    shortcuts["Ctrl+Left"].activated.emit()
+    shortcuts["Left"].activated.emit()
+    assert shown.index == 3
+    shortcuts["Space"].activated.emit()
+    assert shown.timer.isActive()
+    shortcuts["Space"].activated.emit()
+    shortcuts["Home"].activated.emit()
+
+
+def _shortcut(widget: QtWidgets.QWidget) -> Any:
+    from PySide6 import QtGui
+
+    return QtGui.QShortcut(widget)
+
+
+def test_frame_cache(frames: list[Path]) -> None:
+    cache = FrameCache(keep=2)
+    cache.read_ahead(frames[:3])
+    assert cache.get(frames[0]).data[0, 1] == 1.0
+    cache.get(frames[1])
+    cache.get(frames[2])
+    assert not cache.cached(frames[0]) and cache.cached(frames[2])  # only the last two are kept
+    assert cache.get(frames[2]) is cache.get(frames[2])
+    cache.close()
+
+
+def test_closing_stops_playing(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames)
+    shown.set_playing(True)
+    shown.close()
+    assert not shown.timer.isActive()
+
+
+# ----- from the file tree ---------------------------------------------------------------
+
+
+@pytest.fixture
+def window(qtbot: Any) -> MainWindow:
+    main = app.create_window()
+    qtbot.addWidget(main)
+    main.show()
+    return main
+
+
+def _imported(window: MainWindow, qtbot: Any, paths: list[Path]) -> Any:
+    dialog = window.import_files(paths)
+    assert dialog is not None
+    qtbot.waitUntil(lambda: dialog.result_ is not None, timeout=10000)
+    return window.files.groups()[-1]
+
+
+def _viewers(window: MainWindow) -> list[Viewer]:
+    return [sub.widget() for sub in window.ui.mdi.subWindowList() if isinstance(sub.widget(), Viewer)]
+
+
+def test_display_selected_files_as_frames(window: MainWindow, qtbot: Any, frames: list[Path]) -> None:
+    group = _imported(window, qtbot, frames)
+    assert not window.files.display()  # nothing selected
+    group.child(1).setSelected(True)
+    group.child(3).setSelected(True)
+    window.files.display_action.trigger()
+    (shown,) = _viewers(window)
+    assert shown.paths == [frames[1], frames[3]]
+    assert window.ui.mdi.subWindowList()[0].windowTitle() == "Group 1 (2 frames)"
+    window.ui.fileTree.clearSelection()
+    group.setSelected(True)
+    window.files.display()
+    assert len(_viewers(window)) == 2 and _viewers(window)[1].paths == frames
+    window.ui.fileTree.clearSelection()
+    group.child(0).setSelected(True)
+    window.files.display()
+    assert window.ui.mdi.subWindowList()[2].windowTitle() == "frame0.fits"
+
+
+def test_double_click_reuses_the_active_viewer(window: MainWindow, qtbot: Any, frames: list[Path],
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    group = _imported(window, qtbot, frames)
+    window.ui.fileTree.itemDoubleClicked.emit(group, 0)  # a group: nothing to show
+    assert _viewers(window) == []
+    window.ui.fileTree.itemDoubleClicked.emit(group.child(0), 0)
+    window.ui.mdi.setActiveSubWindow(window.ui.mdi.subWindowList()[0])
+    window.ui.fileTree.itemDoubleClicked.emit(group.child(2), 0)
+    (shown,) = _viewers(window)
+    assert shown.paths == [frames[2]] and window.ui.mdi.subWindowList()[0].windowTitle() == "frame2.fits"
+    monkeypatch.setattr(QtWidgets.QApplication, "keyboardModifiers",
+                        staticmethod(lambda: QtCore.Qt.KeyboardModifier.ShiftModifier))
+    window.ui.fileTree.itemDoubleClicked.emit(group.child(3), 0)
+    assert len(_viewers(window)) == 2
+
+
+def test_mouse_zooms_pans_and_sets_contrast(qtbot: Any, solved: Path) -> None:
+    """Through ginga's own event handling, as a real mouse would (its features start switched off)."""
+    shown = _viewer(qtbot, [solved])
+    qtbot.waitUntil(lambda: shown.panner.get_scale() < 1, timeout=5000)  # ginga has laid out its views
+    bindmap = shown.canvas.get_bindmap()
+    scale = shown.canvas.get_scale()
+    bindmap.window_scroll(shown.canvas, 0.0, 15.0, 100.0, 120.0)  # wheel up at (100, 120)
+    assert shown.canvas.get_scale() > scale
+    bindmap.window_scroll(shown.canvas, 180.0, 15.0, 100.0, 120.0)
+    assert shown.canvas.get_scale() == pytest.approx(scale)
+    widget = shown.canvas.get_widget()
+    centre = widget.rect().center()
+    for button in (QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.MouseButton.MiddleButton):
+        qtbot.wait(300)  # ginga redraws after a delay; and no double-click
+        pan = shown.canvas.get_pan()
+        QTest.mousePress(widget, button, pos=centre)
+        QTest.mouseMove(widget, centre + QtCore.QPoint(60, 40))
+        QTest.mouseRelease(widget, button, pos=centre + QtCore.QPoint(60, 40))
+        assert shown.canvas.get_pan() != pan
+    settings = shown.canvas.get_settings()
+    qtbot.wait(300)
+    QTest.mousePress(widget, QtCore.Qt.MouseButton.RightButton, pos=centre)
+    QTest.mouseMove(widget, centre + QtCore.QPoint(80, -50))
+    QTest.mouseRelease(widget, QtCore.Qt.MouseButton.RightButton, pos=centre + QtCore.QPoint(80, -50))
+    assert (settings.get("contrast"), settings.get("brightness")) != (0.5, 0.5)  # DS9-like: not the limits
+    shown.reset_view()
+    assert (settings.get("contrast"), settings.get("brightness")) == (0.5, 0.5)

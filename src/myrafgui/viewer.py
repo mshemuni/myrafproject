@@ -1,0 +1,521 @@
+"""The image viewer (ginga), laid out like DS9 (close, not exact).
+
+From top to bottom: an info panel (file, object, value, WCS, image position,
+frame/zoom/angle) with a panner and a magnifier beside it; a button bar in two
+rows (the first picks a group: frame, zoom, scale, color, region, analysis;
+the second shows its buttons); the image; a colour bar with the limits.
+
+- Mouse: the wheel zooms at the cursor; left or wheel-press drag pans;
+  Shift+wheel rotates; right drag sets contrast. These change only the view.
+- Info: 0-based ``x``, ``y``, the pixel value, and α/δ when the image has
+  a celestial WCS. Dragging in the panner pans.
+- Several files make frames: play/pause, step, slider, fps and loop. Every
+  frame uses the same limits (taken when they are set) unless "Per-frame
+  limits" is ticked. Frames are read when first shown and the next few are
+  read ahead in the background; only the last few stay in memory. While
+  playing, the panner and magnifier are not redrawn.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import typing
+from collections import OrderedDict
+from collections.abc import Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+from astropy import units as u
+from astropy.io import fits
+from astropy.wcs import WCS
+from ginga import ColorDist, cmap
+from ginga.AstroImage import AstroImage
+from ginga.canvas.CanvasObject import get_canvas_types
+from ginga.qtw.ImageViewQt import CanvasView
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from myrafgui.ui.ui_viewer import Ui_Viewer
+from myraflib.config import config
+from myraflib.fits import Fits
+
+logger = logging.getLogger(__name__)
+
+KEEP = 12  # frames kept in memory
+READ_AHEAD = 3  # frames read ahead while playing or stepping
+
+PANEL_ZOOM = 4  # the magnifier's zoom over the image's
+COLOR_BUTTONS = {"grey": "gray", "a": "ds9_a", "b": "ds9_b", "bb": "ds9_bb", "he": "ds9_he", "i8": "ds9_i8",
+                 "cool": "ds9_cool", "heat": "heat", "hsv": "hsv", "rainbow": "rainbow", "viridis": "viridis"}
+SHARED = ["transforms", "rotation", "cutlevels", "rgbmap"]
+
+LIMITS: dict[str, tuple[str, dict[str, Any]]] = {
+    "zscale": ("zscale", {}),
+    "minmax": ("minmax", {}),
+    "99.5%": ("histogram", {"pct": 0.995}),
+    "99%": ("histogram", {"pct": 0.99}),
+    "95%": ("histogram", {"pct": 0.95}),
+}
+
+
+@dataclass
+class Frame:
+    """One image as shown: its pixels, its celestial WCS (``None`` without one) and its OBJECT."""
+
+    path: Path
+    data: npt.NDArray[Any]
+    wcs: WCS | None
+    object: str = ""
+
+
+def load_frame(path: Path) -> Frame:
+    """Read a file's pixels, WCS and OBJECT for display."""
+    image = Fits.from_path(path)
+    data = np.asarray(image.data())
+    header = image.pure_header()
+    return Frame(path, data, celestial_wcs(header), str(header.get("OBJECT", "")).strip())
+
+
+def celestial_wcs(header: fits.Header) -> WCS | None:
+    """Return the header's celestial WCS, or ``None`` when it has none."""
+    try:
+        wcs = WCS(header, naxis=2)
+    except Exception:
+        return None
+    return wcs if wcs.has_celestial else None
+
+
+class FrameCache:
+    """Frames by path: read on demand, read ahead on a background thread, the last ``keep`` kept."""
+
+    def __init__(self, keep: int = KEEP) -> None:
+        self.keep = keep
+        self._frames: OrderedDict[Path, Frame] = OrderedDict()
+        self._pending: dict[Path, Future[Frame]] = {}
+        self._lock = threading.Lock()
+        self._reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="myraf-frames")
+
+    def get(self, path: Path) -> Frame:
+        """Return the frame of ``path``, waiting for a read already under way, or reading it now."""
+        with self._lock:
+            if path in self._frames:
+                self._frames.move_to_end(path)
+                return self._frames[path]
+            future = self._pending.pop(path, None)
+        frame = future.result() if future is not None else load_frame(path)
+        self._store(frame)
+        return frame
+
+    def read_ahead(self, paths: Sequence[Path]) -> None:
+        """Start reading ``paths`` that are neither kept nor already being read."""
+        with self._lock:
+            for path in paths:
+                if path not in self._frames and path not in self._pending:
+                    self._pending[path] = self._reader.submit(load_frame, path)
+
+    def cached(self, path: Path) -> bool:
+        """Return whether ``path`` is kept in memory."""
+        with self._lock:
+            return path in self._frames
+
+    def _store(self, frame: Frame) -> None:
+        with self._lock:
+            self._frames[frame.path] = frame
+            self._frames.move_to_end(frame.path)
+            while len(self._frames) > self.keep:
+                self._frames.popitem(last=False)
+
+    def close(self) -> None:
+        """Stop reading ahead and forget every frame."""
+        self._reader.shutdown(wait=False, cancel_futures=True)
+        with self._lock:
+            self._frames.clear()
+            self._pending.clear()
+
+
+def format_sky(wcs: WCS, x: float, y: float) -> str:
+    """Return ``α hh:mm:ss.ss  δ ±dd:mm:ss.s`` for the 0-based pixel ``(x, y)``."""
+    sky = wcs.pixel_to_world(x, y)
+    ra = sky.ra.to_string(unit=u.hourangle, sep=":", precision=2, pad=True)
+    dec = sky.dec.to_string(unit=u.deg, sep=":", precision=1, pad=True, alwayssign=True)
+    return f"α {ra}  δ {dec}"
+
+
+def _quiet_logger() -> logging.Logger:
+    """Ginga's logger: it reports harmless layout noise (e.g. before the window has a size) as errors."""
+    quiet = logging.getLogger("myrafgui.ginga")
+    quiet.setLevel(logging.CRITICAL)
+    return quiet
+
+
+class Viewer(QtWidgets.QWidget):
+    """An image window: one file, or several as frames to step through and play."""
+
+    frame_changed = QtCore.Signal(int)
+
+    def __init__(self, paths: Sequence[str | Path], parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.ui = Ui_Viewer()
+        self.ui.setupUi(self)
+        self.paths: list[Path] = []
+        self.index = 0
+        self.frame: Frame | None = None
+        self.image: AstroImage | None = None
+        self.cache = FrameCache()
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.canvas = self._make_canvas()
+        self.panner = self._make_panel(self.ui.pannerHostLayout)
+        self.magnifier = self._make_panel(self.ui.magnifierHostLayout)
+        self.colorbar = self._make_colorbar()
+        self._pan_box: Any = None
+        self.groups = [self.ui.groupFrame, self.ui.groupZoom, self.ui.groupScale, self.ui.groupColor,
+                       self.ui.groupRegion, self.ui.groupAnalysis]
+        self.scale_buttons = self._buttons(self.ui.scaleButtons, ColorDist.get_dist_names(), self.set_scale,
+                                           "Scale: {}")
+        self.limit_buttons = self._buttons(self.ui.limitButtons, list(LIMITS), self.set_limits, "Limits: {}")
+        self.color_buttons = self._buttons(self.ui.colorButtons, list(COLOR_BUTTONS),
+                                           lambda name: self.set_color_map(COLOR_BUTTONS[name]), "Colour map: {}")
+        self._fill_controls()
+        self._connect()
+        self.set_frames(paths)
+
+    # ----- building ---------------------------------------------------------
+
+    def _make_canvas(self) -> CanvasView:
+        view = CanvasView(logger=_quiet_logger(), render="widget")
+        view.enable_autozoom("once")
+        view.enable_autocenter("once")
+        view.enable_autocuts("off")
+        view.set_bg(0.1, 0.1, 0.1)
+        bindings = view.get_bindings()
+        bindings.enable(pan=True, zoom=True, cut=True, cmap=True, flip=True, rotate=True)  # all start off
+        bindings.settings.set(
+            ms_pan=["left", "middle"], ms_cursor=[], ms_panset=[], ms_draw=["draw+left"],
+            ms_contrast=["right"], ms_contrast_restore=[], ms_rotate=[], ms_rotate_reset=[],
+            sc_zoom=[], sc_zoom_origin=["scroll"], sc_pan=[])
+        bindmap = view.get_bindmap()
+        bindings.setup_settings_events(view, bindmap)
+        bindmap.map_event(None, ("shift",), "sc_scroll", "myraf_rotate")
+        view.set_callback("myraf_rotate-scroll", self._scroll_rotate)
+        view.add_callback("motion", self._motion)
+        view.add_callback("redraw", self._redrawn)
+        widget = view.get_widget()
+        widget.setMinimumSize(200, 150)
+        self.ui.canvasHostLayout.addWidget(widget)
+        return view
+
+    def _make_panel(self, layout: QtWidgets.QLayout) -> CanvasView:
+        """A small view sharing the main view's colours, limits, rotation and flips; the mouse does nothing."""
+        view = CanvasView(logger=_quiet_logger(), render="widget")
+        view.enable_autozoom("off")
+        view.enable_autocuts("off")
+        view.set_bg(0.1, 0.1, 0.1)
+        view.get_bindmap().clear_event_map()
+        self.canvas.copy_attributes(view, SHARED, share=True)
+        layout.addWidget(view.get_widget())
+        return view
+
+    def _make_colorbar(self) -> CanvasView:
+        view = CanvasView(logger=_quiet_logger(), render="widget")
+        view.get_bindmap().clear_event_map()
+        self.canvas.copy_attributes(view, ["cutlevels", "rgbmap"], share=True)
+        view.get_canvas().add(get_canvas_types().ColorBar(side="bottom", offset=0, height=40))
+        self.ui.colorbarHostLayout.addWidget(view.get_widget())
+        return view
+
+    def _buttons(self, layout: QtWidgets.QHBoxLayout, names: Sequence[str], slot: Any,
+                 tip: str) -> dict[str, QtWidgets.QToolButton]:
+        """Checkable buttons, one checked at a time, that call ``slot(name)`` when clicked."""
+        group = QtWidgets.QButtonGroup(self)
+        buttons = {}
+        for name in names:
+            button = QtWidgets.QToolButton()
+            button.setText(name)
+            button.setToolTip(tip.format(name))
+            button.setCheckable(True)
+            button.clicked.connect(lambda checked=False, name=name: slot(name))
+            group.addButton(button)
+            layout.addWidget(button)
+            buttons[name] = button
+        return buttons
+
+    def _fill_controls(self) -> None:
+        ui = self.ui
+        names = cmap.get_names()
+        ui.colorMap.addItems(["gray", *[name for name in names if name != "gray"]])
+        interval = max(1, int(config.get("display.interval")))
+        ui.fps.setValue(max(1, min(60, round(1000 / interval))))
+        group = QtWidgets.QButtonGroup(self)
+        for button in self.groups:
+            group.addButton(button)
+        self.scale_buttons["linear"].setChecked(True)
+        self.limit_buttons["zscale"].setChecked(True)
+        self.color_buttons["grey"].setChecked(True)
+
+    def _connect(self) -> None:
+        ui = self.ui
+        for index, button in enumerate(self.groups):
+            button.clicked.connect(lambda checked=False, index=index: self.show_group(index))
+        ui.colorMap.textActivated.connect(self.set_color_map)
+        ui.invert.toggled.connect(self._apply_invert)
+        ui.perFrame.toggled.connect(self._per_frame)
+        ui.fit.clicked.connect(self.canvas.zoom_fit)
+        ui.oneToOne.clicked.connect(lambda: self.canvas.scale_to(1.0, 1.0))
+        ui.zoomIn.clicked.connect(lambda: self._zoom(2.0))
+        ui.zoomOut.clicked.connect(lambda: self._zoom(0.5))
+        ui.rotate90.clicked.connect(lambda: self.canvas.rotate((self.canvas.get_rotation() + 90) % 360))
+        ui.flipX.clicked.connect(lambda: self._flip(x=True))
+        ui.flipY.clicked.connect(lambda: self._flip(x=False))
+        ui.reset.clicked.connect(self.reset_view)
+        ui.first.clicked.connect(lambda: self.show_frame(0))
+        ui.previous.clicked.connect(lambda: self.step(-1))
+        ui.next.clicked.connect(lambda: self.step(1))
+        ui.last.clicked.connect(lambda: self.show_frame(len(self.paths) - 1))
+        ui.play.toggled.connect(self.set_playing)
+        ui.frame.valueChanged.connect(self.show_frame)
+        ui.fps.valueChanged.connect(self._fps_changed)
+        self.panner.get_widget().installEventFilter(self)
+        shortcuts = {"Home": self.canvas.zoom_fit, "Left": lambda: self.step(-1), "Right": lambda: self.step(1),
+                     "Space": self.ui.play.toggle, "Ctrl+Left": lambda: self.show_frame(0),
+                     "Ctrl+Right": lambda: self.show_frame(len(self.paths) - 1)}
+        for key, slot in shortcuts.items():
+            shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), self)
+            shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(slot)
+
+    def show_group(self, index: int) -> None:
+        """Show the buttons of group ``index``: frame, zoom, scale, color, region, analysis."""
+        self.groups[index].setChecked(True)
+        self.ui.buttons.setCurrentIndex(index)
+
+    # ----- frames -----------------------------------------------------------
+
+    def set_frames(self, paths: Sequence[str | Path], index: int = 0) -> None:
+        """Show ``paths`` (one file, or several as frames), starting at ``index``."""
+        self.set_playing(False)
+        self.paths = [Path(path) for path in paths]
+        if not self.paths:
+            raise ValueError("nothing to display")
+        several = len(self.paths) > 1
+        self.ui.groupFrame.setEnabled(several)
+        self.show_group(0 if several else 2)
+        self.ui.frame.blockSignals(True)
+        self.ui.frame.setRange(0, len(self.paths) - 1)
+        self.ui.frame.blockSignals(False)
+        self.index = -1
+        self._levels_set = False
+        self.show_frame(index)
+
+    def show_frame(self, index: int) -> None:
+        """Show frame ``index`` (0-based), keeping the view, colours and (unless per-frame) the limits."""
+        index = max(0, min(index, len(self.paths) - 1))
+        if index == self.index and self.frame is not None:
+            return
+        path = self.paths[index]
+        try:
+            frame = self.cache.get(path)
+        except Exception as exc:
+            logger.warning("cannot display %s: %s", path, exc)
+            self.ui.fileValue.setText(f"{path.name}: cannot be read ({exc})")
+            self.index = index
+            return
+        self.index, self.frame = index, frame
+        self.image = AstroImage(logger=_quiet_logger())
+        self.image.set_data(frame.data)
+        self.canvas.set_image(self.image)
+        if not self.timer.isActive():
+            self._update_panels()
+        if not self._levels_set and not self.ui.perFrame.isChecked():
+            self.canvas.auto_levels()
+            self._levels_set = True
+        self.ui.frame.blockSignals(True)
+        self.ui.frame.setValue(index)
+        self.ui.frame.blockSignals(False)
+        self.ui.frameLabel.setText(f"{index + 1} / {len(self.paths)}")
+        self.ui.fileValue.setText(path.name)
+        self.ui.fileValue.setToolTip(str(path))
+        self.ui.objectValue.setText(frame.object)
+        self._show_view()
+        self.cache.read_ahead(self.paths[index + 1:index + 1 + READ_AHEAD])
+        self.frame_changed.emit(index)
+
+    def step(self, delta: int) -> None:
+        """Show the frame ``delta`` away, wrapping around when Loop is ticked."""
+        target = self.index + delta
+        if self.ui.loop.isChecked():
+            target %= len(self.paths)
+        self.show_frame(target)
+
+    def set_playing(self, playing: bool) -> None:
+        """Start or stop the animation (the panner and magnifier catch up when it stops)."""
+        was = self.timer.isActive()
+        if playing and len(self.paths) > 1:
+            self.timer.start(round(1000 / self.ui.fps.value()))
+        else:
+            self.timer.stop()
+            if was:
+                self._update_panels()
+        self.ui.play.blockSignals(True)
+        self.ui.play.setChecked(self.timer.isActive())
+        self.ui.play.setText("⏸" if self.timer.isActive() else "▶")
+        self.ui.play.blockSignals(False)
+
+    def _tick(self) -> None:
+        if self.index >= len(self.paths) - 1 and not self.ui.loop.isChecked():
+            self.set_playing(False)
+            return
+        self.step(1)
+
+    def _fps_changed(self, fps: int) -> None:
+        if self.timer.isActive():
+            self.timer.setInterval(round(1000 / fps))
+
+    # ----- colours, scale and limits ---------------------------------------
+
+    def set_color_map(self, name: str) -> None:
+        """Use the colour map ``name`` (any of ginga's; the buttons hold the DS9-like ones)."""
+        self.canvas.set_color_map(name)
+        for label, button in self.color_buttons.items():
+            if COLOR_BUTTONS[label] == name:
+                button.setChecked(True)
+        self.ui.colorMap.setCurrentText(name)
+
+    def _apply_invert(self, inverted: bool) -> None:
+        self.canvas.get_settings().set(color_map_invert=inverted)
+
+    def set_scale(self, name: str) -> None:
+        """Use the scale (colour distribution) ``name``: linear, log, sqrt, asinh, histeq..."""
+        self.canvas.set_color_algorithm(name)
+        self.scale_buttons[name].setChecked(True)
+
+    def set_limits(self, name: str) -> None:
+        """Set the display limits by ``name`` (zscale, minmax, 99.5%, ...) from the frame shown."""
+        method, params = LIMITS[name]
+        self.canvas.set_autocut_params(method, **params)
+        self.canvas.auto_levels()
+        self._levels_set = True
+        self.limit_buttons[name].setChecked(True)
+
+    def _per_frame(self, on: bool) -> None:
+        self.canvas.enable_autocuts("on" if on else "off")
+        if on:
+            self.canvas.auto_levels()
+
+    def levels(self) -> tuple[float, float]:
+        """Return the display limits in use (low, high)."""
+        low, high = self.canvas.get_cut_levels()
+        return float(low), float(high)
+
+    # ----- panner, magnifier and info ---------------------------------------
+
+    def _update_panels(self) -> None:
+        """Give the panner (whole image) and magnifier the image shown."""
+        if self.image is None:
+            return
+        self.panner.set_image(self.image)
+        self.magnifier.set_image(self.image)
+        self._fit_panner()
+
+    def _fit_panner(self) -> None:
+        if self.image is not None:
+            self.panner.zoom_fit()
+            self._redrawn(self.canvas, 0)
+
+    def _redrawn(self, view: Any, whence: Any) -> None:
+        """The main view moved: redraw the panner's box and the View line."""
+        self._show_view()
+        if self.timer.isActive() or self.image is None:
+            return
+        canvas = self.panner.get_canvas()
+        if self._pan_box is not None:
+            canvas.delete_object(self._pan_box, redraw=False)
+        points = [tuple(point) for point in self.canvas.get_pan_rect()]
+        self._pan_box = get_canvas_types().Polygon(points, color="lightgreen", linewidth=2)
+        canvas.add(self._pan_box)
+
+    def _show_view(self) -> None:
+        frame = f"Frame {self.index + 1}/{len(self.paths)}  " if len(self.paths) > 1 else ""
+        self.ui.viewValue.setText(f"{frame}Zoom {self.canvas.get_scale():.3g}  "
+                                  f"Angle {self.canvas.get_rotation():.0f}°")
+
+    def pan_from_panner(self, x: float, y: float) -> None:
+        """Centre the main view on the image position ``(x, y)`` picked in the panner."""
+        self.canvas.set_pan(x, y)
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:  # noqa: N802 (Qt's name)
+        """A press or drag with the left button in the panner pans the main view there; a resize refits it."""
+        if watched is self.panner.get_widget() and event.type() == QtCore.QEvent.Type.Resize:
+            QtCore.QTimer.singleShot(0, self._fit_panner)
+        elif watched is self.panner.get_widget() and event.type() in (
+                QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseMove):
+            mouse = typing.cast(QtGui.QMouseEvent, event)
+            if mouse.buttons() & QtCore.Qt.MouseButton.LeftButton:
+                ratio = self.panner.get_widget().devicePixelRatioF()
+                x, y = self.panner.get_data_xy(mouse.position().x() * ratio, mouse.position().y() * ratio)
+                self.pan_from_panner(x, y)
+                return True
+        return super().eventFilter(watched, event)
+
+    def _magnify(self, x: float, y: float) -> None:
+        if self.timer.isActive() or self.image is None:
+            return
+        scale = self.canvas.get_scale() * PANEL_ZOOM
+        self.magnifier.scale_to(scale, scale)
+        self.magnifier.set_pan(x, y)
+
+    def _zoom(self, factor: float) -> None:
+        scale = self.canvas.get_scale() * factor
+        self.canvas.scale_to(scale, scale)
+
+    # ----- view -------------------------------------------------------------
+
+    def _flip(self, x: bool) -> None:
+        flip_x, flip_y, swap = self.canvas.get_transforms()
+        self.canvas.transform(not flip_x if x else flip_x, flip_y if x else not flip_y, swap)
+
+    def reset_view(self) -> None:
+        """Undo rotation, flips and the contrast drag, and fit the image to the window."""
+        self.canvas.get_settings().set(contrast=0.5, brightness=0.5)
+        self.canvas.rotate(0)
+        self.canvas.transform(False, False, False)
+        self.canvas.zoom_fit()
+
+    def _scroll_rotate(self, view: Any, event: Any) -> bool:
+        """Shift+wheel: rotate the view by 5° per notch (either wheel axis, for macOS)."""
+        direction = float(event.direction)
+        step = -5.0 if 90 < direction < 270 else 5.0
+        view.rotate((view.get_rotation() + step) % 360)
+        return True
+
+    # ----- info -------------------------------------------------------------
+
+    def info(self, x: float, y: float) -> dict[str, str]:
+        """Return the info panel's ``image``, ``value`` and ``wcs`` lines for the 0-based position ``(x, y)``."""
+        info = {"image": f"x {x:.1f}  y {y:.1f} (0-based)", "value": "", "wcs": ""}
+        if self.frame is None:
+            return info
+        column, row = int(round(x)), int(round(y))
+        height, width = self.frame.data.shape[-2:]
+        if 0 <= column < width and 0 <= row < height:
+            info["value"] = f"{self.frame.data[row, column]:.6g}"
+            if self.frame.wcs is not None:
+                info["wcs"] = format_sky(self.frame.wcs, x, y)
+        return info
+
+    def _motion(self, view: Any, button: Any, data_x: float, data_y: float) -> bool:
+        info = self.info(data_x, data_y)
+        self.ui.imageValue.setText(info["image"])
+        self.ui.valueValue.setText(info["value"])
+        self.ui.wcsValue.setText(info["wcs"])
+        self._magnify(data_x, data_y)
+        return False
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802 (Qt's name)
+        self.set_playing(False)
+        self.cache.close()
+        super().closeEvent(event)

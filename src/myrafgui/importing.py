@@ -1,0 +1,92 @@
+"""Importing files: read them and their statistics as one job, behind a modal :class:`JobDialog`.
+
+The dialog disables the window until the import ends. Cancel keeps the files
+imported so far: they still make a new group.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from myrafgui.filetree import STATS, Imported
+from myrafgui.jobs import Job, Reporter
+from myrafgui.widgets import JobDialog
+from myraflib.fits import Fits
+
+if TYPE_CHECKING:
+    from myrafgui.main_window import MainWindow
+
+logger = logging.getLogger(__name__)
+
+FILE_FILTER = "FITS files (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fits.bz2 *.fits.fz);;All files (*)"
+
+
+@dataclass
+class ImportResult:
+    """What an import read: the files with their statistics, the files that failed, and whether it was cancelled."""
+
+    entries: list[Imported] = field(default_factory=list)
+    failed: list[tuple[Path, str]] = field(default_factory=list)
+    cancelled: bool = False
+
+
+def read_files(paths: Sequence[Path], progress: Reporter, cancel: threading.Event) -> ImportResult:
+    """Read each file's statistics (``imstat``), in order, until done or ``cancel`` is set."""
+    result = ImportResult()
+    progress.start("Importing", [len(paths)])
+    try:
+        for path in paths:
+            if cancel.is_set():
+                result.cancelled = True
+                break
+            try:
+                table = Fits.from_path(path).imstat()
+            except Exception as exc:
+                logger.warning("cannot import %s: %s", path, exc)
+                result.failed.append((path, str(exc)))
+            else:
+                result.entries.append(Imported(path, {key: table[key][0] for key in STATS}))
+            progress.advance(0)
+    finally:
+        progress.close()
+    return result
+
+
+class ImportDialog(JobDialog):
+    """The modal progress dialog of one import; Cancel keeps the files imported so far."""
+
+    def __init__(self, window: MainWindow, paths: Sequence[Path]) -> None:
+        count = len(paths)
+        super().__init__(window, window.jobs, "Import files",
+                         f"Importing {count} file" + ("" if count == 1 else "s") + "…", count)
+        self.window_ = window
+        self.paths = list(paths)
+        self.result_: ImportResult | None = None
+
+    def start(self) -> Job:
+        """Show the dialog and start reading."""
+        return self.run("Import files", lambda progress, cancel: read_files(self.paths, progress, cancel),
+                        on_result=self._done, on_error=self._failed)
+
+    def _done(self, result: ImportResult) -> None:
+        self.result_ = result
+        window = self.window_
+        if result.entries:
+            window.files.add_group(result.entries)
+        parts = []
+        if result.cancelled:
+            parts.append(f"Cancelled: imported {len(result.entries)} of {len(self.paths)} files")
+        if result.failed:
+            names = ", ".join(path.name for path, _ in result.failed[:3])
+            more = "" if len(result.failed) <= 3 else f" and {len(result.failed) - 3} more"
+            parts.append(f"{len(result.failed)} file(s) could not be read: {names}{more}")
+        if parts:
+            window.show_message(". ".join(parts), error=bool(result.failed))
+
+    def _failed(self, exc: BaseException) -> None:
+        self.window_.show_message(f"Import failed: {exc}", error=True)

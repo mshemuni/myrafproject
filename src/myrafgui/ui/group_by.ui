@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>GroupByDialog</class>
+ <widget class="QDialog" name="GroupByDialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>420</width>
+    <height>520</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Group by</string>
+  </property>
+  <layout class="QVBoxLayout" name="layout">
+   <item>
+    <widget class="QLineEdit" name="search">
+     <property name="placeholderText">
+      <string>Search keywords</string>
+     </property>
+     <property name="clearButtonEnabled">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QListWidget" name="keys">
+     <property name="toolTip">
+      <string>Tick the keywords to group by. Keywords with one value only are at the end.</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="orderLabel">
+     <property name="text">
+      <string>Order (names the new groups)</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="orderLayout">
+     <item>
+      <widget class="QListWidget" name="order">
+       <property name="maximumHeight">
+        <number>110</number>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <layout class="QVBoxLayout" name="moveLayout">
+       <item>
+        <widget class="QToolButton" name="up">
+         <property name="toolTip">
+          <string>Move up</string>
+         </property>
+         <property name="arrowType">
+          <enum>Qt::ArrowType::UpArrow</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="down">
+         <property name="toolTip">
+          <string>Move down</string>
+         </property>
+         <property name="arrowType">
+          <enum>Qt::ArrowType::DownArrow</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="moveSpacer">
+         <property name="orientation">
+          <enum>Qt::Orientation::Vertical</enum>
+         </property>
+        </spacer>
+       </item>
+      </layout>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="summary"/>
+   </item>
+   <item>
+    <widget class="QDialogButtonBox" name="buttons">
+     <property name="standardButtons">
+      <set>QDialogButtonBox::StandardButton::Cancel|QDialogButtonBox::StandardButton::Ok</set>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

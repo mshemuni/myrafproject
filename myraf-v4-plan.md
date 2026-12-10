@@ -313,7 +313,10 @@ src/myrafgui/
 ```
 - **Main window layout** (agreed in v0.0.96 from mockups; replaces v3's right-click menus):
   - Left, a narrow tool panel of icons grouped as Calibrate (CCDProc, Combine, Cosmic), Geometry (Align, Shift, Rotate, Crop, Bin), Measure (Statistics, Detection, Photometry, WCS), Header (Header, Hedit, Hselect, Hcalc) and Tools. Clicking a group lists its tools; picking one opens its form.
-  - Left, next to it, the file table: one row per file, with columns for header keywords the user chooses (default `FILTER`, `EXPTIME`, time). "Group by" a keyword (default `IMAGETYP`, through `group_by`) folds the rows into groups; a filter box takes a name or `KEY=value`. An "unsaved" group holds images that exist only in memory (operator results, imported video frames, restored sessions); they can be shown and used in forms, and "Save as…" writes them. Files are added with the menu, the + button or drag and drop.
+  - Left, next to it, the file tree (since v0.0.101; replaces the file table with keyword columns, filter box and "unsaved" group):
+    - Each File → Import files… makes a new group of the chosen files. A group can be renamed (F2 or double-click) and groups can be merged (select two or more, Ctrl+M). Group by a header keyword (`group_by`) replaces the group with one group per value, named after it (e.g. "Group 1 · V", "Group 1 · R").
+    - Each file is a row; under it, rows with its `imstat` values, as `myraf stat` gives them: `npix`, `mean`, `stddev`, `min`, `max`.
+    - Importing reads the files and their statistics as one background job, behind a modal progress dialog that disables the window, with Cancel. Cancel keeps the files imported so far, in the new group. The statistics are computed as files are imported, so the tree never reads files later.
   - Right, the MDI area (`QMdiArea`). Viewers, forms and result tables open as windows in it; the menu bar and the toolbar offer Tile, Cascade and Tabs (tabs for small screens).
   - Menu bar: File, Edit, View, Calibrate, Geometry, Measure, Header, Window, Tools, Help, with keyboard shortcuts. Ctrl+K opens a command palette that finds any tool by name.
   - Status bar: the running job, the segmented progress bar (one segment per worker), Cancel, and the cursor's 0-based position and value.
@@ -360,7 +363,7 @@ src/myrafgui/
     |---|---|
     | Viewer, while picking | Select all (Ctrl+A), Deselect all (Esc), Remove selected (Delete), Remove all (asks when there are many), Snap to star, Add mark here, Undo (Ctrl+Z), Finish picking |
     | Viewer, otherwise | Fit (Home), Reset view, Copy position (x, y, and RA/Dec with a WCS) |
-    | File table | Show, Show in new viewer, Play, Compare (two selected), Rename, Remove from list, Show in folder, Save as… |
+    | File tree | Rename group (F2), Merge groups (Ctrl+M), Group by…, Show, Show in new viewer, Play, Compare (two selected), Remove from list (Delete), Show in folder, Save as… |
     | Result table | Copy, Export…, Plot… |
     | Empty MDI area | Tile, Cascade, Tabs |
 - **Settings:**
@@ -415,8 +418,8 @@ src/myrafgui/
 6. **CLI.** Build `myrafcli/` as described under "CLI": the command registry, shared options, the three bug fixes, every command in the parity table, and tab completion with `argcomplete`. Test each command through `main(argv)`, plus the parity test and the completion tests.
 7. **GUI.** Build `myrafgui/` fresh in PySide6, following the layout described under "GUI" (v3's GUI is only a reference for features and form contents). Forms are drawn in Qt Designer as `.ui` files in `myrafgui/ui/` (v3's forms in git history are the reference for their contents) and compiled with `pyside6-uic`; generated `Ui_*` modules are never edited by hand. Each form in `forms/` calls one `Fits`/`FitsArray` method, and all work runs through background jobs. Six steps, one commit each (split in v0.0.97), each with its `pytest-qt` tests:
    - **Before 7a**, in `myraflib`, with tests: the progress reporter and the cancel event (question 78).
-   - **7a.** Skeleton: `app.py`, `main_window.py` (tool panel, menu bar, MDI area, Ctrl+K palette, status bar), `settings.py` (on top of `myraflib.config`), theme setting, logging, `jobs.py` with the segmented progress bar and Cancel, `widgets.py`, `BaseForm`, and the offscreen smoke test.
-   - **7b.** Files and viewing: the file table (keyword columns, Group by, filter, unsaved group), `viewer.py` (Single, Play, Compare, view controls, picking), `results.py`, and the context menus.
+   - **7a.** The bare window (narrowed in v0.0.101, to grow one piece at a time): `app.py` (logging, theme, startup cleanup), `main_window.py` with only the MDI area, the file tree and File → Import files…, the modal import with Cancel, the tree's group actions (rename, merge, group by), `settings.py` (window layout), `jobs.py`, `widgets.py`, and the offscreen smoke test.
+   - **7b.** Working with files: the tool panel, the rest of the menu bar, Ctrl+K, the status bar's segmented progress and Cancel, `BaseForm`, `viewer.py` (Single, Play, Compare, view controls, picking), `results.py`, and the context menus.
    - **7c.** Header forms: Header, Hedit, Hselect, Hcalc, history.
    - **7d.** Processing forms: Arithmetic, Shift, Rotate, Crop, Bin, Align, Cosmic, CCDProc, Combine.
    - **7e.** Measurement forms: Statistics, Detection, Photometry (with tracking), WCS, Astrometry.
@@ -524,7 +527,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.100**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.101**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -628,3 +631,4 @@ The document is at **v0.0.100**. This is the version of this design document, no
 | v0.0.98 | 2026-12-10 | Open question 80 decided: generated `Ui_*` modules are committed; a test regenerates them with `pyside6-uic` and fails on any difference. |
 | v0.0.99 | 2026-12-10 | Open question 79 decided: Detection, Astrometry and Import forms, tracking fields in Photometry; Detection's background opens as an unsaved image, its stars show as marks and can be sent to Photometry; parity table names the forms. |
 | v0.0.100 | 2026-12-10 | Open question 78 decided: `progress` accepts a reporter object (`start`, `advance`, `close`); `FitsArray(cancel=...)` takes an event that stops the batch as Ctrl+C does and raises `errors.Cancelled`. Done in `myraflib` before phase 7a. |
+| v0.0.101 | 2026-12-10 | File tree replaces the file table: Import files makes a group; groups renamed, merged, and split by Group by (the original goes); each file has its `imstat` rows under it; import is one job behind a modal, cancelable dialog that keeps what was imported. Phase 7a narrowed to the bare window (MDI area, file tree, Import files); the tool panel, other menus, Ctrl+K, status bar progress and `BaseForm` move to 7b. |

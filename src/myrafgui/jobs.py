@@ -1,0 +1,145 @@
+"""Background jobs: every library call runs off the main thread, one at a time.
+
+A job is a function ``fn(progress, cancel)``. It gets a :class:`Reporter` (a
+``myraflib.protocol.Progress`` that turns progress into Qt signals) and a
+``threading.Event`` that the Cancel button sets; it passes both to the
+``FitsArray`` it works on (``progress=``, ``cancel=``). Jobs run one at a time
+because every ``FitsArray`` shares one pool of worker processes; a job
+submitted while another runs waits its turn.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from PySide6 import QtCore
+
+from myraflib.errors import Cancelled
+
+logger = logging.getLogger(__name__)
+
+JobFunction = Callable[["Reporter", threading.Event], Any]
+
+
+class Reporter(QtCore.QObject):
+    """A ``Progress`` for ``FitsArray(progress=...)`` that emits Qt signals (safe from any thread)."""
+
+    started = QtCore.Signal(str, list)
+    advanced = QtCore.Signal(int)
+    closed = QtCore.Signal()
+
+    def start(self, desc: str, sizes: Sequence[int]) -> None:
+        self.started.emit(desc, list(sizes))
+
+    def advance(self, segment: int) -> None:
+        self.advanced.emit(segment)
+
+    def close(self) -> None:
+        self.closed.emit()
+
+
+class _Signals(QtCore.QObject):
+    begun = QtCore.Signal()
+    result = QtCore.Signal(object)
+    error = QtCore.Signal(object)
+    cancelled = QtCore.Signal()
+    finished = QtCore.Signal()
+
+
+class Job(QtCore.QRunnable):
+    """One library call, run on the job thread; its outcome arrives as signals on the main thread."""
+
+    def __init__(self, desc: str, fn: JobFunction) -> None:
+        super().__init__()
+        self.setAutoDelete(False)
+        self.desc = desc
+        self.fn = fn
+        self.cancel = threading.Event()
+        self.reporter = Reporter()
+        self.signals = _Signals()
+
+    def run(self) -> None:
+        self.signals.begun.emit()
+        try:
+            result = self.fn(self.reporter, self.cancel)
+        except Cancelled:
+            logger.info("%s: cancelled", self.desc)
+            self.signals.cancelled.emit()
+        except Exception as exc:
+            logger.exception("%s failed", self.desc)
+            self.signals.error.emit(exc)
+        else:
+            self.signals.result.emit(result)
+        finally:
+            self.signals.finished.emit()
+
+
+class Jobs(QtCore.QObject):
+    """Runs :class:`Job`\\ s one at a time on a thread of its own and tells the window what runs."""
+
+    job_started = QtCore.Signal(object)  # the Job
+    job_finished = QtCore.Signal(object)  # the Job
+
+    def __init__(self, parent: QtCore.QObject | None = None) -> None:
+        super().__init__(parent)
+        self.pool = QtCore.QThreadPool(self)
+        self.pool.setMaxThreadCount(1)
+        self.current: Job | None = None
+        self._jobs: list[Job] = []  # kept alive until they finish
+
+    def submit(self, desc: str, fn: JobFunction, on_result: Callable[[Any], object] | None = None,
+               on_error: Callable[[BaseException], object] | None = None,
+               on_cancelled: Callable[[], object] | None = None,
+               prepare: Callable[[Job], None] | None = None) -> Job:
+        """Queue ``fn`` and return its job; the callbacks run on the main thread.
+
+        ``prepare(job)`` runs before the job can start: connect to
+        ``job.reporter`` there, or the first progress signals may be missed.
+        """
+        job = Job(desc, fn)
+        if prepare is not None:
+            prepare(job)
+        job.signals.begun.connect(lambda: self._begun(job))
+        job.signals.finished.connect(lambda: self._finished(job))
+        if on_result is not None:
+            job.signals.result.connect(on_result)
+        if on_error is not None:
+            job.signals.error.connect(on_error)
+        if on_cancelled is not None:
+            job.signals.cancelled.connect(on_cancelled)
+        self._jobs.append(job)
+        self.pool.start(job)
+        return job
+
+    def busy(self) -> bool:
+        """Return whether a job runs or waits."""
+        return bool(self._jobs)
+
+    def cancel(self) -> None:
+        """Ask the running job to stop (it keeps the frames that finished); waiting jobs still run."""
+        if self.current is not None:
+            self.current.cancel.set()
+
+    def stop_all(self) -> None:
+        """Drop the jobs that have not started and ask the running one to stop (when the window closes)."""
+        self.pool.clear()
+        self._jobs = [job for job in self._jobs if job is self.current]
+        self.cancel()
+
+    def wait(self, msecs: int = -1) -> bool:
+        """Block until every job is done (for closing and tests); return ``False`` on timeout."""
+        return self.pool.waitForDone(msecs)
+
+    def _begun(self, job: Job) -> None:
+        self.current = job
+        self.job_started.emit(job)
+
+    def _finished(self, job: Job) -> None:
+        if self.current is job:
+            self.current = None
+        if job in self._jobs:
+            self._jobs.remove(job)
+        self.job_finished.emit(job)

@@ -103,3 +103,8 @@ no_implicit_optional = true
 # These ship no type information.
 module = ["astropy.*", "ccdproc.*", "photutils.*", "skimage.*","astroquery.*", "cv2.*", "ginga.*", "qt_themes.*", "argcomplete.*", "mpl_point_clicker.*", "tqdm.*", "psutil.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# pyside6-uic output: generated, never edited by hand (a test checks it matches its .ui file).
+module = ["myrafgui.ui.*"]
+ignore_errors = true
