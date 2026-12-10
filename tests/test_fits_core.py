@@ -113,27 +113,49 @@ def test_ccd_returns_a_copy(sample: Fits) -> None:
 def test_header_table(small: Fits) -> None:
     result = small + 1
     table = result.header()
-    assert isinstance(table, QTable) and len(table) == 1
-    assert table.colnames[0] == "image" and table["image"][0] == result.label
-    assert table["OBJECT"][0] == "test"
-    assert "MYRaf: imarith" in table["HISTORY"][0]
+    assert isinstance(table, QTable) and table.colnames == ["image", "key", "value", "comment"]
+    assert set(table["image"]) == {result.label}
+    found = {row["key"]: row["value"] for row in table}
+    assert found["OBJECT"] == "test" and found["CRVAL1"] == 10.0
+    assert "HISTORY" not in found and "COMMENT" not in found  # history() gives those
+
+
+def test_header_keeps_comments() -> None:
+    image = Fits.from_data_header(np.zeros((2, 2)), fits.Header([("EXPTIME", 30, "seconds"), ("FILTER", "V")]))
+    table = image.header()
+    rows = {row["key"]: (row["value"], row["comment"]) for row in table}
+    assert rows["EXPTIME"] == (30, "seconds") and rows["FILTER"] == ("V", "")
+
+
+def test_hselect(small: Fits) -> None:
+    table = small.hselect(["object", "CRVAL2", "MISSING"])
+    assert table.colnames == ["image", "key", "value", "comment"]
+    assert table["key"].tolist() == ["OBJECT", "CRVAL2", "MISSING"]  # upper case, in the order given
+    assert table["value"].mask.tolist() == [False, False, True] and table["comment"].mask.tolist()[2]
+    assert table["value"][0] == "test" and table["value"][1] == 20.0
+    assert small.hselect("OBJECT")["value"].tolist() == ["test"]
+    present = table[~table["value"].mask]
+    assert present["key"].tolist() == ["OBJECT", "CRVAL2"]
+    with pytest.raises(ValueError, match="keywords repeat: OBJECT"):
+        small.hselect(["OBJECT", "object"])
+    with pytest.raises(ValueError, match="at least one keyword"):
+        small.hselect([])
 
 
 def test_header_tables_stack_with_mixed_types() -> None:
-    first = Fits.from_data_header(np.zeros((2, 2)), fits.Header({"EXPTIME": 30, "FILTER": "V", "FLAG": True}))
-    second = Fits.from_data_header(np.zeros((2, 2)), fits.Header({"EXPTIME": "30s", "GAIN": 1.5}))
-    table = vstack([first.header(), second.header()])  # FitsArray.header() will stack like this
-    assert table["EXPTIME"].tolist() == [30, "30s"]
-    assert table["FILTER"][0] == "V" and table["FILTER"].mask.tolist() == [False, True]
-    assert table["GAIN"][1] == 1.5 and table["FLAG"][0] is True
+    first = Fits.from_data_header(np.zeros((2, 2)), fits.Header({"EXPTIME": 30, "FLAG": True}))
+    second = Fits.from_data_header(np.zeros((2, 2)), fits.Header({"EXPTIME": "30s"}))
+    table = vstack([first.hselect(["EXPTIME", "FLAG"]), second.hselect(["EXPTIME", "FLAG"])])
+    assert table["value"].tolist()[0] == 30 and table["value"][1] is True and table["value"][2] == "30s"
+    assert table["value"].mask.tolist() == [False, False, False, True]
 
 
 def test_header_tables_convert_to_pandas() -> None:
     pytest.importorskip("pandas")  # optional: pandas is not a dependency
     first = Fits.from_data_header(np.zeros((2, 2)), fits.Header({"EXPTIME": 30}))
     second = Fits.from_data_header(np.zeros((2, 2)), fits.Header({"EXPTIME": "30s"}))
-    table = vstack([first.header(), second.header()])
-    assert table.to_pandas()["EXPTIME"].tolist() == [30, "30s"]
+    table = vstack([first.hselect("EXPTIME"), second.hselect("EXPTIME")])
+    assert table.to_pandas()["value"].tolist() == [30, "30s"]
 
 
 def test_history_all_cards(small_header: fits.Header) -> None:

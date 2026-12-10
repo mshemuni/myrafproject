@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -85,11 +86,59 @@ def _image_hdu_index(hdul: fits.HDUList, hdu: int | str | None) -> int:
         except (KeyError, IndexError) as exc:
             raise FileFormatError(f"HDU {hdu!r} not found") from exc
     for index, item in enumerate(hdul):
-        if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.data is not None:
+        # Decided from the header, so no pixels are read here.
+        if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and _has_pixels(item.header):
             if item.name in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
                 continue
             return index
     raise FileFormatError("the file has no image data")
+
+
+def _has_pixels(header: fits.Header) -> bool:
+    """Return True if an HDU with ``header`` holds pixel data (``NAXIS`` > 0 and no axis of length 0)."""
+    naxis = int(header.get("NAXIS", 0))
+    return naxis > 0 and all(int(header.get(f"NAXIS{axis}", 0)) > 0 for axis in range(1, naxis + 1))
+
+
+def read_header(path: Path, hdu: int | str | None = None) -> fits.Header:
+    """Return the header ``full_header(load(path, hdu))`` gives, reading the header only, not the pixels."""
+    try:
+        hdul = fits.open(path, lazy_load_hdus=True)
+    except OSError as exc:
+        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+    with hdul:
+        index = _image_hdu_index(hdul, hdu)
+        header = hdul[index].header.copy()
+        if header.get("NAXIS") != 2:
+            hint = "; read a cube with FitsArray.from_cube" if header.get("NAXIS") == 3 else ""
+            raise FileFormatError(f"{path}: an image needs 2-D data, got {header.get('NAXIS')}-D{hint}")
+        wcs = _wcs_from_header(header, hdul if _lookup_keywords(header) else None)
+    for keyword in _STORAGE_KEYWORDS:
+        header.remove(keyword, ignore_missing=True)
+    return _header_with(header, wcs, _unit_from_header(header))
+
+
+def update_header(path: Path, hdu: int | str | None, change: Callable[[fits.Header], fits.Header]) -> None:
+    """Replace the image header in ``path`` with ``change(header)``, in the file itself; the pixels are untouched.
+
+    The image is the one :func:`load` reads. Keywords ``change`` removed are
+    removed, others set; ``HISTORY`` cards it added are appended.
+    Plain, gzip and fpack files are updated; bzip2 files cannot be.
+    """
+    if path.suffix.lower() == ".bz2":
+        raise FileFormatError(f"{path.name}: a bzip2 file cannot be edited in place; write a copy (save_to=...)")
+    with fits.open(path, mode="update") as hdul:
+        header = hdul[_image_hdu_index(hdul, hdu)].header
+        edited = change(header.copy())
+        kept = {key for key in edited if key}
+        for key in [key for key in dict.fromkeys(header) if key and key not in kept]:
+            header.remove(key, remove_all=True)
+        for card in edited.cards:
+            if card.keyword and card.keyword not in ("HISTORY", "COMMENT"):
+                header[card.keyword] = (card.value, card.comment)
+        old = list(header.get("HISTORY", []))
+        for value in list(edited.get("HISTORY", []))[len(old):]:
+            header.add_history(str(value))
 
 
 def stored_size(path: Path, hdu: int | str | None = None) -> tuple[int, int]:
@@ -227,22 +276,29 @@ def _unit_from_header(header: fits.Header) -> u.UnitBase:
 
 def full_header(ccd: CCDData) -> fits.Header:
     """Return the image header with the current WCS and unit written back into it."""
-    header = fits.Header(ccd.meta).copy() if ccd.meta else fits.Header()
-    if ccd.wcs is not None and not _same_wcs(ccd.wcs, _wcs_from_header(header, warn=False)):
+    return _header_with(fits.Header(ccd.meta).copy() if ccd.meta else fits.Header(), ccd.wcs, ccd.unit)
+
+
+def _header_with(header: fits.Header, wcs: WCS | None, unit: u.UnitBase) -> fits.Header:
+    """Write ``wcs`` and ``unit`` into ``header`` (changed in place) and return it (see :func:`full_header`)."""
+    if wcs is not None and not _same_wcs(wcs, _wcs_from_header(header, warn=False)):
         # The WCS was changed by a transform: replace every old WCS keyword
         # (CD and PC forms, SIP terms, DSS plate solution, ...). Leaving old
         # keywords next to new ones crashes astropy's wcslib on reading.
         for keyword in [key for key in header if _WCS_KEYWORD.match(key) or _DSS_KEYWORD.match(key)]:
             header.remove(keyword, ignore_missing=True, remove_all=True)
-        header.update(ccd.wcs.to_header(relax=True))
+        header.update(wcs.to_header(relax=True))
     # Lookup-table keywords always follow the WCS object (to_header leaves them out).
     for keyword in _lookup_keywords(header):
         header.remove(keyword, ignore_missing=True, remove_all=True)
-    if has_lookup_tables(ccd.wcs):
-        for card in ccd.wcs.to_fits(relax=True)[0].header.cards:
+    if wcs is not None and has_lookup_tables(wcs):
+        for card in wcs.to_fits(relax=True)[0].header.cards:
             if _LOOKUP_KEYWORD.match(card.keyword):
                 header.append(card)
-    header["BUNIT"] = ccd.unit.to_string("fits")
+    try:
+        header["BUNIT"] = unit.to_string("fits")
+    except ValueError:  # not a FITS standard unit (e.g. electron, from cosmic_clean): astropy's own name
+        header["BUNIT"] = unit.to_string()
     return header
 
 

@@ -1,0 +1,787 @@
+"""The ``myraf`` command line interface, run through ``main(argv)``."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from astropy.io import fits
+from astropy.table import QTable
+
+import myrafcli
+from myraflib import _calibration, _detection, _geometry, _photometry, _timing, protocol, utils
+from myraflib.errors import DisplayError
+from myraflib.fits import Fits
+from myraflib.fitsarray import FitsArray
+from myrafcli import _common, _complete
+
+SAMPLE = str(Path(utils.__file__).parent / "sample.fits")
+
+
+def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+    """Run ``myraf argv`` and return its exit code, stdout and stderr."""
+    try:
+        code = myrafcli.main(list(argv))
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def rows(out: str) -> list[dict[str, Any]]:
+    """Return the rows of ``--format json`` output."""
+    result: list[dict[str, Any]] = json.loads(out)["rows"]
+    return result
+
+
+@pytest.fixture
+def star_file(tmp_path: Path) -> Path:
+    """A 120 x 100 image with three Gaussian stars on a noisy sky, and a header with times and a WCS."""
+    yy, xx = np.mgrid[0:100, 0:120]
+    data = 100.0 + np.random.default_rng(3).normal(0.0, 1.0, (100, 120))  # sky with noise
+    for x, y, flux in ((15, 12, 5000.0), (40, 30, 3000.0), (25, 38, 4000.0)):
+        data += flux / (2 * np.pi * 2.0**2) * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 2.0**2))
+    header = fits.Header()
+    header["CTYPE1"], header["CTYPE2"] = "RA---TAN", "DEC--TAN"
+    header["CRPIX1"], header["CRPIX2"] = 30.0, 25.0
+    header["CRVAL1"], header["CRVAL2"] = 85.25, -2.45
+    header["CD1_1"], header["CD1_2"], header["CD2_1"], header["CD2_2"] = -2e-4, 0.0, 0.0, 2e-4
+    header["DATE-OBS"] = "2020-01-01T20:00:00"
+    header["EXPTIME"] = 30.0
+    header["FILTER"] = "V"
+    header["OBJECT"] = "field"
+    path = tmp_path / "stars.fits"
+    fits.PrimaryHDU(data.astype(np.float32), header).writeto(path)
+    return path
+
+
+@pytest.fixture
+def two_files(tmp_path: Path, star_file: Path) -> list[Path]:
+    """Two copies of the star image in their own folder, the second in filter R."""
+    folder = tmp_path / "frames"
+    folder.mkdir()
+    first, second = folder / "a.fits", folder / "b.fits"
+    with fits.open(star_file) as hdul:
+        hdul.writeto(first)
+        hdul[0].header["FILTER"] = "R"
+        hdul.writeto(second)
+    return [first, second]
+
+
+# ----- the parser ---------------------------------------------------------------------
+
+
+def test_every_shared_method_and_batch_method_has_a_command() -> None:
+    myrafcli.build_parser()
+    covered = {method for methods in _common.COMMANDS.values() for method in methods}
+    batch = {"from_video", "from_cube", "from_image", "hselect", "group_by", "combine", "zero_combine",
+             "dark_combine", "flat_combine", "restore"}
+    excluded = {"data", "ccd", "coordinate_picker"}  # Python objects, or clicks in a window
+    missing = (set(protocol.METHODS) | batch) - excluded - covered
+    assert not missing, f"no command for: {', '.join(sorted(missing))}"
+
+
+def test_choices_match_the_library() -> None:
+    assert _complete.OPERATORS == utils.OPERATORS
+    assert _complete.INTERPOLANTS == utils.INTERPOLANTS
+    assert _complete.BOUNDARIES == utils.BOUNDARIES
+    assert _complete.BIN_METHODS == _geometry.BIN_METHODS
+    assert _complete.ALIGN_METHODS == _geometry.ALIGN_METHODS
+    assert _complete.COMBINE_METHODS == _calibration.COMBINE_METHODS
+    assert _complete.REJECTIONS == _calibration.REJECTIONS
+    assert _complete.SCALINGS == _calibration.SCALINGS
+    assert set(_complete.COMBINE_KINDS) == set(_calibration.PRESETS)
+    assert _complete.CENTER_ALGORITHMS == _photometry.CENTER_ALGORITHMS
+    assert _complete.SKY_ALGORITHMS == _photometry.SKY_ALGORITHMS
+    assert _complete.BACKENDS == (_photometry.METHOD,)
+    assert _complete.AIRMASS_TYPES == _timing.AIRMASS_TYPES
+
+
+def test_entry_point_allows_global_completion() -> None:
+    assert Path(myrafcli.__file__).read_text().startswith("# PYTHON_ARGCOMPLETE_OK")
+
+
+def test_no_command_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, _ = run(capsys)
+    assert code == 0 and "commands:" in out and "phot" in out
+
+
+def test_unknown_command_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    code, _, err = run(capsys, "nope")
+    assert code == 2 and "invalid choice" in err
+
+
+# ----- errors -------------------------------------------------------------------------
+
+
+def test_missing_file_is_one_line(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, err = run(capsys, "stat", "no_such_file.fits")
+    assert code == 1 and out == ""
+    assert err.strip() == "myraf: error: no file matches 'no_such_file.fits'"
+
+
+def test_debug_shows_the_traceback(capsys: pytest.CaptureFixture[str]) -> None:
+    code, _, err = run(capsys, "--debug", "stat", "no_such_file.fits")
+    assert code == 1 and "Traceback" in err and "FileNotFoundError" in err
+
+
+def test_usage_error_exits_2(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    code, _, err = run(capsys, "ccdproc", str(star_file), "-o", str(tmp_path / "out"))
+    assert code == 2 and "give at least one of --zero, --dark or --flat" in err
+
+
+def test_key_error_message_has_no_quotes(capsys: pytest.CaptureFixture[str], star_file: Path,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise KeyError("no such keyword")
+
+    monkeypatch.setattr(FitsArray, "imstat", fail)
+    code, _, err = run(capsys, "stat", str(star_file))
+    assert code == 1 and err.strip() == "myraf: error: no such keyword"
+
+
+def test_ctrl_c_exits_130(capsys: pytest.CaptureFixture[str], star_file: Path,
+                          monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupt(*args: Any, **kwargs: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(FitsArray, "imstat", interrupt)
+    code, _, err = run(capsys, "stat", str(star_file))
+    assert code == 130 and "cancelled" in err
+
+
+def test_broken_pipe_is_not_an_error(capsys: pytest.CaptureFixture[str], star_file: Path,
+                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise BrokenPipeError
+
+    monkeypatch.setattr(_common, "print_table", broken)
+    dup2 = []
+    monkeypatch.setattr(myrafcli.os, "dup2", lambda *args: dup2.append(args))
+    monkeypatch.setattr(myrafcli.sys.stdout, "fileno", lambda: 1, raising=False)
+    code, _, _ = run(capsys, "stat", str(star_file))
+    assert code == 0 and dup2
+
+
+def test_log_level(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, _, _ = run(capsys, "--log-level", "debug", "stat", str(star_file))
+    assert code == 0
+
+
+# ----- printing tables ----------------------------------------------------------------
+
+
+def test_stat_formats(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, out, _ = run(capsys, "stat", str(star_file))
+    assert code == 0 and "npix" in out and "12000" in out and "#" not in out  # no positions, no origin line
+    code, out, _ = run(capsys, "stat", str(star_file), "--format", "csv")
+    assert out.splitlines()[0] == "image,npix,mean,stddev,min,max"
+    code, out, _ = run(capsys, "stat", str(star_file), "-f", "json")
+    data = json.loads(out)
+    assert data["rows"][0]["npix"] == 12000 and "pixel_origin" not in data
+
+
+def test_empty_table(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, out, _ = run(capsys, "history", str(star_file))
+    assert code == 0 and "(no rows)" in out
+
+
+def test_value_one_based(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, out, _ = run(capsys, "value", str(star_file), "--xy", "15", "12", "-f", "json")
+    zero = json.loads(out)
+    assert zero["pixel_origin"] == 0 and zero["rows"][0]["x"] == 15
+    code, out, _ = run(capsys, "value", str(star_file), "--xy", "16", "13", "--one-based", "-f", "json")
+    one = json.loads(out)
+    assert one["pixel_origin"] == 1 and one["rows"][0]["x"] == 16
+    assert one["rows"][0]["value"] == pytest.approx(zero["rows"][0]["value"])
+
+
+def test_origin_line_in_table_and_csv(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    _, out, _ = run(capsys, "value", str(star_file), "--xy", "1", "1")
+    assert out.startswith("# pixel positions count from 0 (add 1 for IRAF/DS9)")
+    _, out, _ = run(capsys, "value", str(star_file), "--xy", "1", "1", "--one-based", "-f", "csv")
+    assert out.startswith("# pixel positions count from 1 (IRAF/DS9)")
+
+
+# ----- header commands ----------------------------------------------------------------
+
+
+def test_header(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, out, _ = run(capsys, "header", str(star_file), "-f", "json")
+    assert list(rows(out)[0]) == ["image", "key", "value", "comment"]
+    found = {row["key"]: row["value"] for row in rows(out)}
+    assert code == 0 and found["FILTER"] == "V" and found["EXPTIME"] == 30.0  # values keep their types
+    code, out, _ = run(capsys, "header", str(star_file), "--cards")
+    assert out.startswith(f"# {star_file}") and "FILTER  = 'V       '" in out
+
+
+def test_hedit_set_delete_and_history(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    out_dir = tmp_path / "edited"
+    code, _, err = run(capsys, "hedit", str(star_file), "-k", "OBSERVER", "-v", "Ali", "-k", "GAIN", "-v", "1.5",
+                       "-c", "who", "-c", "e/ADU", "-o", str(out_dir))
+    assert code == 0 and "wrote 1 image(s)" in err
+    header = fits.getheader(out_dir / "stars.fits")
+    assert header["OBSERVER"] == "Ali" and header["GAIN"] == 1.5 and header.comments["GAIN"] == "e/ADU"
+
+    code, _, _ = run(capsys, "hedit", str(out_dir / "stars.fits"), "-k", "GAIN", "--delete", "-o", str(out_dir),
+                     "--overwrite", "-q")
+    assert code == 0 and "GAIN" not in fits.getheader(out_dir / "stars.fits")
+
+    code, out, _ = run(capsys, "hedit", str(star_file), "-k", "COPY", "-v", "FILTER", "--value-is-key", "-o",
+                       str(tmp_path / "copy"), "-q")
+    assert code == 0 and fits.getheader(tmp_path / "copy" / "stars.fits")["COPY"] == "V"
+
+    code, out, _ = run(capsys, "history", str(out_dir / "stars.fits"), "-f", "json")
+    entries = [row["history"] for row in rows(out)]
+    assert len(entries) == 2 and entries[1].startswith("hedit(keys=['GAIN']")
+
+
+def test_hedit_in_place(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, _, err = run(capsys, "hedit", str(star_file), "-k", "OBSERVER", "-v", "Ali", "-c", "MYRaf adds it")
+    assert code == 0 and "edited 1 file(s) in place" in err
+    header = fits.getheader(star_file)
+    assert header["OBSERVER"] == "Ali" and header.comments["OBSERVER"] == "MYRaf adds it"
+    code, _, err = run(capsys, "hedit", str(star_file), "-k", "A", "-v", "1", "--overwrite")
+    assert code == 2 and "--overwrite needs --output-dir" in err
+
+
+def test_hedit_refuses_existing_files_without_overwrite(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, _, err = run(capsys, "hedit", str(star_file), "-k", "A", "-v", "1", "-o", str(star_file.parent))
+    assert code == 1 and "use --overwrite" in err and "overwrite=True" not in err
+
+
+@pytest.mark.parametrize(("argv", "message"), [
+    (["-k", "A"], "one --value for each --key"),
+    (["-k", "A", "-v", "1", "--delete"], "--delete takes no --value"),
+    (["-k", "A", "-v", "1", "-c", "x", "-c", "y"], "one --comment for each --key"),
+])
+def test_hedit_usage_errors(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path, argv: list[str],
+                            message: str) -> None:
+    code, _, err = run(capsys, "hedit", str(star_file), *argv, "-o", str(tmp_path / "out"))
+    assert code == 2 and message in err
+
+
+def test_hselect_and_group(capsys: pytest.CaptureFixture[str], two_files: list[Path]) -> None:
+    pattern = str(two_files[0].parent / "*.fits")
+    code, out, _ = run(capsys, "hselect", pattern, "-k", "FILTER", "EXPTIME", "NOPE", "-f", "json")
+    found = rows(out)
+    assert code == 0 and [row["key"] for row in found] == ["FILTER", "EXPTIME", "NOPE"] * 2
+    assert [row["value"] for row in found] == ["V", 30.0, None, "R", 30.0, None]
+
+    code, out, _ = run(capsys, "group", pattern, "-k", "filter", "-f", "json")
+    groups = json.loads(out)["groups"]
+    assert code == 0 and [group["values"] for group in groups] == [{"FILTER": "V"}, {"FILTER": "R"}]
+    assert [group["images"] for group in groups] == [[str(two_files[0])], [str(two_files[1])]]
+
+    code, out, _ = run(capsys, "group", pattern, "-k", "FILTER")
+    assert out.startswith("# group 1: FILTER='V' (1 image(s))") and "# group 2: FILTER='R'" in out
+    assert "comment" not in out and str(two_files[1]) in out
+    code, out, _ = run(capsys, "group", pattern, "-k", "FILTER", "-f", "csv")
+    assert out.splitlines()[:3] == ["# group 1: FILTER='V' (1 image(s))", "image", str(two_files[0])]
+
+
+def test_several_patterns(capsys: pytest.CaptureFixture[str], two_files: list[Path], star_file: Path) -> None:
+    code, out, _ = run(capsys, "stat", str(two_files[0]), str(star_file), "-f", "json")
+    assert code == 0 and len(rows(out)) == 2
+
+
+def test_hcalc_shift(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    code, _, _ = run(capsys, "hcalc", "shift", str(star_file), "--amount", "30", "--unit", "min", "-o",
+                     str(tmp_path / "out"))
+    assert code == 0
+    assert fits.getheader(tmp_path / "out" / "stars.fits")["MY-DATE"] == "2020-01-01T20:30:00.000"
+
+
+def test_hcalc_timing_print_and_write(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    site = ["--site", "40", "30", "1000", "--target", "05:41:00 -02:27:00"]
+    code, out, _ = run(capsys, "hcalc", "timing", str(star_file), *site, "-f", "json")
+    row = rows(out)[0]
+    assert code == 0 and row["jd"] == pytest.approx(2458850.333506944, abs=1e-6)
+    assert row["airmass"] > 1 and row["hjd"] != row["jd"]
+
+    code, _, _ = run(capsys, "hcalc", "timing", str(star_file), *site, "--iraf-keys", "-o", str(tmp_path / "w"))
+    header = fits.getheader(tmp_path / "w" / "stars.fits")
+    assert code == 0 and header["JD"] == pytest.approx(row["jd"]) and "AIRMASS" in header
+
+    code, out, _ = run(capsys, "hcalc", "timing", str(star_file), *site, "--sec-z", "--airmass", "middle",
+                       "-f", "json")
+    assert rows(out)[0]["airmass"] != row["airmass"]
+
+
+def test_hcalc_timing_named_observatory(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    run(capsys, "observatory", "add", "Home", "--lat", "40", "--lon", "30", "--height", "1000")
+    code, out, _ = run(capsys, "hcalc", "timing", str(star_file), "--location", "Home", "--target",
+                       "05:41:00 -02:27:00", "-f", "json")
+    assert code == 0 and rows(out)[0]["altitude"] > 0
+
+
+def test_hcalc_iraf_keys_needs_output(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, _, err = run(capsys, "hcalc", "timing", str(star_file), "--site", "40", "30", "0", "--iraf-keys")
+    assert code == 2 and "--iraf-keys needs --output-dir" in err
+
+
+# ----- arithmetic and geometry --------------------------------------------------------
+
+
+@pytest.mark.parametrize(("operator", "factor"), [("*", 2.0), ("mul", 2.0), ("+", None), ("pow", None)])
+def test_arith_with_a_number(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path, operator: str,
+                             factor: float | None) -> None:
+    code, _, _ = run(capsys, "arith", str(star_file), operator, "2", "-o", str(tmp_path / "out"))
+    assert code == 0
+    result = fits.getdata(tmp_path / "out" / "stars.fits")
+    original = fits.getdata(star_file)
+    expected = {"*": original * 2, "mul": original * 2, "+": original + 2, "pow": original**2}[operator]
+    np.testing.assert_allclose(result, expected, rtol=1e-6)
+
+
+def test_arith_with_images(capsys: pytest.CaptureFixture[str], two_files: list[Path], star_file: Path,
+                           tmp_path: Path) -> None:
+    pattern = str(two_files[0].parent / "*.fits")
+    code, _, _ = run(capsys, "arith", pattern, "-", str(star_file), "-o", str(tmp_path / "one"))
+    assert code == 0 and np.all(fits.getdata(tmp_path / "one" / "b.fits") == 0)
+    code, _, _ = run(capsys, "arith", pattern, "/", pattern, "--reverse", "-o", str(tmp_path / "pairs"))
+    assert code == 0 and np.all(fits.getdata(tmp_path / "pairs" / "a.fits") == 1)
+
+
+@pytest.mark.parametrize("argv", [
+    ["bin", "--factor", "2"],
+    ["bin", "--factor", "2", "1", "--method", "sum"],
+    ["crop", "--x", "1", "--y", "2", "--width", "10", "--height", "8"],
+    ["rotate", "-d", "90"],
+    ["shift", "--dx", "1.5", "--dy", "-2", "--boundary", "constant", "--constant", "7"],
+    ["shift", "--dx", "0.5", "--dy", "0.5", "--interpolant", "poly3", "--match-iraf"],
+])
+def test_geometry(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path, argv: list[str]) -> None:
+    command, *options = argv
+    code, _, err = run(capsys, command, str(star_file), *options, "-o", str(tmp_path / "out"))
+    assert code == 0, err
+    assert (tmp_path / "out" / "stars.fits").is_file()
+
+
+def test_bin_shape_and_too_many_factors(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    run(capsys, "bin", str(star_file), "--factor", "2", "5", "-o", str(tmp_path / "out"))
+    assert fits.getdata(tmp_path / "out" / "stars.fits").shape == (20, 60)
+    code, _, err = run(capsys, "bin", str(star_file), "--factor", "1", "2", "3", "-o", str(tmp_path / "bad"))
+    assert code == 2 and "one bin factor, or two" in err
+
+
+def test_crop_one_based(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    run(capsys, "crop", str(star_file), "--x", "11", "--y", "6", "--width", "4", "--height", "3", "--one-based",
+        "-o", str(tmp_path / "one"))
+    run(capsys, "crop", str(star_file), "--x", "10", "--y", "5", "--width", "4", "--height", "3",
+        "-o", str(tmp_path / "zero"))
+    np.testing.assert_array_equal(fits.getdata(tmp_path / "one" / "stars.fits"),
+                                  fits.getdata(tmp_path / "zero" / "stars.fits"))
+
+
+def test_fast_path_refuses_iraf_only_interpolant(capsys: pytest.CaptureFixture[str], star_file: Path,
+                                                 tmp_path: Path) -> None:
+    code, _, err = run(capsys, "shift", str(star_file), "--dx", "1", "--dy", "1", "--interpolant", "sinc",
+                       "-o", str(tmp_path / "out"))
+    assert code == 1 and "match_iraf=True" in err
+
+
+def test_align(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    run(capsys, "shift", str(star_file), "--dx", "2", "--dy", "1", "-o", str(tmp_path / "moved"))
+    code, _, err = run(capsys, "align", str(tmp_path / "moved" / "stars.fits"), "-r", str(star_file), "--method",
+                       "wcs", "-o", str(tmp_path / "aligned"))
+    assert code == 0, err
+    aligned = fits.getdata(tmp_path / "aligned" / "stars.fits")
+    np.testing.assert_allclose(aligned[5:-5, 5:-5], fits.getdata(star_file)[5:-5, 5:-5], rtol=1e-4)
+
+
+def test_align_reference_must_exist(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    code, _, err = run(capsys, "align", str(star_file), "-r", str(tmp_path / "none.fits"), "-o", str(tmp_path))
+    assert code == 1 and "no such file" in err
+
+
+# ----- calibration --------------------------------------------------------------------
+
+
+@pytest.fixture
+def frames(tmp_path: Path) -> Path:
+    """A folder of three 20 x 20 frames: bias 100, dark 10/s over 10 s, flat 1000, with EXPTIME."""
+    folder = tmp_path / "raw"
+    folder.mkdir()
+    rng = np.random.default_rng(1)
+    for name, level, exptime in (("bias", 100.0, 0.0), ("dark", 200.0, 10.0), ("flat", 1100.0, 1.0),
+                                 ("science", 1300.0, 10.0)):
+        for index in range(3):
+            data = (level + rng.normal(0, 1, (20, 20))).astype(np.float32)
+            fits.PrimaryHDU(data, fits.Header({"EXPTIME": exptime})).writeto(folder / f"{name}{index}.fits")
+    return folder
+
+
+def test_combine_presets_and_ccdproc(capsys: pytest.CaptureFixture[str], frames: Path, tmp_path: Path) -> None:
+    zero, dark, flat = (str(tmp_path / f"master_{kind}.fits") for kind in ("zero", "dark", "flat"))
+    assert run(capsys, "combine", str(frames / "bias*.fits"), "--kind", "zero", "--output", zero)[0] == 0
+    assert run(capsys, "combine", str(frames / "dark*.fits"), "--kind", "dark", "--output", dark)[0] == 0
+    assert run(capsys, "combine", str(frames / "flat*.fits"), "--kind", "flat", "--reject", "none",
+               "--output", flat)[0] == 0
+    assert np.median(fits.getdata(zero)) == pytest.approx(100, abs=1)
+
+    code, _, err = run(capsys, "ccdproc", str(frames / "science*.fits"), "--zero", zero, "--dark", dark,
+                       "--flat", flat, "--exposure", "EXPTIME", "-o", str(tmp_path / "reduced"))
+    assert code == 0, err
+    header = fits.getheader(tmp_path / "reduced" / "science0.fits")
+    assert {"ZEROCOR", "DARKCOR", "FLATCOR"} <= set(header)
+
+    code, _, err = run(capsys, "ccdproc", str(tmp_path / "reduced" / "science0.fits"), "--zero", zero, "-o",
+                       str(tmp_path / "again"))
+    assert code == 1 and "already zero corrected" in err
+    code, _, _ = run(capsys, "ccdproc", str(tmp_path / "reduced" / "science0.fits"), "--zero", zero, "--force",
+                     "--exposure", "none", "-o", str(tmp_path / "again"))
+    assert code == 0
+
+
+def test_combine_plain_with_options(capsys: pytest.CaptureFixture[str], frames: Path, tmp_path: Path) -> None:
+    out = tmp_path / "median.fits"
+    code, _, err = run(capsys, "combine", str(frames / "bias*.fits"), "--method", "median", "--reject", "minmax",
+                       "--nlow", "1", "--nhigh", "1", "--output", str(out))
+    assert code == 0, err
+    history = Fits.from_path(out).history()
+    assert "method='median'" in history[-1] and "nlow=1" in history[-1]
+    code, _, err = run(capsys, "combine", str(frames / "bias*.fits"), "--output", str(out))
+    assert code == 1 and "myraf: error:" in err
+    code, _, _ = run(capsys, "combine", str(frames / "bias*.fits"), "--output", str(out), "--overwrite")
+    assert code == 0
+
+
+def test_clean(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    kernel = tmp_path / "kernel.txt"
+    np.savetxt(kernel, np.ones((3, 3)) / 9)
+    npy = tmp_path / "kernel.npy"
+    np.save(npy, np.ones((3, 3)) / 9)
+    code, _, err = run(capsys, "clean", str(star_file), "--no-sepmed", "--no-gain-apply", "--niter", "1",
+                       "--fsmode", "convolve", "--psfk", str(kernel), "-o", str(tmp_path / "out"))
+    assert code == 0, err
+    entry = Fits.from_path(tmp_path / "out" / "stars.fits").history()[-1]
+    assert "sepmed=False" in entry and "gain_apply=False" in entry and "psfk=array(shape=(3, 3)" in entry
+    code, _, err = run(capsys, "clean", str(star_file), "--niter", "1", "--psfk", str(npy), "-o",
+                       str(tmp_path / "npy"))
+    assert code == 0, err
+
+
+# ----- detection and photometry -------------------------------------------------------
+
+
+def test_extract_daofind_and_phot_from_a_table(capsys: pytest.CaptureFixture[str], star_file: Path,
+                                               tmp_path: Path) -> None:
+    code, out, _ = run(capsys, "extract", str(star_file), "--box-size", "16", "-f", "csv")
+    assert code == 0 and out.startswith("# pixel positions count from 0")
+    sources = tmp_path / "sources.csv"
+    sources.write_text(out)
+    table = QTable.read(sources, format="ascii.csv", comment="#")
+    assert len(table) == 3 and {"sky_centroid_ra", "sky_centroid_dec"} <= set(table.colnames)
+
+    code, out, _ = run(capsys, "daofind", str(star_file), "--fwhm", "4.7", "--sigma", "1", "--threshold", "50",
+                       "--sharpness", "0", "2", "--roundness", "-2", "2", "-f", "json")
+    assert code == 0 and len(rows(out)) == 3
+
+    code, out, _ = run(capsys, "phot", str(star_file), "-p", str(sources), "-a", "3", "5", "--itime", "EXPTIME",
+                       "--headers", "FILTER", "-f", "json")
+    measured = rows(out)
+    assert code == 0 and len(measured) == 6 and measured[0]["FILTER_hea"] == "V"
+
+
+def test_extract_one_based(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    _, zero, _ = run(capsys, "extract", str(star_file), "--box-size", "16", "-f", "json")
+    _, one, _ = run(capsys, "extract", str(star_file), "--box-size", "16", "--one-based", "-f", "json")
+    assert rows(one)[0]["x_centroid"] == pytest.approx(rows(zero)[0]["x_centroid"] + 1)
+
+
+def test_phot_xy_sky_and_one_based(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    _, out, _ = run(capsys, "phot", str(star_file), "--xy", "15", "12", "--calgorithm", "centroid", "-f", "json")
+    zero = rows(out)[0]
+    _, out, _ = run(capsys, "phot", str(star_file), "--xy", "16", "13", "--one-based", "--calgorithm", "centroid",
+                    "-f", "json")
+    one = rows(out)[0]
+    assert one["x"] == 16 and one["flux"] == pytest.approx(zero["flux"])
+    sky = f"{zero['ra']} {zero['dec']}"
+    code, out, err = run(capsys, "phot", str(star_file), "--sky", sky, "-f", "json")
+    assert code == 0, err
+    assert rows(out)[0]["x"] == pytest.approx(zero["x_centroid"], abs=1e-6)  # ra/dec are the centroid's
+
+
+def test_phot_positions_from_ra_dec_table(capsys: pytest.CaptureFixture[str], star_file: Path,
+                                          tmp_path: Path) -> None:
+    _, out, _ = run(capsys, "p2s", str(star_file), "--xy", "15", "12", "-f", "csv")
+    table = tmp_path / "sky.csv"
+    table.write_text("\n".join(line for line in out.splitlines() if not line.startswith("#")).replace(
+        "image,x,y,", "image,px,py,"))
+    code, out, err = run(capsys, "phot", str(star_file), "-p", str(table), "-f", "json")
+    assert code == 0, err
+    assert rows(out)[0]["x"] == pytest.approx(15, abs=1e-6)
+
+
+def test_phot_positions_errors(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    code, _, err = run(capsys, "phot", str(star_file))
+    assert code == 2 and "give positions with --xy, --positions or --sky" in err
+    code, _, err = run(capsys, "phot", str(star_file), "--xy", "1", "1", "--sky", "1 1")
+    assert code == 2 and "not with --xy and --sky" in err
+    bad = tmp_path / "bad.csv"
+    bad.write_text("a,b\n1,2\n")
+    code, _, err = run(capsys, "phot", str(star_file), "-p", str(bad))
+    assert code == 2 and "no x/y" in err
+    code, _, err = run(capsys, "phot", str(star_file), "-p", str(tmp_path / "missing.csv"))
+    assert code == 1 and "no such file" in err
+    code, _, err = run(capsys, "phot", str(star_file), "--xy", "1", "1", "--reference", "1")
+    assert code == 2 and "--reference needs --track" in err
+
+
+def test_phot_tracking(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    run(capsys, "shift", str(star_file), "--dx", "2", "--dy", "1", "-o", str(tmp_path / "moved"))
+    frames = [str(star_file), str(tmp_path / "moved" / "stars.fits")]
+    code, out, err = run(capsys, "phot", *frames, "--track", "--xy", "15", "12", "--xy", "40", "30", "-f", "json")
+    assert code == 0, err
+    measured = rows(out)
+    assert [(row["order"], row["id"]) for row in measured] == [(1, 1), (1, 2), (2, 1), (2, 2)]
+    assert measured[2]["x"] == pytest.approx(17, abs=0.1)  # the star moved with the frame
+    code, out, err = run(capsys, "phot", *frames, "--track", "--reference", str(star_file), "--xy", "15", "12",
+                         "-f", "json")
+    assert code == 0, err
+    assert [row["id"] for row in rows(out)] == [1, 1]
+
+
+def test_background(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    code, out, _ = run(capsys, "background", str(star_file), "--box-size", "10", "-f", "json")
+    assert code == 0 and rows(out)[0]["background"] == pytest.approx(100, abs=5)
+    code, _, _ = run(capsys, "background", str(star_file), "--box-size", "10", "-o", str(tmp_path / "bg"))
+    assert code == 0 and fits.getdata(tmp_path / "bg" / "stars.fits").shape == (100, 120)
+    code, _, _ = run(capsys, "background", str(star_file), "--box-size", "10", "--rms", "-o", str(tmp_path / "bg"),
+                     "--overwrite")
+    assert code == 0 and np.median(fits.getdata(tmp_path / "bg" / "stars.fits")) < 5
+
+
+# ----- astrometry ---------------------------------------------------------------------
+
+
+def test_p2s_and_s2p_round_trip(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, out, _ = run(capsys, "p2s", str(star_file), "--xy", "10", "20", "-f", "json")
+    sky = rows(out)[0]
+    assert code == 0 and {"ra", "dec"} <= set(sky)
+    code, out, _ = run(capsys, "s2p", str(star_file), "--ra", str(sky["ra"]), "--dec", str(sky["dec"]), "-f", "json")
+    back = rows(out)[0]
+    assert back["x"] == pytest.approx(10) and back["y"] == pytest.approx(20)
+    code, out, _ = run(capsys, "s2p", str(star_file), "--sky", f"{sky['ra']} {sky['dec']}", "--one-based",
+                       "-f", "json")
+    assert rows(out)[0]["x"] == pytest.approx(11)
+
+
+def test_s2p_usage_errors(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    assert run(capsys, "s2p", str(star_file))[0] == 2
+    code, _, err = run(capsys, "s2p", str(star_file), "--sky", "1 1", "--ra", "1", "--dec", "1")
+    assert code == 2 and "not both" in err
+
+
+def test_map2sky_and_solve_call_the_library(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: dict[str, Any] = {}
+
+    def map_to_sky(self: FitsArray) -> QTable:
+        return QTable({"image": self.labels(), "name": ["M42"], "x": [1.0], "y": [2.0]})
+
+    def solve_field(self: FitsArray, api_key: str | None, timeout: int, force: bool,
+                    save_to: str | None = None) -> FitsArray:
+        calls.update(api_key=api_key, timeout=timeout, force=force)
+        return self.hedit("SOLVED", True, save_to=save_to)
+
+    monkeypatch.setattr(FitsArray, "map_to_sky", map_to_sky)
+    monkeypatch.setattr(FitsArray, "solve_field", solve_field)
+    code, out, _ = run(capsys, "map2sky", str(star_file), "-f", "json")
+    assert code == 0 and rows(out)[0]["name"] == "M42"
+    code, _, _ = run(capsys, "solve", str(star_file), "--api-key", "abc", "--timeout", "5", "--force-image-upload",
+                     "-o", str(tmp_path / "solved"))
+    assert code == 0 and calls == {"api_key": "abc", "timeout": 5, "force": True}
+    assert fits.getheader(tmp_path / "solved" / "stars.fits")["SOLVED"] is True
+
+
+# ----- show ---------------------------------------------------------------------------
+
+
+def test_show_to_files(capsys: pytest.CaptureFixture[str], two_files: list[Path], tmp_path: Path) -> None:
+    png = tmp_path / "one.png"
+    code, _, err = run(capsys, "show", str(two_files[0]), "--output", str(png), "--xy", "15", "12", "--no-scale")
+    assert code == 0 and png.read_bytes()[:4] == b"\x89PNG" and "wrote" in err
+    gif = tmp_path / "all.gif"
+    code, _, _ = run(capsys, "show", str(two_files[0].parent / "*.fits"), "--output", str(gif), "--interval", "50")
+    assert code == 0 and gif.read_bytes()[:3] == b"GIF"
+
+
+def test_show_without_a_display(capsys: pytest.CaptureFixture[str], star_file: Path,
+                                monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_window() -> None:
+        raise DisplayError("no window can be opened here: save to a file instead (--output in the CLI)")
+
+    monkeypatch.setattr(utils.Checker, "display", staticmethod(no_window))
+    code, out, err = run(capsys, "show", str(star_file))
+    assert code == 1 and out == "" and "--output" in err and len(err.strip().splitlines()) == 1
+
+
+# ----- converting ---------------------------------------------------------------------
+
+
+def test_from_image(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    import cv2
+
+    for name in ("one", "two"):
+        cv2.imwrite(str(tmp_path / f"{name}.png"), np.full((6, 8, 3), 50, np.uint8))
+    code, _, err = run(capsys, "from-image", str(tmp_path / "*.png"), "-o", str(tmp_path / "fits"))
+    assert code == 0 and "wrote 2 image(s)" in err
+    assert fits.getdata(tmp_path / "fits" / "one.fits").shape == (6, 8)
+    code, _, err = run(capsys, "from-image", str(tmp_path / "*.jpg"), "-o", str(tmp_path / "fits"))
+    assert code == 1 and "no file matches" in err
+
+
+def test_from_video_and_cube(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    import cv2
+
+    video = tmp_path / "night.avi"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (8, 6))
+    for index in range(3):
+        writer.write(np.full((6, 8, 3), 40 * (index + 1), np.uint8))
+    writer.release()
+    code, _, err = run(capsys, "from-video", str(video), "--start-time", "2459000.5", "-o", str(tmp_path / "v"))
+    assert code == 0 and "wrote 3 frame(s)" in err
+    assert fits.getheader(tmp_path / "v" / "night_00001.fits")["DATE-OBS"].startswith("2020-05-31T00:00:00.1")
+
+    cube = tmp_path / "stack.fits"
+    fits.PrimaryHDU(np.arange(2 * 3 * 4, dtype=np.int16).reshape(2, 3, 4)).writeto(cube)
+    code, _, err = run(capsys, "from-cube", str(cube), "--hdu", "0", "-o", str(tmp_path / "c"))
+    assert code == 0 and "wrote 2 plane(s)" in err
+    assert fits.getdata(tmp_path / "c" / "stack_00001.fits").shape == (3, 4)
+
+
+# ----- settings, observatories, temporary sessions, completion --------------------------
+
+
+def test_config(capsys: pytest.CaptureFixture[str], config_folder: Path) -> None:
+    assert run(capsys, "config", "set", "temp.auto_clean", "false")[1].strip() == "false"
+    assert run(capsys, "config", "get", "temp.auto_clean")[1].strip() == "false"
+    code, out, _ = run(capsys, "config", "show", "-f", "json")
+    assert code == 0 and json.loads(out)["temp.auto_clean"] is False
+    code, out, _ = run(capsys, "config", "show")
+    assert "temp.auto_clean" in out
+    assert run(capsys, "config", "reset", "temp.auto_clean")[0] == 0
+    assert run(capsys, "config", "get", "temp.auto_clean")[1].strip() == "true"
+    run(capsys, "config", "set", "workers", "3")
+    assert run(capsys, "config", "reset")[0] == 0
+    assert run(capsys, "config", "get", "workers")[1].strip() == "0"
+    assert run(capsys, "config", "path")[1].strip() == str(config_folder)
+    code, _, err = run(capsys, "config", "set", "workers", "many")
+    assert code == 1 and "workers" in err
+
+
+def test_observatory(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    from myraflib.config import Config
+
+    monkeypatch.setattr(Config, "_astropy_sites", staticmethod(lambda: ["Roque de los Muchachos"]))
+    assert run(capsys, "observatory", "add", "Home", "--lat", "40", "--lon", "30")[0] == 0
+    assert run(capsys, "observatory", "list", "--own")[1].split("\n")[0] == "Home"
+    assert "Roque de los Muchachos" in run(capsys, "observatory", "list")[1]
+    code, out, _ = run(capsys, "observatory", "show", "Home", "-f", "json")
+    assert code == 0 and rows(out)[0]["lat"] == pytest.approx(40)
+    assert run(capsys, "observatory", "remove", "Home")[0] == 0
+    code, _, err = run(capsys, "observatory", "remove", "Home")
+    assert code == 1 and "not one of your observatories" in err
+
+
+def test_analyze(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path,
+                 monkeypatch: pytest.MonkeyPatch) -> None:
+    from myraflib import temp
+    from myraflib.config import config
+
+    config.set("temp.folder", str(tmp_path / "tmp"))
+    config.set("temp.auto_clean", False)
+    monkeypatch.setattr(temp, "budget_bytes", lambda: 0)
+    spilled = FitsArray.from_paths([star_file]).bin(2)  # over budget: spilled to a session folder
+    session = temp.session()
+    session.keep_on_exit()
+    monkeypatch.setattr(temp, "_alive", lambda manifest, name: False)  # as if this process had died
+
+    code, out, _ = run(capsys, "analyze", "-f", "json")
+    found = rows(out)
+    assert code == 0 and found[0]["session"] == session.name and found[0]["finished"] == 1
+    code, _, err = run(capsys, "analyze", "--restore", session.name)
+    assert code == 2 and "--restore needs --output-dir" in err
+    code, _, err = run(capsys, "analyze", "--restore", session.name, "-o", str(tmp_path / "restored"))
+    assert code == 0 and (tmp_path / "restored" / "stars.fits").is_file()
+    assert len(spilled) == 1  # kept alive until here: its file is the finished frame
+    code, _, err = run(capsys, "analyze", "--delete", session.name)
+    assert code == 0 and "freed" in err
+    run(capsys, "analyze", "--all")
+    assert rows(run(capsys, "analyze", "-f", "json")[1]) == []
+
+
+@pytest.mark.parametrize("shell", ["bash", "zsh", "fish"])
+def test_completion_script(capsys: pytest.CaptureFixture[str], shell: str) -> None:
+    code, out, _ = run(capsys, "completion", shell)
+    assert code == 0 and "myraf" in out and len(out.splitlines()) > 5
+
+
+def test_completers(star_file: Path, config_folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from argparse import Namespace
+
+    from myraflib.config import Config, config
+
+    monkeypatch.setattr(Config, "_astropy_sites", staticmethod(lambda: ["Roque de los Muchachos"]))
+    config.add_observatory("Home", 40, 30)
+    assert _complete.observatories() == ["Home", "Roque de los Muchachos"]
+    assert _complete.own_observatories() == ["Home"]
+    assert "api_key" in _complete.settings_keys()
+    keys = _complete.header_keys(parsed_args=Namespace(file=[str(star_file.parent / "*.fits")]))
+    assert "FILTER" in keys and "HISTORY" not in keys
+    assert _complete.header_keys(parsed_args=Namespace(file=None)) == []
+    not_fits = star_file.parent / "notes.txt"
+    not_fits.write_text("hello")
+    assert _complete.header_keys(parsed_args=Namespace(file=[str(not_fits)])) == []
+    assert _complete.sessions() == []
+
+
+def test_tab_completion_through_argcomplete(tmp_path: Path) -> None:
+    """``myraf ph<Tab>`` gives ``phot`` and ``myraf phot --back<Tab>`` gives ``--backend``, as the shell would see.
+
+    Run in a new process, as the shell does: argcomplete writes to file
+    descriptors 8 and 9 and ends the process.
+    """
+    import os
+    import subprocess
+    import sys
+
+    out = tmp_path / "completions"
+
+    def complete(line: str) -> list[str]:
+        env = dict(os.environ, _ARGCOMPLETE="1", _ARGCOMPLETE_IFS="\n", COMP_LINE=line, COMP_POINT=str(len(line)),
+                   _ARGCOMPLETE_STDOUT_FILENAME=str(out))
+        subprocess.run([sys.executable, "-c", "import myrafcli; myrafcli.main()"], env=env, check=True,
+                       stdin=subprocess.DEVNULL, capture_output=True)
+        return [word.strip() for word in out.read_text().split("\n")]
+
+    assert complete("myraf ph") == ["phot"]
+    assert complete("myraf phot --back") == ["--backend"]
+    assert set(complete("myraf combine --kind ")) == {"plain", "zero", "dark", "flat"}
+
+
+def test_progress_only_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    from argparse import Namespace
+
+    monkeypatch.setattr("sys.stderr.isatty", lambda: True, raising=False)
+    assert _common.progress(Namespace(quiet=False)) is True
+    assert _common.progress(Namespace(quiet=True)) is False
+    monkeypatch.setattr("sys.stderr.isatty", lambda: False, raising=False)
+    assert _common.progress(Namespace(quiet=False)) is False
+
+
+def test_read_table_falls_back_to_ascii(tmp_path: Path) -> None:
+    path = tmp_path / "stars.dat"
+    path.write_text("x y\n1 2\n3 4\n")
+    assert _common.read_table(str(path))["y"].tolist() == [2, 4]
+
+
+def test_detection_columns_are_printable(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    """Every column ``extract`` makes survives CSV printing (SkyCoord columns become ra/dec)."""
+    code, out, _ = run(capsys, "extract", str(star_file), "--box-size", "16", "-f", "csv")
+    header = out.splitlines()[1].split(",")
+    assert code == 0 and "sky_centroid_ra" in header
+    assert set(_detection.EXTRACT_COLUMNS) - {"sky_centroid"} <= set(header)

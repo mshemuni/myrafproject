@@ -197,27 +197,39 @@ def split_entry(entry: str) -> tuple[str, str]:
     return entry.strip(), ""
 
 
-def header_table(header: fits.Header, label: str) -> QTable:
-    """Return the header as a one-row ``QTable``: an ``image`` column (``label``), then one column per keyword.
+def header_table(header: fits.Header, label: str, keys: str | Sequence[str] | None = None) -> QTable:
+    """Return the header as a ``QTable`` of ``image, key, value, comment``, one row per card.
 
-    Keyword columns hold objects, so tables of several images stack even when a
-    keyword's type differs between them (``EXPTIME = 30`` and ``'30s'``).
-    ``HISTORY`` and ``COMMENT`` cards are joined with newlines into one column each.
+    Without ``keys``: every card except ``HISTORY`` and ``COMMENT`` (see
+    ``history()``). With ``keys``: those keywords, in the order given; one the
+    header lacks keeps its row with ``value`` and ``comment`` masked. ``value``
+    holds objects, so tables of several images stack even when a keyword's type
+    differs between them (``EXPTIME = 30`` and ``'30s'``).
     """
-    row: dict[str, Any] = {}
-    for keyword in header:
-        if not keyword or keyword in row:
-            continue
-        if keyword in _MULTI_VALUE_KEYWORDS:
-            row[keyword] = "\n".join(str(value) for value in header[keyword])
-        else:
-            row[keyword] = header[keyword]
-    table = QTable({"image": [label]})
-    for keyword, value in row.items():
-        column = Column(length=1, dtype=object, name=keyword)
-        column[0] = value  # set after creation, so numpy never turns a value into an array
-        table[keyword] = column
-    return table
+    cards: list[tuple[str, Any, str | None]]
+    if keys is None:
+        cards = [(card.keyword, card.value, card.comment) for card in header.cards
+                 if card.keyword and card.keyword not in _MULTI_VALUE_KEYWORDS]
+    else:
+        key_list = _keywords(keys)
+        if not key_list:
+            raise ValueError("give at least one keyword")
+        Checker.unique("keywords", key_list)
+        cards = [(key, header[key], header.comments[key]) if key in header else (key, None, None)
+                 for key in key_list]
+    values = MaskedColumn(length=len(cards), dtype=object, name="value", mask=True)
+    for row, (_, value, _) in enumerate(cards):
+        if value is not None and not isinstance(value, fits.card.Undefined):
+            values[row] = value  # set one by one, so numpy never turns a value into an array
+            values.mask[row] = False
+    comments = MaskedColumn([comment or "" for _, _, comment in cards], dtype=str, name="comment",
+                            mask=[comment is None for _, _, comment in cards])
+    return QTable([
+        Column([label] * len(cards), dtype=str, name="image"),
+        Column([key for key, _, _ in cards], dtype=str, name="key"),
+        values,
+        comments,
+    ])
 
 
 # ----- hedit, hselect, group_by ---------------------------------------------------------
@@ -280,40 +292,19 @@ def hedit(
     return result
 
 
-def hselect(headers: Sequence[fits.Header], labels: Sequence[str], keys: str | Sequence[str]) -> QTable:
-    """Return a ``QTable`` of ``image`` and the values of ``keys`` in each header (missing ones masked)."""
-    Checker.length("labels", labels, len(headers))
-    key_list = _keywords(keys)
-    if not key_list:
-        raise ValueError("give at least one keyword")
-    Checker.unique("keywords", key_list)
-    table = QTable({"image": list(labels)})
-    for key in key_list:
-        column = MaskedColumn(length=len(headers), dtype=object, name=key, mask=True)
-        for row, header in enumerate(headers):
-            if key in header:
-                column[row] = header[key]  # set one by one, so numpy never turns a value into an array
-                column.mask[row] = False
-        table[key] = column
-    return table
+def group_by(table: QTable, count: int) -> dict[tuple[Any, ...], list[int]]:
+    """Return the positions of the images in ``hselect``'s ``table`` of ``count`` keywords, by their values.
 
-
-def group_by(headers: Sequence[fits.Header], labels: Sequence[str], keys: str | Sequence[str]) -> QTable:
-    """Return :func:`hselect`'s table grouped by the values of ``keys`` (astropy table groups).
-
-    A ``group`` column numbers the groups in the order they first appear; images
-    missing a keyword form their own group. Values of different types (``30``
-    and ``'30'``) are different groups.
+    The table holds ``count`` rows per image, in key order (as ``hselect``
+    makes it), so the same file given twice still counts as two images.
+    Each key is the tuple of an image's values, ``None`` where a keyword is
+    missing; groups keep the order they first appear in. Values of different
+    types (``30`` and ``'30'``) are different groups; equal numbers (``30`` and
+    ``30.0``) are one.
     """
-    table = hselect(headers, labels, keys)
-    key_list = table.colnames[1:]
-    numbers: dict[tuple[Any, ...], int] = {}
-    groups = []
-    for row in range(len(table)):
-        signature = tuple(
-            ("missing",) if table[key].mask[row] else (type(table[key][row]).__name__, repr(table[key][row]))
-            for key in key_list
-        )
-        groups.append(numbers.setdefault(signature, len(numbers)))
-    table["group"] = groups
-    return table.group_by("group")
+    missing = np.ma.getmaskarray(table["value"])
+    groups: dict[tuple[Any, ...], list[int]] = {}
+    for position, start in enumerate(range(0, len(table), count)):
+        values = tuple(None if missing[row] else table["value"][row] for row in range(start, start + count))
+        groups.setdefault(values, []).append(position)
+    return groups

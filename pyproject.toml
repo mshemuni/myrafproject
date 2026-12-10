@@ -65,8 +65,7 @@ docs = [
 ]
 
 [project.scripts]
-im = "myrafcli:main"
-myraf = "myrafgui.app:main"
+myraf = "myrafcli:main"
 
 [project.urls]
 Homepage = "https://github.com/myrafproject/myrafproject"

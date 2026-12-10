@@ -30,7 +30,7 @@ def test_im_version(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_im_without_arguments_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert myrafcli.main([]) == 0
-    assert "usage: im" in capsys.readouterr().out
+    assert "usage: myraf" in capsys.readouterr().out
 
 
 def test_sample_fits_is_package_data() -> None:
@@ -43,17 +43,17 @@ def test_gui_logo_is_package_data() -> None:
     assert (resources.files("myrafgui") / "assets" / "myraf.png").is_file()
 
 
-def test_myraf_without_gui_extra_prints_hint(
+def test_myraf_gui_without_gui_extra_prints_hint(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(app, "missing_modules", lambda: ["PySide6"])
-    assert app.main() == 1
+    assert myrafcli.main(["gui"]) == 1
     assert app.INSTALL_HINT in capsys.readouterr().err
 
 
-def test_myraf_with_gui_extra(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_myraf_gui_with_gui_extra(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(app, "missing_modules", lambda: [])
-    assert app.main() == 1
+    assert myrafcli.main(["gui"]) == 1
     assert app.NOT_BUILT in capsys.readouterr().err
 
 
@@ -75,4 +75,12 @@ def test_myraflib_imports_no_front_end_or_qt() -> None:
 
 def test_cli_parser_does_not_import_astropy() -> None:
     loaded = _imported_after("import myrafcli; myrafcli.build_parser()")
-    assert not {"astropy", "numpy"} & loaded
+    assert not {"astropy", "numpy", "myrafgui", "PySide6"} & loaded
+
+
+def test_only_the_myraf_script() -> None:
+    import tomllib
+    from pathlib import Path
+
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    assert project["project"]["scripts"] == {"myraf": "myrafcli:main"}

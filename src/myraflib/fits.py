@@ -192,16 +192,33 @@ class Fits:
         return self._loaded().copy()
 
     def pure_header(self) -> fits.Header:
-        """Return the header, with the current WCS and unit written in."""
+        """Return the header, with the current WCS and unit written in.
+
+        An image whose pixels are not in memory has only its file's header
+        read, so header tables of many large files are quick.
+        """
+        if self._ccd is None and self._path is not None:
+            return _storage.read_header(self._path, self._hdu)
         return _storage.full_header(self._loaded())
 
     def header(self) -> QTable:
-        """Return the header as a one-row ``QTable``: ``image`` (:attr:`label`), then one column per keyword."""
+        """Return the header as a ``QTable`` of ``image, key, value, comment``, one row per card.
+
+        ``HISTORY`` and ``COMMENT`` cards are left out (see :meth:`history`).
+        """
         return _header.header_table(self.pure_header(), self._label)
+
+    def hselect(self, keys: str | Sequence[str]) -> QTable:
+        """Return the header keywords ``keys`` as a ``QTable`` of ``image, key, value, comment``, like IRAF ``hselect``.
+
+        One row per keyword, in the order given; a keyword the header lacks keeps
+        its row with ``value`` and ``comment`` masked.
+        """
+        return _header.header_table(self.pure_header(), self._label, keys)
 
     def history(self, myraf_only: bool = True) -> list[str]:
         """Return MYRaf's history entries, or every ``HISTORY`` card if ``myraf_only`` is False."""
-        header = self._loaded().meta
+        header = self.pure_header()
         if myraf_only:
             return _header.myraf_entries(header)
         return _header.history_cards(header)
@@ -252,14 +269,45 @@ class Fits:
     # ----- operations ---------------------------------------------------
 
     def hedit(self, keys: str | Sequence[str], values: Any = None, comments: str | Sequence[str] | None = None,
-              delete: bool = False, value_is_key: bool = False) -> Fits:
-        """Return the image with header keywords set, or removed with ``delete=True``, like IRAF ``hedit``.
+              delete: bool = False, value_is_key: bool = False, save_to: str | Path | None = None) -> Fits:
+        """Set header keywords, or remove them with ``delete=True``, like IRAF ``hedit``.
 
         ``keys``, ``values`` and ``comments`` are one item or lists of the same
         length. ``value_is_key=True`` copies the value of the keyword named in
         ``values``. Keywords describing the stored array (``BITPIX``, ``NAXIS``,
         ...) are refused. Editing a WCS keyword rebuilds the WCS; ``BUNIT`` sets the unit.
+
+        Without ``save_to`` the edit is made in place and this ``Fits`` is
+        returned: an image from a file has only the header in its file
+        updated (pixels untouched, history entry included); an image only in
+        memory has its own header changed. With ``save_to`` (a folder) the
+        edited image is written there under its file name (``memory_N.fits``
+        if it has none; an existing file is refused) and returned, and this
+        image is unchanged.
         """
+        params = {"keys": keys, "values": values, "comments": comments, "delete": delete,
+                  "value_is_key": value_is_key}
+        if save_to is not None:
+            folder = Path(save_to)
+            folder.mkdir(parents=True, exist_ok=True)
+            name = self._path.name if self._path is not None else f"{self._label}.fits"
+            return self._edited(**params).save(folder / name)
+        if self._path is None:
+            self._ccd = self._edited(**params)._loaded()
+            return self
+
+        def change(header: fits.Header) -> fits.Header:
+            edited = _header.hedit(header, keys, values, comments, delete, value_is_key, _storage.STORAGE_KEYWORDS)
+            _header.add_entry(edited, _header.make_entry("hedit", params))
+            return edited
+
+        _storage.update_header(self._path, self._hdu, change)
+        self._unload()  # read again, with the new header and WCS, when next needed
+        return self
+
+    def _edited(self, keys: str | Sequence[str], values: Any = None, comments: str | Sequence[str] | None = None,
+                delete: bool = False, value_is_key: bool = False) -> Fits:
+        """Return a new unsaved ``Fits`` with the header edited (see :meth:`hedit`); this image is unchanged."""
         ccd = self._loaded()
         old = _storage.full_header(ccd)
         new = _header.hedit(old, keys, values, comments, delete, value_is_key, _storage.STORAGE_KEYWORDS)
@@ -445,7 +493,8 @@ class Fits:
             "sigclip": sigclip, "sigfrac": sigfrac, "objlim": objlim, "gain": gain, "readnoise": readnoise,
             "satlevel": satlevel, "niter": niter, "sepmed": sepmed, "cleantype": cleantype,
             "fsmode": fsmode, "psfmodel": psfmodel, "psffwhm": psffwhm, "psfsize": psfsize,
-            "psfk": None if psfk is None else np.asarray(psfk), "psfbeta": psfbeta, "gain_apply": gain_apply,
+            "psfk": None if psfk is None else np.asarray(psfk, dtype=np.float32), "psfbeta": psfbeta,
+            "gain_apply": gain_apply,
         }
         result = _calibration.cosmic_clean(self._loaded(), **params)
         return self._derived(result, "cosmic_clean", params)

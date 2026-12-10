@@ -19,16 +19,16 @@ Decisions already agreed (2026-12-09):
 - Defaults follow IRAF wherever IRAF has an equivalent (photometry, combine method and clipping, `align` reference frame, `daofind`, interpolation), checked against IRAF's parameter files in phase 0.
 - CLI output: readable tables by default; JSON only via `--format json`. The change is listed in the migration guide.
 - Full parity: everything the Python package or the GUI can do, the CLI can do too. No processing logic lives only in the GUI.
-- Tab completion for the `im` command, its subcommands, options and option values (bash, zsh, fish).
+- Tab completion for the `myraf` command, its subcommands, options and option values (bash, zsh, fish).
 - GUI toolkit: PySide6 (Qt 6, official Qt for Python, LGPL). GTK was considered and not chosen: Windows installs need MSYS2 or prebuilt bundles, the Qt Designer `.ui` files would have to be redrawn, and pyqtdarktheme is Qt-only.
 - Python 3.14 and above. No C compiler needed to install: sep and astroalign are removed. photutils does background, detection and photometry; alignment uses photutils stars + aafitrans (astroalign's matching code, pure Python, MIT, taken into `myraflib/_matching.py`) + scikit-image warp.
 - Dark theme: qt-themes (palette based), plus a "System" option using Qt's built-in colour scheme. pyqtdarktheme is dropped (no Python 3.12+ release).
 - Release: MYRaf 4.0.0 "Arf", named after the Turkish mathematician Cahit Arf. Versions go `4.0.0.dev0` → `4.0.0a1` → `4.0.0b1` → `4.0.0rc1` → `4.0.0`.
-- astrometry.net: the API key is required (no built-in key, since v0.0.35). It comes from `--api-key` on the command line / `api_key=` in Python, or from the settings (`im config set api_key ...` or the GUI's text field). If none is set, MYRaf stops with a one-line error and a link to get a free key.
+- astrometry.net: the API key is required (no built-in key, since v0.0.35). It comes from `--api-key` on the command line / `api_key=` in Python, or from the settings (`myraf config set api_key ...` or the GUI's text field). If none is set, MYRaf stops with a one-line error and a link to get a free key.
 - Plate solving sends as little as possible: MYRaf detects stars with its own `extract()` and uploads only an x/y source list (brightest first, with image width and height). If fewer than 10 clean sources are found (not touching the image edge, not saturated per `SATURATE` when present, not split off by deblending), it uploads the image compressed with bzip2 (`.fits.bz2`, lossless, Python's built-in `bz2`). It downloads only the WCS file (`wcs_file/<job>`) and merges it into the header, never the solved image.
 - Tests never make real network queries: astrometry.net and Simbad calls are mocked with saved example responses.
 - Logging: one logger per module (`logging.getLogger(__name__)`), so levels can be set per module (e.g. DEBUG for `myraflib._photometry` only). The library never configures logging; v3's `logger=` constructor argument is removed.
-- Installs: `myraf` (library + `im` CLI, no Qt), `myraf[gui]`, `myraf[test]`, `myraf[docs]`. See "Install options" under Phase 1.
+- Installs: `myraf` (library + `myraf` CLI, no Qt), `myraf[gui]`, `myraf[test]`, `myraf[docs]`. See "Install options" under Phase 1.
 
 ## Target layout
 ```
@@ -55,7 +55,7 @@ src/myraflib/
   temp.py            memory budget, temporary session folders, manifest, analyze / restore / clean, disk check
   _timing.py         header time calculations moved out of the GUI: time shift, HJD/BJD, airmass
   config.py          settings and observatories store (JSON, current folder and file names); shared by the CLI and the GUI, no Qt
-src/myrafcli/        the `im` command (replaces src/commands.py); see "CLI"
+src/myrafcli/        the `myraf` command (replaces src/commands.py); see "CLI"
 src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
 ```
 
@@ -73,13 +73,13 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - The history text is for reading only: nothing reruns it (restore reopens finished frames only, question 69).
   - Entries longer than one card (72 characters) continue on further `MYRaf:` cards and are joined before parsing. Command and comment are split with Python's tokenizer, so a `#` inside a quoted path is safe.
   - `Fits.history(myraf_only=True)` returns the entries as a list; `myraf_only=False` returns every `HISTORY` card. `FitsArray.history(myraf_only=True)` returns a table with `image` and `history` columns (one row per entry).
-  - The temporary-session manifest and the photometry table's `meta` carry the same entries. CLI: `im history <file>`; the GUI header form shows it.
+  - The temporary-session manifest and the photometry table's `meta` carry the same entries. CLI: `myraf history <file>`; the GUI header form shows it.
   - History is for reading only: there is no public method to rebuild a result from it (see #40).
 - Constructors: `from_path(path)`, `from_data_header(data, header=None)`, `from_image(path)` (via cv2), `sample()`.
 - Supported inputs (since v0.0.48):
   - `Fits` reads `.fits` and `.fit`, plain or compressed (`.gz`, `.bz2`, fpack `.fz`). For multi-extension files it uses the first extension holding an image, or the one chosen with `hdu=`.
   - Files without a usable header (images, videos, bare cubes) get a generated minimal header (size, type, `DATE-OBS` and `EXPTIME` where known) and a `MYRaf:` history entry saying it was generated.
-- Reading: `data()` returns a read-only ndarray. Pixels stay in the file's own type in memory (no conversion to float; v3 converted only because sep rejected `uint16`/`int16`). Arithmetic, calibration and interpolating geometry produce float32 results, so integers never overflow or lose decimals; read-only operations (statistics, detection, photometry) use the stored type directly. `header()` returns a DataFrame with one row, indexed by the path, or by `memory_N` if unsaved. `pure_header()` returns a `Header` including the WCS keywords. `ccd()` returns a copy. Also `value(x, y)` and `imstat()`.
+- Reading: `data()` returns a read-only ndarray. Pixels stay in the file's own type in memory (no conversion to float; v3 converted only because sep rejected `uint16`/`int16`). Arithmetic, calibration and interpolating geometry produce float32 results, so integers never overflow or lose decimals; read-only operations (statistics, detection, photometry) use the stored type directly. `header()` returns a `QTable` of `image, key, value, comment`, one row per card, and `hselect(keys)` the same for chosen keywords (see Shared contract). `pure_header()` returns a `Header` including the WCS keywords. `ccd()` returns a copy. Also `value(x, y)` and `imstat()`.
 - Saturation (used for "clean" sources): `SATURATE` from the header when present; otherwise, for integer data, the type's maximum (e.g. 65535 for 16-bit); for float or calibrated data without `SATURATE`, nothing is flagged and MYRaf logs this once. `saturation=` (parameter or setting) overrides.
 - Resampling (`shift`, `rotate`, `align`) takes `interpolant=`, `boundary=` (`nearest`, `constant` with `constant=`, `reflect`, `wrap`) and `match_iraf=False`:
   - `match_iraf=False` (default, fast): scipy / scikit-image; `nearest` → order 0, `linear` → 1, `spline3` → 3; interpolants with no equivalent (`poly3`, `poly5`, `sinc`, `lsinc`, `drizzle`) raise a clear error.
@@ -101,8 +101,8 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - Distortion terms (SIP, `A_p_q`/`B_p_q` and inverse `AP_p_q`/`BP_p_q`) are kept exactly by every transform, without refitting. Rotation and binning are linear changes of pixel coordinates, so the new coefficients follow by algebra: rotate by R gives `CD′ = CD · Rᵀ` and `f′(u) = R · f(Rᵀ · u)`; bin by k scales each order-(p+q) coefficient by `k^(p+q−1)` and `CD` by k; crop and shift move only `CRPIX`. Cost is negligible (well under 1 ms, a few KB).
   - The pixel-grid test covers SIP images too and must match to floating-point precision, including at the image edges.
   - Lookup-table distortions (`CPDIS`/`D2IM`, tables in `WCSDVARR`/`D2IMARR` extensions) are read with the file and written back on `save`. Crop, shift and bin carry them exactly: the table's reference pixel moves with the map, its pixel step scales with binning, and its values (pixel offsets) scale by the bin factor. Rotate, and align by stars onto an unsolved reference, would mix the two tables and resample them, so they refuse with a clear error; align by WCS takes the reference's WCS and is unaffected. A header that names tables without the file to read them from (e.g. `from_data_header`) keeps its WCS without the tables, with a warning.
-- `hedit(keys, values=None, comments=None, delete=False, value_is_key=False)` returns a new `Fits` with header keywords set, or removed with `delete=True` (a missing keyword is logged and skipped). `keys`, `values` and `comments` are one item or lists of the same length. `value_is_key=True` copies the value of the keyword named in `values`, as IRAF `hedit`'s `(keyword)` does. Keywords that describe the stored array (`BITPIX`, `NAXIS`, `BZERO`, ...) are refused, since `save` writes them. Editing a WCS keyword rebuilds the WCS, and `BUNIT` sets the unit.
-- Every transform returns a new `Fits` and leaves the original unchanged. That covers `hedit`, arithmetic, geometry, calibration and `cosmic_clean`. The Python operators `+ - * / **` call `_arith`.
+- `hedit(keys, values=None, comments=None, delete=False, value_is_key=False, save_to=None)` sets header keywords, or removes them with `delete=True` (a missing keyword is logged and skipped). `keys`, `values` and `comments` are one item or lists of the same length. `value_is_key=True` copies the value of the keyword named in `values`, as IRAF `hedit`'s `(keyword)` does. Keywords that describe the stored array (`BITPIX`, `NAXIS`, `BZERO`, ...) are refused, since `save` writes them. Editing a WCS keyword rebuilds the WCS, and `BUNIT` sets the unit. Since v0.0.85 it edits in place unless `save_to` is given, as IRAF `hedit` does: an image from a file has only the header in its file updated (pixels untouched; the history entry goes into the file) and the same `Fits` is returned, pointing at it; an image only in memory has its own header changed and is returned. With `save_to` (a folder) the edited image is written there under its file name (`memory_N.fits` if it has none), existing files refused, and the original is unchanged.
+- Every transform returns a new `Fits` and leaves the original unchanged. That covers arithmetic, geometry, calibration and `cosmic_clean`. `hedit` is the exception: without `save_to` it edits in place (see above). The Python operators `+ - * / **` call `_arith`.
 - `save(path, overwrite=False, dtype=None) -> Fits` writes the file and returns a `Fits` that points at it. It replaces v3's class-wide `high_precision` switch. Files are kept small without losing data:
   - Whole-number pixels: the smallest integer type that fits (e.g. 16-bit for raw CCD frames).
   - Pixels with fractions: float32 (~7 significant digits, like IRAF's `real`).
@@ -150,21 +150,21 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
 ### FitsArray
 - Holds a list of `Fits` objects, which load lazily. One private helper `_each(func, *args, desc=...)` applies a method to every image, with an optional tqdm progress bar. Every per-image method uses it, so there are no copied loops.
 - Parallel batches: `_each` spreads frames over worker processes that MYRaf starts itself with `python -m myraflib._worker` (not `multiprocessing`/`ProcessPoolExecutor`, whose spawn start method re-imports the user's script on Windows and macOS). Workers import only `myraflib`; each task is a small message (method name, parameters, frame path). Processes, not threads: much of the work is Python code that holds the GIL, and the free-threaded build is not supported by most dependencies yet.
-  - `workers` defaults to half the CPUs (at least 1); set it with `workers=`, `--workers` in the CLI, `im config set workers N`, or the GUI settings.
+  - `workers` defaults to half the CPUs (at least 1); set it with `workers=`, `--workers` in the CLI, `myraf config set workers N`, or the GUI settings.
   - Frozen apps (PyInstaller and similar, where `sys.frozen` is set and `sys.executable` is the app, not Python) are not supported in 4.0, which ships through pip only. As a safety net, a frozen MYRaf runs batches in the calling process, as with `workers=1`, and logs one line saying so, instead of starting copies of the app as workers.
   - Frames are split into equal chunks, one per worker; each worker receives its chunk as a `FitsArray`. No frame is split across workers, so no memory is shared. A frame from a file travels as its path and the worker opens it itself; a frame that exists only in memory travels with its data, header, WCS, mask and uncertainty. While a worker holds such a frame it is in memory twice, so the memory budget counts it twice. With `workers=1` the batch runs in the calling process and nothing is sent.
   - Image results: with `save_to`, or when the batch is over the memory budget, workers write them themselves (to the folder or to temporary files) and only paths travel back; under budget, workers send the result's pixels and header back, so results stay in memory as they do without workers. Tables and other small results travel back as they are.
   - The memory budget is checked once, for the whole batch, before it starts (frames that exist only in memory counted twice, as above).
   - Workers are started by the first batch that needs them and kept for the rest of the Python session, so later batches start at once (a worker takes about 2 s to start, mostly importing astropy). A batch of one image, or with `workers=1`, runs in the calling process.
-  - Every per-image method runs in workers except those that hand back the images themselves or need this process: `data`, `ccd`, `pure_header`, `history`, `value`, `background`, `coordinate_picker` (clicks), and reading the images for `combine`.
+  - Every per-image method runs in workers, header reads included (`header`, `hselect`, `history`, `group_by`, `pure_header`): `workers` is never ignored to save start-up time. The exceptions are those that hand back the images themselves or need this process: `data`, `ccd`, `value`, `background`, `coordinate_picker` (clicks), `hedit` without `save_to` (the edits must reach these images), and reading the images for `combine`. When more than one worker is allowed, they log at INFO that they run in this process and why.
   - Errors: the first error stops every worker and is raised in the calling process, as it would be without workers.
   - Progress bar, JDM style: frames are split into equal chunks, one per worker; the bar is divided into that many segments, each filling independently. The CLI draws it on one line; the GUI uses a segmented progress widget in the status bar.
   - Cancelling: Ctrl+C in the CLI or Cancel in the GUI stops the workers, keeps the finished frames, and cleans up or keeps temporary files according to `temp.auto_clean`: when it is off, the session folder is kept at exit, so `FitsArray.restore` can reopen the frames that finished. Workers run in their own process group, so Ctrl+C reaches only the calling process, which stops them.
-- Batch-only methods: `from_pattern`, `from_paths`, `from_video`, `merge`, `append`, `files`, `hselect`, `group_by`, `combine`, `zero_combine`, `dark_combine`, `flat_combine`, `save(directory, overwrite=False)`.
-  - Operations never change a `FitsArray` in place: they return a new one, and so does `append(image)`. `merge(other)` is the one exception: it adds `other`'s images to this `FitsArray` in place and returns nothing.
+- Batch-only methods: `from_pattern`, `from_paths`, `from_video`, `merge`, `append`, `files`, `group_by`, `combine`, `zero_combine`, `dark_combine`, `flat_combine`, `save(directory, overwrite=False)`.
+  - Operations never change a `FitsArray` in place: they return a new one, and so does `append(image)`. Two exceptions: `merge(other)` adds `other`'s images to this `FitsArray` in place and returns nothing, and `hedit` without `save_to` edits every image in place (their files, or the images only in memory) and returns this `FitsArray`.
   - Per-image results: images become a new `FitsArray`; tables are stacked into one `QTable` with `image` first (added where the per-image table has none; photometry's `order` is the image's position); `value(x, y)` is a `QTable` of `image, x, y, value`, one row per image and position; anything else (`data`, `ccd`, `pure_header`, `background`, `timing`) is a list, one item per image. Arithmetic with another `FitsArray` pairs images one to one.
   - Indexing: `array[2]` is a `Fits`; a slice, a list of positions or a list of labels is a `FitsArray`.
-  - `hselect(keys)`: a `QTable` of `image` and the keywords, missing ones masked. `group_by(keys)`: the same table grouped by the keywords (astropy table groups), so `array[list(group["image"])]` gives each group's images.
+  - `group_by(keys)` returns `dict[tuple, FitsArray]`. Each key is the tuple of values the group shares (`None` where a keyword is missing), and each value is a `FitsArray` of that group's images, in their order; `group.hselect(keys)` shows their values. `hselect` and `header` are shared with `Fits` (see Shared contract).
   - Output names: each image keeps the file name it came from through every operation, and `save(directory)` writes it under that name; an image that never had a file is `memory_N.fits`. Two images with the same name are refused.
 - `FitsArray` also reads video files (OpenCV; one `Fits` per frame) and FITS cubes (one `Fits` per plane).
   - Video timing: the start time comes from the date stored in the video file, else the file's modification time; frame N is at start + N / frame rate. With no date, the start is JD 0. With no frame rate, frame N is at start + N in JD (so JD 1, 2, 3, ... when there is no date either).
@@ -180,18 +180,19 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
 - Temporary files (`myraflib/temp.py`):
   - One folder per session, `myraf-<pid>-...`, in the system temp folder (or a folder set in settings), with a `manifest.json` recording the original files, the operation, which frames finished, and the date.
   - A spilled frame is deleted when its `Fits` is no longer used (`weakref.finalize`, not `__del__`); the session folder is deleted when Python exits. Files are closed before deleting (needed on Windows).
-  - After a crash or kill: with `temp.auto_clean = true` (default), the next MYRaf start deletes leftover session folders whose process is no longer running and logs one line with what was removed and the space freed. With `temp.auto_clean = false` (`im config set temp.auto_clean false` or a GUI settings checkbox), leftovers are kept: `temp.analyze()` lists them (size, date, frames, status), `FitsArray.restore(session, batch=None)` reopens the finished frames only (unfinished frames are not rerun: the user runs the batch again), from the session's last spilled batch unless `batch` names another, under their output names, and `temp.clean(session | all)` deletes them. A running session is never deleted. `temp.analyze()` is a `QTable`: `session, date, size, batches, frames, finished, status` (`running` or `leftover`). A leftover is a folder whose process is gone; the manifest records the process's start time, so a reused process id is not mistaken for the old process.
+  - After a crash or kill: with `temp.auto_clean = true` (default), the next MYRaf start deletes leftover session folders whose process is no longer running and logs one line with what was removed and the space freed. With `temp.auto_clean = false` (`myraf config set temp.auto_clean false` or a GUI settings checkbox), leftovers are kept: `temp.analyze()` lists them (size, date, frames, status), `FitsArray.restore(session, batch=None)` reopens the finished frames only (unfinished frames are not rerun: the user runs the batch again), from the session's last spilled batch unless `batch` names another, under their output names, and `temp.clean(session | all)` deletes them. A running session is never deleted. `temp.analyze()` is a `QTable`: `session, date, size, batches, frames, finished, status` (`running` or `leftover`). A leftover is a folder whose process is gone; the manifest records the process's start time, so a reused process id is not mistaken for the old process.
   - Disk check (at GUI start and before spilling): MYRaf measures how much space its leftover temporary files use on the temp folder's disk. It notifies only when free space is low (default < 10% free) **and** cleanup would make a real difference (MYRaf leftovers use ≥ 5% of the disk); both thresholds are settings. The message shows the effect, e.g. "Disk 90% full. MYRaf leftovers use 10% (48 GB). Cleaning would bring free space from 10% to 20%." If MYRaf uses little or nothing, there is no notice. The CLI and Python log the same message.
 
 ### Shared contract
-- Every result table is an astropy `QTable`: `header()`, `imstat()`, `hselect`, `group_by`, photometry, `extract`, `daofind`, `pixels_to_skys`, `skys_to_pixels`, `coordinate_picker`. Per-image tables start with an `image` column (the label). Header values go in object columns, so a keyword with different types in different files (`EXPTIME = 30` and `'30s'`) stacks, and a missing keyword is masked. `to_pandas()` gives pandas. Inputs may still be any table with the right column names, pandas included. pandas is not a dependency.
+- Every result table is an astropy `QTable`: `header()`, `imstat()`, `hselect`, photometry, `extract`, `daofind`, `pixels_to_skys`, `skys_to_pixels`, `coordinate_picker`. Per-image tables start with an `image` column (the label). `to_pandas()` gives pandas. Inputs may still be any table with the right column names, pandas included. pandas is not a dependency.
+- Header tables have one shape everywhere: `image, key, value, comment`, one row per card. `Fits.header()` and `FitsArray.header()` give every card except `HISTORY`/`COMMENT` (`history()` gives those). `hselect(keys)`, on both `Fits` and `FitsArray`, gives only `keys`, in the order asked. A keyword an image lacks keeps its row, with `value` and `comment` masked, so `table[~table["value"].mask]` drops the missing ones and `table[table["key"] == "FILTER"]` picks one keyword. `value` is an object column, so mixed types (`EXPTIME = 30` and `'30s'`) stack. The CLI and GUI show these tables as they are.
 - Pixel positions are 0-based everywhere: library, CLI and GUI, as in v3 and as numpy, astropy and photutils count. `x` is the column and `y` the row; a pixel's centre is on the whole number, so the first pixel is `(0, 0)` with its centre at `(0.0, 0.0)`. IRAF, DS9, WCSTools, SExtractor and the FITS standard count from 1: their position is MYRaf's plus 1, fractions included. The CLI's shared `--one-based` flag reads and writes 1-based positions instead (for comparing with DS9 or IRAF by hand), and every CLI output that holds positions states its origin in its header line. The GUI shows 0-based positions and labels them. IRAF ports (`_interp`, `_imcombine`) work 1-based inside and convert at their edges.
 - `protocol.py` declares the shared method names and signatures once, as a `typing.Protocol`. mypy checks that `Fits` and `FitsArray` both satisfy it. `models.py` (`Data`/`DataArray`) is deleted. The CLI parity test reads its method list from the same Protocol.
 
 ## CLI
 ### Current state (`src/commands.py`, 344 lines)
 - One `argparse` parser with 15 subcommands: `header`, `hedit`, `arith`, `value`, `stat`, `bin`, `crop`, `rotate`, `shift`, `clean`, `show`, `align`, `p2s`, `s2p`, `map2sky`. A long `if/elif` chain runs the chosen one.
-- It is a separate file outside any package, so the installed `im` command cannot find it.
+- It is a separate file outside any package, so the installed `im` command (v3's name) cannot find it.
 - Bugs:
   - `rotate` reads `args.degree`, but the option is stored as `args.degrees`, so the command crashes.
   - `--sepmed` and `--gain_apply` use `store_true` with `default=True`, so they can never be turned off.
@@ -224,27 +225,28 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 
 | Library / GUI | Command |
 |---|---|
-| `header`, `pure_header` / Header form | `im header` |
-| `hedit` / Hedit form | `im hedit` |
-| `hselect` / HSelect form | `im hselect` |
-| `group_by` | `im group` |
-| `history` / Header form | `im history` |
-| Header calculator form (time shift, HJD/BJD, airmass) | `im hcalc` |
-| `imarith`, operators / Arithmetic form | `im arith` |
-| `value`, `imstat` / Statistics form | `im value`, `im stat` |
-| `shift`, `rotate`, `crop`, `bin`, `align` / their forms | `im shift`, `im rotate`, `im crop`, `im bin`, `im align` |
-| `cosmic_clean` / Cosmic cleaner form | `im clean` |
-| `zero/dark/flat_correction`, `ccdproc` / CCDProc form | `im ccdproc` |
-| `combine`, `zero/dark/flat_combine` / Combine form | `im combine --kind zero|dark|flat|plain` |
-| `background`, `extract`, `daofind` | `im background`, `im extract`, `im daofind` |
-| `photometry` / Photometry form | `im phot` |
-| `pixels_to_skys`, `skys_to_pixels`, `map_to_sky` / WCS form | `im p2s`, `im s2p`, `im map2sky` |
-| `solve_field` | `im solve` |
-| `from_image`, `from_video` / video import | `im from-image`, `im from-video` |
-| `show` / Display form | `im show` |
-| Settings form | `im config` |
-| Observatories form | `im observatory` |
-| About form | `im --version` |
+| `header`, `pure_header` / Header form | `myraf header` |
+| `hedit` / Hedit form | `myraf hedit` (in place; `-o DIR` writes copies) |
+| `hselect` / HSelect form | `myraf hselect` |
+| `group_by` | `myraf group` |
+| `history` / Header form | `myraf history` |
+| Header calculator form (time shift, HJD/BJD, airmass) | `myraf hcalc` |
+| `imarith`, operators / Arithmetic form | `myraf arith` |
+| `value`, `imstat` / Statistics form | `myraf value`, `myraf stat` |
+| `shift`, `rotate`, `crop`, `bin`, `align` / their forms | `myraf shift`, `myraf rotate`, `myraf crop`, `myraf bin`, `myraf align` |
+| `cosmic_clean` / Cosmic cleaner form | `myraf clean` |
+| `zero/dark/flat_correction`, `ccdproc` / CCDProc form | `myraf ccdproc` |
+| `combine`, `zero/dark/flat_combine` / Combine form | `myraf combine --kind zero|dark|flat|plain` |
+| `background`, `extract`, `daofind` | `myraf background`, `myraf extract`, `myraf daofind` |
+| `photometry` / Photometry form | `myraf phot` |
+| `pixels_to_skys`, `skys_to_pixels`, `map_to_sky` / WCS form | `myraf p2s`, `myraf s2p`, `myraf map2sky` |
+| `solve_field` | `myraf solve` |
+| `from_image`, `from_video` / video import | `myraf from-image`, `myraf from-video` |
+| `show` / Display form | `myraf show` |
+| Settings form | `myraf config` |
+| Observatories form | `myraf observatory` |
+| About form | `myraf --version` |
+| The GUI itself | `myraf gui` |
 | Log form | GUI only (it shows the GUI's own log) |
 
 - Moving the header calculator into `_timing.py`, and the settings and observatories into `myraflib/config.py`, is required for parity: the GUI then calls the same library code as the CLI.
@@ -253,7 +255,7 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 #### Tab completion
 - Uses `argcomplete`, which works with `argparse`, so the parser stays as designed. It becomes a dependency.
 - Completes the subcommands, their options, `choices` values (`--format`, `--backend`, `--kind`, operators) and file paths. Custom completers in `_complete.py` add observatory names, settings keys and header keywords read from the first matching file.
-- Setup: `im completion bash|zsh|fish` prints the script to add to the shell's startup file. The README and docs show the one line for each shell. The entry point carries the `PYTHON_ARGCOMPLETE_OK` marker so global activation also works.
+- Setup: `myraf completion bash|zsh|fish` prints the script to add to the shell's startup file. The README and docs show the one line for each shell. The entry point carries the `PYTHON_ARGCOMPLETE_OK` marker so global activation also works.
 - Speed: completion re-runs the parser on every Tab press. The `myrafcli` modules therefore build the parser without importing astropy, ccdproc, photutils or numpy; command functions import `myraflib` inside their body. Target: a Tab press answers in under 0.3 s. A test checks that building the parser does not import `astropy`.
 - Each module defines `register(subparsers)`, and each command calls `set_defaults(func=...)`. `main` runs `args.func(args)`. This replaces the `if/elif` chain, so adding a command means adding one function.
 - Commands stay thin. They read files with `FitsArray.from_pattern`, call one `FitsArray` method, then either save with `save_to=--output-dir` or print the result table. There is no processing logic in the CLI.
@@ -266,10 +268,10 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 - Boolean options use `argparse.BooleanOptionalAction`, so `--sepmed/--no-sepmed` both work. This fixes the options that couldn't be turned off.
 - New commands cover the photometry workflow and close the parity gaps: `ccdproc`, `combine`, `background`, `extract`, `daofind`, `phot`, `solve`, `hcalc`, `group`, `from-image`, `from-video`, `config`, `observatory` and `completion`. All of them are in v4.0.
 - `s2p` accepts degrees or sexagesimal strings, the same as `Fits.skys_to_pixels`.
-- `im show` needs no Qt: it draws with matplotlib, which uses Qt when `myraf[gui]` is installed and Tk (`tkinter`) otherwise. `im show --output preview.png` saves the image instead of opening a window, so it also works over SSH and on headless servers. When no window can open, `im show` prints a one-line message pointing to `--output`, `python3-tk` or `myraf[gui]` instead of doing nothing.
-- Expected errors (missing file, unsolved plate, bad operator) print a one-line message and exit with a non-zero code. `--debug` shows the full traceback.
+- `myraf show` needs no Qt: it draws with matplotlib, which uses Qt when `myraf[gui]` is installed and Tk (`tkinter`) otherwise. `myraf show --output preview.png` saves the image instead of opening a window, so it also works over SSH and on headless servers. When no window can open, `myraf show` prints a one-line message pointing to `--output`, `python3-tk` or `myraf[gui]` instead of doing nothing.
+- Expected errors (missing file, unsolved plate, bad operator) print a one-line message and exit with a non-zero code. Library messages that name a Python argument ("pass overwrite=True") name the CLI option instead ("use --overwrite"). `--debug` shows the full traceback.
 - `--log-level` sets the logging level (default WARNING).
-- `im --version` prints the package version.
+- `myraf --version` prints the package version.
 - `main(argv)` takes its arguments as a list, so tests can call it directly without starting a new process.
 
 ## GUI
@@ -287,7 +289,7 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 ```
 src/myrafgui/
   __init__.py
-  app.py            main(): command-line options, logging setup, QApplication, theme, MainWindow
+  app.py            main(): started by `myraf gui`; logging setup, QApplication, theme, MainWindow
   main_window.py    MainWindow: file tree, MDI area, menu actions -> open forms
   forms/
     base.py         BaseForm: load/save settings by key, get the selected FitsArray from the tree, run a job, save results to a directory, report errors
@@ -300,7 +302,7 @@ src/myrafgui/
   ui/               .ui files + generated Ui_* modules (pyside6-uic output, never edited by hand)
   assets/           myraf.png and other icons (package data)
 ```
-- **Dependencies go one way:** `myrafcli` and `myrafgui` both use `myraflib`; `myraflib` imports neither of them and never imports Qt (a test checks this). The `myraf` script points to `myrafgui.app:main`. Without the `gui` extra, `myraf` prints "install myraf[gui]" instead of an import traceback.
+- **Dependencies go one way:** `myrafcli` and `myrafgui` both use `myraflib`; `myraflib` imports neither of them and never imports Qt (a test checks this). The one `myraf` script points to `myrafcli:main`; `myraf gui` imports `myrafgui` only when run and calls `myrafgui.app:main`. Without the `gui` extra, `myraf gui` prints "install myraf[gui]" instead of an import traceback.
 - **`BaseForm`** holds the shared behaviour: settings load/save, getting files from the tree, drag and drop, running a job, and saving results. Each form only builds its parameters and calls one `Fits`/`FitsArray` method. This removes the 14 copied settings methods and the per-form helpers.
 - **Background jobs:** every library call runs through `jobs.Worker` on a `QThreadPool`. Progress shows in the status bar and errors in a toast. The window stays responsive. Viewer updates stay on the main thread.
 - **Files in the new model:**
@@ -316,7 +318,7 @@ src/myrafgui/
   - `settings.json` and `observatories.json` keep their current file names and structure, so existing users keep their settings.
   - Missing keys are filled from the defaults.
   - The astrometry.net API key keeps its current place in the settings, editable in the GUI's text field.
-  - The store lives in `myraflib/config.py` (the same folders as v3's `database_dir()`, created with `parents=True`), so `im config` and the GUI read and write the same files.
+  - The store lives in `myraflib/config.py` (the same folders as v3's `database_dir()`, created with `parents=True`), so `myraf config` and the GUI read and write the same files.
 - **Header calculator form:** calls `_timing` through `Fits`/`FitsArray`; the time, HJD/BJD and airmass maths leaves the GUI.
 - **Logging:** `app.main` configures logging once, writing to the log file in the settings folder. `MainWindow` only uses a logger. Settings get a log level (default INFO for the log file), and later per-module levels.
 - **Smoke tests with `pytest-qt`:** start `MainWindow` offscreen, open each form, and run one job on `sample.fits`.
@@ -337,8 +339,8 @@ src/myrafgui/
 1. **Packaging.**
    - Write a new `pyproject.toml` (the only packaging config; no `setup.py`/`setup.cfg`), `.gitignore` (including `.idea/`, `build/`, `.coverage`), `tox.ini` (with the flake8 settings) and the CI workflows from scratch.
    - Development environment: a `.python-version` file pins Python 3.14.2 (pyenv); the README's "Development" section shows `pyenv install 3.14.2` and `pip install -e .[test,docs,gui]`.
-   - Ship `myraflib`, `myrafcli` and `myrafgui`, with `myrafgui/assets` and `myrafgui/ui` as package data. `myrafcli` is in the base install, `myrafgui` needs `myraf[gui]`. Scripts: `myraf = "myrafgui.app:main"`, `im = "myrafcli:main"`.
-   - Set the version to 4.0.0.dev0 in one place, and the release name "Arf" next to it; `im --version`, the GUI's About box, the changelog and the release notes show both.
+   - Ship `myraflib`, `myrafcli` and `myrafgui`, with `myrafgui/assets` and `myrafgui/ui` as package data. `myrafcli` is in the base install, `myrafgui` needs `myraf[gui]`. Scripts: `myraf = "myrafcli:main"` only (`myraf gui` starts the GUI; no `im` since v0.0.84).
+   - Set the version to 4.0.0.dev0 in one place, and the release name "Arf" next to it; `myraf --version`, the GUI's About box, the changelog and the release notes show both.
    - Releases: a GitHub Actions workflow publishes to PyPI on a version tag (PyPI trusted publishing), after building the wheels and running the install check on Linux, Windows and macOS.
    - Change `requires-python` to `>=3.14` and remove the numpy pin. CI runs on Linux, Windows and macOS with Python 3.14 (add 3.15 when released); every OS runs the full suite (including temporary-file cleanup, worker processes and the offscreen GUI smoke tests) and installs the built wheel.
    - Write a new README with correct badges.
@@ -346,7 +348,7 @@ src/myrafgui/
 
      | Install | Adds |
      |---|---|
-     | `myraf` | library and `im` CLI: astropy, astroquery, ccdproc, photutils, scikit-image, numpy, scipy, matplotlib, mpl_point_clicker, opencv-python-headless, tqdm, argcomplete, psutil |
+     | `myraf` | library and `myraf` CLI: astropy, astroquery, ccdproc, photutils, scikit-image, numpy, scipy, matplotlib, mpl_point_clicker, opencv-python-headless, tqdm, argcomplete, psutil |
      | `myraf[gui]` | PySide6, ginga, qt-themes |
      | `myraf[test]` | `myraf[gui]`, pytest, pytest-cov, pytest-qt, mypy, flake8, tox, nbconvert |
      | `myraf[docs]` | sphinx, furo, sphinx-typo3-theme, sphinx-copybutton, nbsphinx, nbconvert |
@@ -355,7 +357,7 @@ src/myrafgui/
 2. **Core.** Write `_storage`, `utils` (`Checker`, `Fixer`), and the `Fits` skeleton: constructors, `data`/`header`/`pure_header`/`ccd`/`value`/`imstat`, `save`, and the operators. Add tests.
 3. **Write the operations, one module at a time, each with tests:** `_header`, `_arith`, `_geometry`, `_calibration`, `_detection`, `_photometry`, `_astrometry` (including numeric `skys_to_pixels`), `_plotting`, `_matching` (from aafitrans, cleaned to pass flake8 and mypy, with its own tests), `_timing` (from the GUI's header calculator), `config` (from the GUI's settings and observatories).
 4. **FitsArray**, in four steps, one commit each (split in v0.0.78):
-   - **4a.** `protocol.py` and `fitsarray.py`: every per-image method through a sequential `_each`, the batch-only methods (`from_pattern`, `from_paths`, `merge`, `append`, `files`, `hselect`, `group_by`, `combine` and its presets, `save(directory)`), and `header()`/`imstat()` stacked into one `QTable`. Everything in memory. mypy checks that `Fits` and `FitsArray` satisfy the Protocol. Also `Fits.hedit` and the `_header` helpers for `hedit`, `hselect` and `group_by`, which phase 3 left out.
+   - **4a.** `protocol.py` and `fitsarray.py`: every per-image method through a sequential `_each`, the batch-only methods (`from_pattern`, `from_paths`, `merge`, `append`, `files`, `hselect` (shared with `Fits` since v0.0.83), `group_by`, `combine` and its presets, `save(directory)`), and `header()`/`imstat()` stacked into one `QTable`. Everything in memory. mypy checks that `Fits` and `FitsArray` satisfy the Protocol. Also `Fits.hedit` and the `_header` helpers for `hedit`, `hselect` and `group_by`, which phase 3 left out.
    - **4b.** `temp.py`: the memory budget, spilling to temporary files, `save_to`, session folders and manifest, `auto_clean`, `analyze`/`restore`/`clean`, and the disk check. Leftovers are cleaned on the first spill of a process, and by `temp.auto_clean()`, which the CLI and GUI call at start.
    - **4c.** `_worker.py` and the parallel `_each`: worker processes, one `FitsArray` chunk each, the segmented progress bar, cancelling, and the frozen-app safety net.
    - **4d.** Readers: `from_video` (OpenCV, with frame timing) and FITS cubes.
@@ -378,9 +380,9 @@ src/myrafgui/
 - `tox` passes: pytest with coverage enforced (CI fails below it): at least 90% for `myraflib` and `myrafcli`, at least 70% for `myrafgui`, flake8 and mypy, including the protocol conformance check.
 - Golden tests match the reference set of phase 0 at strict tolerance (floating-point precision, no extra slack). Positions from 1-based tools (IRAF, WCSTools, SExtractor, DS9) are converted by subtracting 1 before comparing.
 - Install the built wheel into a fresh virtual environment, first as plain `myraf` (no Qt), then as `myraf[gui]`:
-  - with plain `myraf`: Qt is not installed, `im show --output preview.png` writes the image, and `myraf` prints the "install myraf[gui]" message;
-  - `im --help`, `im --version`, `im stat <sample.fits>` and `im phot ...` work;
-  - after `eval "$(im completion bash)"`, `im ph<Tab>` completes to `phot` and `im phot --back<Tab>` to `--backend`;
+  - with plain `myraf`: Qt is not installed, `myraf show --output preview.png` writes the image, and `myraf gui` prints the "install myraf[gui]" message;
+  - `myraf --help`, `myraf --version`, `myraf stat <sample.fits>` and `myraf phot ...` work;
+  - after `eval "$(im completion bash)"`, `myraf ph<Tab>` completes to `phot` and `myraf phot --back<Tab>` to `--backend`;
   - `QT_QPA_PLATFORM=offscreen` starts the `MainWindow` and closes it cleanly, and the window icon loads.
 - Manual GUI check: open files, then run photometry, ccdproc, align and combine, and save the results.
 - Run the notebooks with nbconvert, with no errors.
@@ -394,14 +396,14 @@ Decide these before writing code. Each one names the place in this plan it affec
 4. ~~**Pixel type**~~ Decided in v0.0.22: keep the file's type in memory (uint16 stays uint16, 4× less memory than float64); operations that create new values return float32. Confirmed that only sep needed float input; photutils works with integer pixels.
 5. ~~**Default type when saving**~~ Decided in v0.0.21: small files without loss: whole numbers → smallest integer type, fractions → float32, `dtype=` overrides.
 6. ~~**Shared method list**~~ Decided in v0.0.20: a `typing.Protocol` in `protocol.py`, checked by mypy (method names, signatures and return types). No base class; the CLI parity test reuses the same method list.
-7. ~~**Where the GUI and CLI code lives**~~ Decided in v0.0.19: three packages, `myraflib` (library), `myrafcli` (the `im` command, base install) and `myrafgui` (the desktop app, `myraf[gui]`). Both front ends depend on `myraflib`, never the other way.
+7. ~~**Where the GUI and CLI code lives**~~ Decided in v0.0.19: three packages, `myraflib` (library), `myrafcli` (the `myraf` command, base install) and `myrafgui` (the desktop app, `myraf[gui]`). Both front ends depend on `myraflib`, never the other way.
 8. ~~**Unsaved images in tables**~~ Decided in v0.0.18: `memory_1`, `memory_2`, ... (session-wide counter, fixed at creation); saved images use their path.
 9. ~~**Photometry result columns**~~ Decided in v0.0.17: a `QTable` with the columns listed under Core design → Photometry result, plus star tracking with stable `id`s.
 10. ~~**Logging**~~ Decided in v0.0.16: one logger per module; the CLI has `--log-level`, the GUI a log-level setting; v3's per-object `logger=` argument is removed.
 11. ~~**Network operations in tests**~~ Decided in v0.0.15: all astrometry.net and Simbad calls are mocked in tests. API key: see #30 (v0.0.35: required, no built-in key).
 12. ~~**Reference-output tolerance and known v3 bugs**~~ Decided in v0.0.14 (with #19 and #21): strict tolerance, v3 is not a reference, and v3 bugs are fixed and listed in the changelog.
 13. ~~**Dependency compatibility**~~ Decided in v0.0.7: all dependencies tested on Python 3.14 with numpy 2.5. sep (no 3.14 wheels, unmaintained) and astroalign (needs sep) are removed; pyqtdarktheme (no 3.12+ release) is replaced by qt-themes.
-14. ~~**GUI as an optional install**~~ Decided in v0.0.6: `myraf`, `myraf[gui]`, `myraf[test]`, `myraf[docs]`; `im show` works without Qt.
+14. ~~**GUI as an optional install**~~ Decided in v0.0.6: `myraf`, `myraf[gui]`, `myraf[test]`, `myraf[docs]`; `myraf show` works without Qt.
 15. ~~**Qt version**~~ Decided in v0.0.5: PySide6, ported in phase 7. Theme: see #13.
 16. ~~**New CLI commands**~~ Decided in v0.0.4: all of them are in v4.0, the CLI reaches full parity with the library and the GUI, and it has tab completion.
 17. ~~**CLI output format**~~ Decided in v0.0.3: readable tables by default, JSON via `--format json`.
@@ -427,7 +429,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 37. ~~**Restoring unfinished batches**~~ Decided in v0.0.28: restore can rerun the missing frames, using the MYRaf history entries recorded in the manifest (exact calls with all parameters). Since v0.0.72 the history text is a short summary (question 68), so the exact arguments are kept in a binary file next to the manifest and restore reruns from those. Revised in v0.0.73 (question 69): restore only reopens the finished frames; nothing is rerun.
 38. ~~**Low disk space threshold**~~ Decided in v0.0.27: notify only when free space is low (< 10%) and MYRaf leftovers use ≥ 5% of the disk; the message shows free space before and after cleanup. Both thresholds are settings.
 39. ~~**File checksums in history**~~ Decided in v0.0.29: no checksums. History records paths only; files replaced or edited later are not MYRaf's concern.
-40. ~~**Replay**~~ Decided in v0.0.46: no public `replay` or `im replay`. History is shown only (`history()`, `im history`, the GUI header form). Restore's internal rerun of unfinished frames (#37) stays; dropped in v0.0.73 (question 69): restore does not rerun.
+40. ~~**Replay**~~ Decided in v0.0.46: no public `replay` or `myraf replay`. History is shown only (`history()`, `myraf history`, the GUI header form). Restore's internal rerun of unfinished frames (#37) stays; dropped in v0.0.73 (question 69): restore does not rerun.
 41. ~~**Gaussian FWHM cost**~~ Decided in v0.0.45: optional and off by default (`fwhm_gauss=True` / `--fwhm-gauss` / GUI checkbox); the column stays, masked when off.
 42. ~~**Minimum stars for a source-list solve**~~ Decided in v0.0.44: at least 10 clean sources (not touching the edge, not saturated, not deblended); otherwise the bzip2 image is uploaded.
 43. ~~**Compressed upload format**~~ Decided in v0.0.43: bzip2. astrometry.net accepts only gzip, Unix `compress`, bzip2 and fpack (per its `util/image2pnm.py`); on `sample.fits` bzip2 -9 gave 786 KB vs gzip 1016 KB and fpack 1099 KB (raw 1611 KB).
@@ -456,14 +458,18 @@ Decide these before writing code. Each one names the place in this plan it affec
 66. ~~**Header keys for timing**~~ Decided in v0.0.70: v3's names by default (`MY-DATE`, `MY_JD`, `MY_HJD`, `MY_BJD`, `MY_ARMSS`; HJD and BJD no longer swapped), so the keywords written by the telescope or capture software (often `JD` and `AIRMASS`, for the start of the exposure) are never touched. `set_timing(iraf_keys=True)` writes IRAF's `JD`, `HJD` (`setjd`) and `AIRMASS` (`setairmass`) instead, replacing existing values as IRAF's `override=yes` does (logged); BJD stays `MY_BJD`, as IRAF has no BJD keyword. Nothing in v3 reads the `MY_*` keys back.
 67. ~~**Pixel origin**~~ Decided in v0.0.71 (issue #10): 0-based everywhere, library, CLI and GUI, as v3's library and numpy/astropy/photutils count; the CLI's `--one-based` flag reads and writes IRAF/DS9-style 1-based positions, and CLI output states its origin. Golden tests subtract 1 from 1-based tools' positions; the migration page says positions are unchanged from v3. See Shared contract.
 68. ~~**Length of history entries**~~ Decided in v0.0.72 (issue #11): history entries in the header, `history()` and table `meta` are short summaries (long lists shortened, astropy objects as rebuilding calls, at most 8 cards per entry; see Fits, History); the temporary session keeps the exact arguments in a binary file for restore (dropped in v0.0.73: restore does not rerun, question 69). This also fixed two bugs: a `SkyCoord` or table argument was written with its multi-line `repr`, which FITS refuses (`set_timing(target=SkyCoord(...))` raised `ValueError`), and a `Quantity` or `EarthLocation` was written as `array(shape=())`, losing its value.
-69. ~~**What restore does**~~ Decided in v0.0.73 (issue #12): `FitsArray.restore(session)`, `im analyze --restore` and the GUI's Restore reopen the finished frames only. Unfinished frames are not rerun; the user runs the batch again. So nothing depends on history entries being exact, and no arguments file (a pickle a shared temp folder could plant) is kept. Questions 37, 40 and 68 updated.
+69. ~~**What restore does**~~ Decided in v0.0.73 (issue #12): `FitsArray.restore(session)`, `myraf analyze --restore` and the GUI's Restore reopen the finished frames only. Unfinished frames are not rerun; the user runs the batch again. So nothing depends on history entries being exact, and no arguments file (a pickle a shared temp folder could plant) is kept. Questions 37, 40 and 68 updated.
 70. ~~**One table type**~~ Decided in v0.0.74 (issue #13): `QTable` for every result, `header()` and `imstat()` included (they were pandas `DataFrame`s, as in v3). Object columns keep mixed-type header keywords stackable; the CLI printer and the GUI tables handle one type; pandas and `pandas-stubs` are dropped. See Shared contract.
 71. ~~**How frames reach workers**~~ Decided in v0.0.75 (issue #14): the `FitsArray` is split into one chunk per worker, never splitting a frame, so no memory is shared. Frames from files travel as paths; frames only in memory travel with their data, header, WCS, mask and uncertainty, counted twice in the memory budget while a worker holds them. `workers=1` runs in the calling process. See FitsArray, Parallel batches.
 72. ~~**Workers in a frozen app**~~ Decided in v0.0.76 (issue #15): frozen or bundled builds are out of scope for 4.0 (pip only). Safety net: when `sys.frozen` is set, batches run in the calling process (as `workers=1`) with a one-line log, so `python -m myraflib._worker` (question 53) never relaunches the app. Real worker support (e.g. a `--myraf-worker` argument on the entry points) waits until an installer is planned. See FitsArray, Parallel batches.
 73. ~~**`readnoise` and the photometry error**~~ Decided in v0.0.77 (issue #16): documented only. As in IRAF `phot` for stars, `readnoise` is recorded in `table.meta` and does not change `flux_error` or `mag_err`; IRAF uses it only for absorption features (`emission=no`). No opt-in CCD-equation term. See Photometry.
+74. ~~**Header table shape**~~ Decided in v0.0.83: `header()` and `hselect(keys)` return `image, key, value, comment`, one row per card, on `Fits` and `FitsArray` alike (`Fits.hselect` added to the Protocol); a missing keyword keeps its row with `value` and `comment` masked. `FitsArray.group_by(keys)` returns `dict[tuple, FitsArray]`: the shared values, then the group's images. The CLI prints these tables as they are. See Shared contract and FitsArray.
+75. ~~**Command name**~~ Decided in v0.0.84: one command, `myraf`, for the CLI (`myrafcli:main`); `im` is dropped. `myraf` alone prints the help; `myraf gui` opens the GUI, importing `myrafgui` only then, and prints the install hint without `myraf[gui]`. See CLI and GUI.
+76. ~~**`hedit` in place**~~ Decided in v0.0.85: without `save_to`, `hedit` edits in place, in Python and the CLI, as IRAF `hedit` does: a file's header is updated in the file (pixels untouched, history entry included) and the same `Fits` returned; an image only in memory has its own header changed. `save_to` (a folder) writes an edited copy and leaves the original unchanged. `myraf hedit FILES ...` edits the files; `-o DIR` writes copies (`--overwrite` replaces files there). See Fits and FitsArray.
+77. **In place unless `save_to` is given** ([#18](https://github.com/mshemuni/myrafproject/issues/18)). Proposed: every method that changes an image's header or data works in place without `save_to` (the file itself, or the image in memory) and writes a copy with `save_to`; no file -> memory or memory -> memory results. To settle: which methods, the operators (`a + 1`), `combine`, `Fits` `save_to` as a folder, warning before files are rewritten, what is left of temporary files, and the Fits, FitsArray, CLI and GUI sections to change.
 
 ## Version
-The document is at **v0.0.82**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.87**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
 
 | Version | Date | Changes |
 |---|---|---|
@@ -549,3 +555,8 @@ The document is at **v0.0.82**. This is the version of this design document, not
 | v0.0.80 | 2026-12-09 | Phase 4c details: under budget, workers send image results back as pixels (paths only with `save_to` or over budget); workers kept for the session, one-image batches in process; which methods run in workers; errors and Ctrl+C stop every worker; a cancelled session is kept at exit when `temp.auto_clean` is off. |
 | v0.0.81 | 2026-12-10 | Phase 4d details: `from_video(path, start_time=None)` and `from_cube(path, hdu=None)`, the MP4/QuickTime creation date, frame names, `Fits.from_path` refusing cubes, both readers spilling over budget. |
 | v0.0.82 | 2026-12-10 | Phase 4e details: tracking API (`reference` as a position or a `Fits`, `calgorithm` default per mode), what "centring finds the star" means, `meta["tracking"]`, skipped frames; aligned frames get no special case. |
+| v0.0.83 | 2026-12-10 | Header tables in one long shape, question 74: `header()` and `hselect(keys)` return `image, key, value, comment` on `Fits` and `FitsArray` (`Fits.hselect` added), missing keywords masked; `group_by` returns `dict[tuple, FitsArray]`; the CLI prints them as they are. |
+| v0.0.84 | 2026-12-10 | One command, question 75: `myraf` is the CLI (`im` dropped), `myraf gui` opens the GUI; scripts, CLI section, parity table, completion, Verification and the GUI layout updated. |
+| v0.0.85 | 2026-12-10 | `hedit` edits in place without `save_to` (question 76), in Python and the CLI; images only in memory change their own header; CLI errors name options (`--overwrite`), not Python arguments. |
+| v0.0.86 | 2026-12-10 | Open question 77 (issue #18): in place unless `save_to` is given, for every operation. |
+| v0.0.87 | 2026-12-10 | Header reads (`header`, `hselect`, `history`, `group_by`, `pure_header`) read only the header when the pixels are not in memory, and run in workers like every other batch; methods that must stay in this process log why at INFO. |

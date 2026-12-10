@@ -13,6 +13,7 @@ from astropy.wcs import WCS
 from myraflib import _storage
 from myraflib.errors import FileFormatError, OverwriteError
 from myraflib.fits import Fits
+from myraflib.fitsarray import FitsArray
 
 
 def test_load_keeps_type_unit_and_header(small_file: Path) -> None:
@@ -170,6 +171,13 @@ def test_full_header_without_meta() -> None:
     assert header["BUNIT"] == "adu"
 
 
+def test_unit_outside_the_fits_standard_is_saved(tmp_path: Path) -> None:
+    image = Fits.from_data_header(np.ones((2, 2)), fits.Header({"BUNIT": "electron"}))
+    assert image.ccd().unit == u.electron
+    saved = image.save(tmp_path / "electrons.fits")
+    assert saved.pure_header()["BUNIT"] == "electron" and saved.ccd().unit == u.electron
+
+
 def test_sample_wcs_survives_save_and_reload(tmp_path: Path, sample: Fits) -> None:
     saved = sample.save(tmp_path / "s.fits")
     xs, ys = [0, 100, 445, 890], [0, 50, 446, 892]
@@ -233,3 +241,46 @@ def test_header_alone_keeps_the_wcs_without_its_tables(lookup_file: Path, caplog
     wcs = image.ccd().wcs
     assert wcs is not None and wcs.has_celestial and not _storage.has_lookup_tables(wcs)
     assert not any(key.startswith(("CPDIS", "DP1", "D2IM")) for key in image.pure_header())
+
+
+def _same_cards(left: fits.Header, right: fits.Header) -> bool:
+    def cards(header: fits.Header) -> list[tuple[str, object, str]]:
+        return [(card.keyword, card.value, card.comment) for card in header.cards]
+
+    return cards(left) == cards(right)
+
+
+def test_read_header_matches_a_full_read(tmp_path: Path, small_file: Path, lookup_file: Path) -> None:
+    assert _same_cards(_storage.read_header(small_file), _storage.full_header(_storage.load(small_file)))
+    assert _same_cards(_storage.read_header(lookup_file), _storage.full_header(_storage.load(lookup_file)))
+    packed = tmp_path / "small.fits.fz"
+    data = np.arange(12, dtype=np.int16).reshape(3, 4)
+    fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data, fits.Header({"OBJECT": "fz", "BUNIT": "electron"}))]
+                 ).writeto(packed)
+    assert _same_cards(_storage.read_header(packed), _storage.full_header(_storage.load(packed)))
+
+
+def test_read_header_refusals(tmp_path: Path) -> None:
+    cube = tmp_path / "cube.fits"
+    fits.PrimaryHDU(np.zeros((2, 3, 4))).writeto(cube)
+    with pytest.raises(FileFormatError, match="FitsArray.from_cube"):
+        _storage.read_header(cube)
+    empty = tmp_path / "empty.fits"
+    fits.PrimaryHDU().writeto(empty)
+    with pytest.raises(FileFormatError, match="no image data"):
+        _storage.read_header(empty)
+    text = tmp_path / "notes.fits"
+    text.write_text("not FITS")
+    with pytest.raises(FileFormatError, match="cannot be read as FITS"):
+        _storage.read_header(text)
+
+
+def test_header_tables_do_not_read_pixels(small_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_pixels(*args: object, **kwargs: object) -> None:
+        raise AssertionError("pixels were read")
+
+    images = FitsArray.from_paths([small_file, small_file])
+    monkeypatch.setattr(_storage, "load", no_pixels)
+    assert len(images.header()) > 0 and len(images.hselect("OBJECT")) == 2
+    assert images.history() is not None and list(images.group_by("OBJECT")) == [("test",)]
+    assert Fits.from_path(small_file).pure_header()["OBJECT"] == "test"

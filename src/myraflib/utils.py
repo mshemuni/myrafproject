@@ -258,6 +258,99 @@ class Fixer:
         return text
 
     @staticmethod
+    def text_value(text: str) -> Any:
+        """Return command-line text as the value it spells: an int, a float, a bool, or the text itself.
+
+        ``true``/``false`` (any case) are bools; anything that is not a number
+        or a bool stays text (e.g. a header keyword name such as ``EXPTIME``).
+        """
+        words = {"true": True, "false": False}
+        if text.strip().lower() in words:
+            return words[text.strip().lower()]
+        return Fixer._scalar(text.strip())
+
+    @staticmethod
+    def plain_table(table: Any) -> Any:
+        """Return a copy of ``table`` with plain columns only, ready to print or write as CSV or JSON.
+
+        A ``SkyCoord`` column ``sky`` becomes ``ra`` and ``dec`` in degrees
+        (``<name>_ra``/``<name>_dec`` for other names), a ``Time`` column its
+        ISO text, and object columns text; units are kept as column units.
+        """
+        from astropy.coordinates import SkyCoord
+        from astropy.table import Column, MaskedColumn, Table
+        from astropy.time import Time
+
+        plain = Table(masked=False)
+        plain.meta.update(table.meta)
+        for name in table.colnames:
+            column = table[name]
+            if isinstance(column, SkyCoord):
+                icrs = column.icrs
+                prefix = "" if name == "sky" else f"{name}_"
+                plain[f"{prefix}ra"] = Column(icrs.ra.deg, unit="deg")
+                plain[f"{prefix}dec"] = Column(icrs.dec.deg, unit="deg")
+            elif isinstance(column, Time):
+                mask = np.ma.getmaskarray(column.mask) if column.masked else None
+                values = np.asarray(column.isot, dtype=object)
+                plain[name] = MaskedColumn(values.astype(str), mask=mask) if mask is not None else Column(
+                    values.astype(str))
+            else:
+                unit = getattr(column, "unit", None)
+                values = getattr(column, "value", column)  # a Quantity's numbers
+                mask = getattr(values, "mask", None)
+                if hasattr(values, "unmasked"):  # astropy Masked array (MaskedQuantity)
+                    data = np.asarray(values.unmasked)
+                else:
+                    data = np.ma.getdata(np.asarray(values) if mask is None else values)
+                if data.dtype == object:  # header values: one type if they share one, else text
+                    items = data.ravel()
+                    missing = np.array([item is None for item in items], dtype=bool)
+                    if mask is not None:
+                        missing |= np.asarray(mask, dtype=bool).ravel()
+                    kinds = {type(item) for item, gone in zip(items, missing, strict=True) if not gone}
+                    kind = kinds.pop() if len(kinds) == 1 and kinds <= {int, float, bool, str} else str
+                    filler = kind()
+                    data = np.array([filler if gone else kind(item) for item, gone in zip(items, missing, strict=True)]
+                                    ).reshape(data.shape)
+                    mask = missing.reshape(data.shape)
+                if mask is not None and np.any(mask):
+                    plain[name] = MaskedColumn(data, mask=mask, unit=unit)
+                else:
+                    plain[name] = Column(data, unit=unit)
+        return plain
+
+    @staticmethod
+    def json_value(value: Any) -> Any:
+        """Return one table cell as a JSON value: numpy numbers as Python ones, masked and NaN as ``None``."""
+        import math
+
+        if value is np.ma.masked or np.ma.is_masked(value):
+            return None
+        if isinstance(value, np.generic):
+            value = value.item()
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        if isinstance(value, bytes):
+            return value.decode()
+        return value
+
+    @staticmethod
+    def moved_positions(table: Any, offset: float) -> Any:
+        """Return a copy of ``table`` with ``offset`` added to its pixel position columns.
+
+        Columns moved: each pair in ``POSITION_COLUMNS`` present in the table,
+        e.g. ``offset=1`` turns MYRaf's 0-based positions into IRAF/DS9's 1-based ones.
+        """
+        moved = table.copy()
+        for pair in POSITION_COLUMNS:
+            for name in pair:
+                if name in moved.colnames:
+                    unit = getattr(moved[name], "unit", None)
+                    moved[name] = moved[name] + (offset * unit if unit is not None else offset)
+        return moved
+
+    @staticmethod
     def _scalar(text: str) -> Any:
         for kind in (int, float):
             try:

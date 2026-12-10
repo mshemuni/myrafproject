@@ -7,7 +7,7 @@
 
 MYRaf is free software for astronomical image reduction and photometry, built on astropy.
 It offers the same operations three ways: as a Python library (`myraflib`), as a command
-line tool (`im`), and as a desktop application (`myraf`).
+line tool (`myraf`), and as a desktop application (`myraf gui`).
 
 > **Status:** MYRaf 4.0.0 "Arf" is in development. MYRaf 3 is discontinued and will get no
 > further releases; users on Python older than 3.14 can keep using the last v3 release.
@@ -18,11 +18,13 @@ MYRaf needs Python 3.14 or newer.
 
 | Install | What you get |
 |---|---|
-| `pip install myraf` | the library and the `im` command |
-| `pip install "myraf[gui]"` | also the `myraf` desktop application |
+| `pip install myraf` | the library and the `myraf` command |
+| `pip install "myraf[gui]"` | also the desktop application, opened with `myraf gui` |
 
 ```bash
-im --version
+myraf --version
+myraf --help
+myraf gui
 ```
 
 ## Development

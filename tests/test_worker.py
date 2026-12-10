@@ -279,3 +279,35 @@ def test_cancelled_sessions_follow_auto_clean(temp_folder: Path, monkeypatch: py
     _Output(["a.fits"], session=fresh, batch=1).cancelled()
     fresh.close()
     assert not fresh.path.exists()  # auto_clean on: removed as usual
+
+
+def test_header_reads_use_workers(files: list[Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    images = FitsArray.from_paths(files, workers=2)
+    sent = []
+    real_run = _worker.run
+
+    def counting_run(method: str, *args: Any, **kwargs: Any) -> Any:
+        sent.append(method)
+        return real_run(method, *args, **kwargs)
+
+    monkeypatch.setattr(_worker, "run", counting_run)
+    alone = FitsArray.from_paths(files, workers=1)
+    assert images.header().pformat(max_lines=-1) == alone.header().pformat(max_lines=-1)
+    assert images.hselect("NAXIS1").pformat(max_lines=-1) == alone.hselect("NAXIS1").pformat(max_lines=-1)
+    assert images.history().pformat(max_lines=-1) == alone.history().pformat(max_lines=-1)
+    assert list(images.group_by("NAXIS1")) == list(alone.group_by("NAXIS1"))
+    assert [str(header) for header in images.pure_header()] == [str(header) for header in alone.pure_header()]
+    assert sent == ["header", "hselect", "history", "hselect", "pure_header"]
+
+
+def test_in_process_methods_say_so(files: list[Path], caplog: pytest.LogCaptureFixture) -> None:
+    images = FitsArray.from_paths(files, workers=2)
+    with caplog.at_level(logging.INFO, logger="myraflib.fitsarray"):
+        images.data()
+        images.hedit("OBSERVER", "Ada")
+    assert "data runs in this process, without workers" in caplog.text
+    assert "hedit runs in this process, without workers" in caplog.text
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="myraflib.fitsarray"):
+        FitsArray.from_paths(files, workers=1).data()
+    assert "without workers" not in caplog.text

@@ -1,0 +1,301 @@
+"""What every ``myraf`` command shares: the command registry, shared options, loading files, printing results.
+
+Only the standard library is imported here at module level, so building the
+parser (which tab completion does on every key press) stays fast; ``myraflib``
+is imported inside the functions that run a command.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from myraflib.fits import Fits
+    from myraflib.fitsarray import FitsArray
+
+Handler = Callable[[argparse.Namespace], int]
+
+FORMATS = ("table", "csv", "json")
+
+COMMANDS: dict[str, tuple[str, ...]] = {}
+"""Every command, with the library methods it calls (read by the parity test)."""
+
+
+class UsageError(Exception):
+    """The command line asks for something that cannot be done (printed as one line, exit code 2)."""
+
+
+def add_command(subparsers: Any, name: str, func: Handler, help: str,
+                covers: Sequence[str] = ()) -> argparse.ArgumentParser:
+    """Add the command ``name`` running ``func``, and record the library methods it ``covers``."""
+    parser: argparse.ArgumentParser = subparsers.add_parser(name, help=help, description=help)
+    parser.set_defaults(func=func)
+    COMMANDS[name] = tuple(covers)
+    return parser
+
+
+# ----- shared options ---------------------------------------------------------------
+
+
+def add_files(parser: argparse.ArgumentParser, help: str = "FITS files: paths or patterns (*, ?, [...], **)") -> None:
+    """Add the ``file`` argument: one or more paths or patterns, and the options for reading them."""
+    parser.add_argument("file", nargs="+", help=help)
+    add_run(parser)
+
+
+def add_run(parser: argparse.ArgumentParser) -> None:
+    """Add ``--quiet`` and ``--workers``."""
+    parser.add_argument("--quiet", "-q", action="store_true", help="hide the progress bar and notes")
+    parser.add_argument("--workers", type=int, metavar="N",
+                        help="worker processes for a batch (default: the 'workers' setting, half the CPUs)")
+
+
+def add_output(parser: argparse.ArgumentParser) -> None:
+    """Add ``--output-dir`` (required) and ``--overwrite`` for commands that make images."""
+    parser.add_argument("--output-dir", "-o", required=True, metavar="DIR",
+                        help="folder for the new images; each keeps the name of the file it came from")
+    parser.add_argument("--overwrite", action="store_true", help="replace files that already exist there")
+
+
+def add_format(parser: argparse.ArgumentParser) -> None:
+    """Add ``--format`` for commands that print a table."""
+    parser.add_argument("--format", "-f", choices=FORMATS, default="table",
+                        help="how to print the result (default: table)")
+
+
+def add_origin(parser: argparse.ArgumentParser) -> None:
+    """Add ``--one-based`` for commands that read or print pixel positions."""
+    parser.add_argument("--one-based", action="store_true",
+                        help="read and print pixel positions counted from 1, as IRAF and DS9 do (default: from 0)")
+
+
+def add_positions(parser: argparse.ArgumentParser, sky: bool = True) -> None:
+    """Add the ways to give positions: ``--xy``, ``--positions`` and (with ``sky``) ``--sky``."""
+    parser.add_argument("--xy", nargs=2, type=float, action="append", metavar=("X", "Y"),
+                        help="a pixel position (repeat for more)")
+    parser.add_argument("--positions", "-p", metavar="TABLE",
+                        help="a table file with x/y (or x_centroid/y_centroid) columns, or ra/dec columns in "
+                             "degrees, e.g. written by 'myraf extract --format csv'")
+    if sky:
+        parser.add_argument("--sky", action="append", metavar="'RA DEC'",
+                            help="a sky position, e.g. '05:41:00 -02:27:00' or '85.25 -2.45' (repeat for more)")
+    add_origin(parser)
+
+
+def add_resampling(parser: argparse.ArgumentParser) -> None:
+    """Add the resampling options of ``shift``, ``rotate`` and ``align``."""
+    from myrafcli._complete import BOUNDARIES, INTERPOLANTS
+
+    parser.add_argument("--interpolant", choices=INTERPOLANTS, default="linear",
+                        help="interpolant (poly3, poly5, sinc, lsinc and drizzle need --match-iraf; default: linear)")
+    parser.add_argument("--boundary", choices=BOUNDARIES, default="nearest",
+                        help="how pixels outside the image are filled (default: nearest)")
+    parser.add_argument("--constant", type=float, default=0.0, help="the value for --boundary constant (default: 0)")
+    parser.add_argument("--match-iraf", action=argparse.BooleanOptionalAction, default=False,
+                        help="compute the pixels exactly as IRAF does (slower; default: no)")
+
+
+# ----- reading ----------------------------------------------------------------------
+
+
+def load(args: argparse.Namespace) -> FitsArray:
+    """Return the images named by ``args.file`` (paths or patterns), in order."""
+    from myraflib.fitsarray import FitsArray
+
+    images: FitsArray | None = None
+    for pattern in args.file:
+        found = FitsArray.from_pattern(pattern, progress=progress(args), workers=args.workers)
+        if images is None:
+            images = found
+        else:
+            images.merge(found)
+    assert images is not None  # argparse asks for at least one file
+    return images
+
+
+def progress(args: argparse.Namespace) -> bool:
+    """Return whether to draw progress bars: not with ``--quiet``, and only on a terminal."""
+    return not getattr(args, "quiet", False) and sys.stderr.isatty()
+
+
+def open_image(path: str) -> Fits:
+    """Return the one image in ``path`` (a reference, a master frame...)."""
+    from myraflib.fits import Fits
+
+    file = Path(path).expanduser()
+    if not file.is_file():
+        raise FileNotFoundError(f"no such file: {path}")
+    return Fits.from_path(file)
+
+
+def positions(args: argparse.Namespace, required: bool = True) -> Any:
+    """Return the positions given with ``--xy``, ``--positions`` or ``--sky``, as MYRaf's methods take them.
+
+    With ``--one-based`` pixel positions are moved to MYRaf's 0-based count.
+    Returns ``None`` when none is given and ``required`` is False.
+    """
+    import numpy as np
+
+    from myraflib.utils import POSITION_COLUMNS, Fixer
+
+    given = [name for name in ("xy", "positions", "sky") if getattr(args, name, None)]
+    if len(given) > 1:
+        raise UsageError(f"give positions one way, not with {' and '.join('--' + name for name in given)}")
+    if not given:
+        if required:
+            raise UsageError("give positions with --xy, --positions" + (" or --sky" if hasattr(args, "sky") else ""))
+        return None
+    offset = -1.0 if args.one_based else 0.0
+    if args.xy:
+        return np.asarray(args.xy, dtype=np.float64) + offset
+    if getattr(args, "sky", None):
+        from myraflib._astrometry import parse_coords
+
+        return parse_coords(skys=args.sky)
+    from astropy.table import QTable
+
+    table = read_table(args.positions)
+    if any(x in table.colnames and y in table.colnames for x, y in POSITION_COLUMNS):
+        return Fixer.moved_positions(table, offset)
+    if "ra" in table.colnames and "dec" in table.colnames:
+        from myraflib._astrometry import parse_coords
+
+        return QTable({"sky": parse_coords(ra=list(table["ra"]), dec=list(table["dec"]))})
+    raise UsageError(f"{args.positions}: no x/y, x_centroid/y_centroid or ra/dec columns")
+
+
+def read_table(path: str) -> Any:
+    """Return the table in ``path`` (ECSV, CSV, FITS, VOTable, or any ASCII table astropy reads)."""
+    from astropy.table import QTable
+
+    file = Path(path).expanduser()
+    if not file.is_file():
+        raise FileNotFoundError(f"no such file: {path}")
+    try:
+        return QTable.read(file)
+    except Exception:  # astropy cannot tell the format from the name: try ASCII
+        return QTable.read(file, format="ascii")
+
+
+# ----- writing ----------------------------------------------------------------------
+
+
+def note(args: argparse.Namespace, message: str) -> None:
+    """Print a note for the user on stderr, unless ``--quiet``."""
+    if not getattr(args, "quiet", False):
+        print(message, file=sys.stderr)
+
+
+def write_images(args: argparse.Namespace, run: Callable[[str | None], FitsArray]) -> int:
+    """Run ``run(save_to)`` so its images are written to ``--output-dir``; return the exit code.
+
+    Without ``--overwrite`` each image is written as soon as it is made and an
+    existing file stops the batch; with it, the images are made first and then
+    written over any files already there.
+    """
+    if args.overwrite:
+        result = run(None).save(args.output_dir, overwrite=True)
+    else:
+        result = run(args.output_dir)
+    note(args, f"wrote {len(result)} image(s) to {args.output_dir}")
+    return 0
+
+
+def write_image(args: argparse.Namespace, image: Fits, path: str) -> int:
+    """Save one image to ``path`` (``--overwrite`` replaces an existing file); return the exit code."""
+    file = Path(path).expanduser()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    image.save(file, overwrite=args.overwrite)
+    note(args, f"wrote {file}")
+    return 0
+
+
+def print_table(args: argparse.Namespace, table: Any) -> int:
+    """Print ``table`` in ``--format``; return the exit code.
+
+    A table with pixel positions says where they count from: in a ``#`` line
+    above a table or CSV, as ``pixel_origin`` in JSON.
+    """
+    from myraflib.utils import POSITION_COLUMNS, Fixer
+
+    has_positions = any(name in table.colnames for pair in POSITION_COLUMNS for name in pair)
+    origin = 1 if getattr(args, "one_based", False) else 0
+    if has_positions and origin:
+        table = Fixer.moved_positions(table, origin)
+    plain = Fixer.plain_table(table)
+    fmt = getattr(args, "format", "table")
+    line = f"# pixel positions count from {origin}" + (" (IRAF/DS9)" if origin else " (add 1 for IRAF/DS9)")
+    if fmt == "json":
+        result: dict[str, Any] = {"rows": _json_rows(table)}
+        if has_positions:
+            result["pixel_origin"] = origin
+        print(json.dumps(result, indent=2))
+        return 0
+    if has_positions:
+        print(line)
+    if fmt == "csv":
+        plain.write(sys.stdout, format="ascii.csv")
+    elif len(plain):
+        for text in plain.pformat(max_lines=-1, max_width=-1):
+            print(text)
+    else:
+        print("(no rows)")
+    return 0
+
+
+def print_groups(args: argparse.Namespace, keys: Sequence[str], groups: dict[tuple[Any, ...], Any]) -> int:
+    """Print ``group_by``'s groups in ``--format``: each group's values, then its files; return the exit code.
+
+    A table or CSV gets a ``# group N: KEY=value, ...`` line above each
+    group's ``image`` column; JSON is ``{"groups": [{"values": {...}, "images": [...]}]}``.
+    """
+    from astropy.table import QTable
+
+    from myraflib.utils import Fixer
+
+    names = [key.strip().upper() for key in keys]
+    if getattr(args, "format", "table") == "json":
+        result = {"groups": [
+            {"values": {name: Fixer.json_value(value) for name, value in zip(names, values, strict=True)},
+             "images": images.labels()}
+            for values, images in groups.items()]}
+        print(json.dumps(result, indent=2))
+        return 0
+    for number, (values, images) in enumerate(groups.items(), start=1):
+        shared = ", ".join(f"{name}={value!r}" for name, value in zip(names, values, strict=True))
+        print(f"# group {number}: {shared} ({len(images)} image(s))")
+        print_table(args, QTable({"image": images.labels()}))
+    return 0
+
+
+def _json_rows(table: Any) -> list[dict[str, Any]]:
+    """Return ``table``'s rows as JSON objects; header values keep their own types (``30``, ``'V'``, ``True``)."""
+    import numpy as np
+
+    from myraflib.utils import Fixer
+
+    plain = Fixer.plain_table(table)
+    objects = {name for name in plain.colnames
+               if name in table.colnames and getattr(table[name], "dtype", None) == object}
+    result = []
+    for index, row in enumerate(plain):
+        item = {}
+        for name in plain.colnames:
+            if name in objects:
+                missing = np.ma.getmaskarray(table[name])[index]
+                item[name] = None if missing else Fixer.json_value(table[name][index])
+            else:
+                item[name] = Fixer.json_value(row[name])
+        result.append(item)
+    return result
+
+
+def print_json(value: Any) -> int:
+    """Print a plain value (settings, lists) as JSON; return the exit code."""
+    print(json.dumps(value, indent=2, default=str))
+    return 0

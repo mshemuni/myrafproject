@@ -1,4 +1,4 @@
-"""Entry point of the ``myraf`` command."""
+"""Entry point of the MYRaf desktop app, started by ``myraf gui``."""
 
 import importlib.util
 import sys

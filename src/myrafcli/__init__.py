@@ -1,34 +1,60 @@
 # PYTHON_ARGCOMPLETE_OK
-"""The ``im`` command line interface of MYRaf.
+"""The ``myraf`` command line interface of MYRaf (``myraf gui`` opens the desktop app).
+
+Each module of this package adds its commands with ``register(subparsers)``;
+every command calls ``set_defaults(func=...)`` and :func:`main` runs
+``args.func(args)``. Commands are thin: they read the files, call one
+``FitsArray`` method, then save the images or print the table.
 
 The parser is built without importing heavy libraries (astropy, numpy, ...)
-so that tab completion stays fast.
+so that tab completion stays fast; commands import ``myraflib`` when they run.
 """
 
 import argparse
+import logging
+import os
+import re
+import sys
+import traceback
 from collections.abc import Sequence
 
 from myraflib import version_string
+from myrafcli import (
+    _common, analyze, arith, astrometry, calibration, completion, config, convert, detection, geometry, gui, header,
+    photometry, view,
+)
+from myrafcli._complete import LOG_LEVELS
 
 __all__ = ["build_parser", "main"]
 
+MODULES = (header, arith, view, geometry, calibration, detection, photometry, astrometry, convert, config, analyze,
+           completion, gui)
+
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the ``im`` argument parser."""
+    """Build the ``myraf`` argument parser, with every command."""
     parser = argparse.ArgumentParser(
-        prog="im",
-        description="MYRaf command line interface.",
+        prog="myraf",
+        description="MYRaf command line interface: astronomical image reduction and photometry.",
+        epilog="Run 'myraf COMMAND --help' for a command's options. Pixel positions count from 0 "
+               "(--one-based for IRAF/DS9's count from 1).",
     )
-    parser.add_argument(
-        "--version",
-        action="version",
-        version=f"MYRaf {version_string()}",
-    )
+    parser.add_argument("--version", action="version", version=f"MYRaf {version_string()}")
+    parser.add_argument("--log-level", choices=LOG_LEVELS, default="WARNING", type=str.upper,
+                        help="show log messages of this level and above (default: WARNING)")
+    parser.add_argument("--debug", action="store_true", help="show the full traceback when a command fails")
+    subparsers = parser.add_subparsers(title="commands", metavar="COMMAND")
+    for module in MODULES:
+        module.register(subparsers)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the ``im`` command and return its exit code."""
+    """Run the ``myraf`` command and return its exit code.
+
+    0: done; 1: the command failed (one line on stderr; ``--debug`` shows the
+    traceback); 2: a usage error; 130: cancelled with Ctrl+C.
+    """
     parser = build_parser()
     try:
         import argcomplete
@@ -36,6 +62,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         pass
     else:
         argcomplete.autocomplete(parser)
-    parser.parse_args(argv)
-    parser.print_help()
-    return 0
+    args = parser.parse_args(argv)
+    if not hasattr(args, "func"):
+        parser.print_help()
+        return 0
+    logging.basicConfig(level=args.log_level, format="%(levelname)s: %(name)s: %(message)s")
+    try:
+        from myraflib import temp
+
+        temp.auto_clean()
+        return int(args.func(args))
+    except KeyboardInterrupt:
+        print("myraf: cancelled", file=sys.stderr)
+        return 130
+    except BrokenPipeError:  # the reader stopped early (e.g. `myraf extract ... | head`): not an error
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
+    except _common.UsageError as exc:
+        if args.debug:
+            traceback.print_exc()
+        parser.exit(2, f"myraf: error: {exc}\n")
+    except Exception as exc:
+        if args.debug:
+            traceback.print_exc()
+        print(f"myraf: error: {_message(exc)}", file=sys.stderr)
+        return 1
+
+
+def _message(exc: Exception) -> str:
+    """Return the one-line message for an error, worded for the command line.
+
+    ``KeyError``'s quotes are dropped, and a Python argument the library names
+    becomes the option: "pass overwrite=True" reads "use --overwrite".
+    """
+    text = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc).strip()
+    text = re.sub(r"pass (\w+)=True", lambda match: f"use --{match.group(1).replace('_', '-')}", text)
+    return text or type(exc).__name__

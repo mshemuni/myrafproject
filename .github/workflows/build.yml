@@ -50,9 +50,10 @@ jobs:
           $BIN/python -m pip install dist/*.whl
       - name: Check plain install
         run: |
-          $BIN/im --version
+          $BIN/myraf --version
+          $BIN/myraf --help
           $BIN/python -c "import myraflib, importlib.util as u; assert u.find_spec('PySide6') is None"
-          set +e; $BIN/myraf 2> out.txt; code=$?; set -e
+          set +e; $BIN/myraf gui 2> out.txt; code=$?; set -e
           cat out.txt
           test "$code" -ne 0
           grep -q 'pip install "myraf\[gui\]"' out.txt

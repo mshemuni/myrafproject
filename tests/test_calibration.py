@@ -176,7 +176,7 @@ def test_cosmic_clean_passes_every_parameter(science: Fits) -> None:
     assert out.pure_header()["OBJECT"] == "test"
     assert WCS(out.pure_header()).wcs.crval.tolist() == [10.0, 20.0]
     assert out.history()[0].startswith("cosmic_clean(sigclip=5.0, ")
-    assert "psfk=array(shape=(3, 3), dtype='float64')" in out.history()[0]
+    assert "psfk=array(shape=(3, 3), dtype='float32')" in out.history()[0]  # astroscrappy needs float32
     assert np.all(science.data() == 1000)
 
 

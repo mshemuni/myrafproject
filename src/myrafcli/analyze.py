@@ -1,0 +1,47 @@
+"""The ``analyze`` command: leftover temporary sessions (list, restore, delete)."""
+
+from __future__ import annotations
+
+import argparse
+from typing import Any
+
+from myrafcli import _common
+from myrafcli._complete import attach, sessions
+
+
+def register(subparsers: Any) -> None:
+    """Add ``analyze``."""
+    parser = _common.add_command(
+        subparsers, "analyze", run_analyze,
+        "List MYRaf's temporary sessions left on disk; save the finished frames of one, or delete them.",
+        covers=("restore",))
+    action = parser.add_mutually_exclusive_group()
+    attach(action.add_argument("--restore", metavar="SESSION",
+                               help="write the finished frames of this session to --output-dir"), sessions)
+    attach(action.add_argument("--delete", metavar="SESSION", help="delete this leftover session"), sessions)
+    action.add_argument("--all", action="store_true", help="delete every leftover session")
+    parser.add_argument("--batch", type=int, help="with --restore, the batch to restore (default: the last)")
+    parser.add_argument("--output-dir", "-o", metavar="DIR", help="with --restore, the folder for the frames")
+    parser.add_argument("--overwrite", action="store_true", help="replace files that already exist there")
+    _common.add_run(parser)
+    _common.add_format(parser)
+
+
+def run_analyze(args: argparse.Namespace) -> int:
+    from myraflib import temp
+
+    if args.restore:
+        if not args.output_dir:
+            raise _common.UsageError("--restore needs --output-dir")
+        from myraflib.fitsarray import FitsArray
+
+        frames = FitsArray.restore(args.restore, batch=args.batch, progress=_common.progress(args),
+                                   workers=args.workers)
+        saved = frames.save(args.output_dir, overwrite=args.overwrite)
+        _common.note(args, f"wrote {len(saved)} finished frame(s) to {args.output_dir}")
+        return 0
+    if args.delete or args.all:
+        freed = temp.clean("all" if args.all else args.delete)
+        _common.note(args, f"freed {freed} bytes")
+        return 0
+    return _common.print_table(args, temp.analyze())

@@ -1,5 +1,6 @@
 """FitsArray (phase 4a): the shared Protocol, per-image methods, batch methods, and Fits.hedit."""
 
+import bz2
 import inspect
 import logging
 from pathlib import Path
@@ -13,7 +14,7 @@ from astropy.table import QTable
 
 import myraflib
 from myraflib import _calibration, _timing
-from myraflib.errors import HeaderKeyError
+from myraflib.errors import FileFormatError, HeaderKeyError, OverwriteError
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray
 from myraflib.protocol import METHODS, ImageOps
@@ -155,14 +156,16 @@ def test_tables_are_stacked(files: list[Path]) -> None:
     stats = images.imstat()
     assert stats["image"].tolist() == images.labels() and stats["mean"].tolist() == [1.0, 2.0, 3.0]
     header = images.header()
-    assert header["image"].tolist() == images.labels() and header["FILTER"].tolist() == ["V", "R", "V"]
+    assert header.colnames == ["image", "key", "value", "comment"]
+    filters = header[header["key"] == "FILTER"]
+    assert filters["image"].tolist() == images.labels() and filters["value"].tolist() == ["V", "R", "V"]
 
 
 def test_header_stacks_mixed_types_and_missing_keys() -> None:
     images = FitsArray([_image(EXPTIME=30, FILTER="V"), _image(EXPTIME="30s")])
-    table = images.header()
-    assert table["EXPTIME"].tolist() == [30, "30s"]
-    assert table["FILTER"].mask.tolist() == [False, True]
+    table = images.hselect(["EXPTIME", "FILTER"])
+    assert table["value"][0] == 30 and table["value"][2] == "30s"
+    assert table["value"].mask.tolist() == [False, False, False, True]
 
 
 def test_history_table() -> None:
@@ -177,22 +180,35 @@ def test_history_table() -> None:
 def test_hselect_and_group_by(files: list[Path]) -> None:
     images = FitsArray.from_paths(files).append(_image(EXPTIME=5.0))
     table = images.hselect(["filter", "EXPTIME"])
-    assert table.colnames == ["image", "FILTER", "EXPTIME"]
-    assert table["FILTER"].mask.tolist() == [False, False, False, True]
-    assert table["EXPTIME"].tolist() == [10.0, 20.0, 30.0, 5.0]
+    assert table.colnames == ["image", "key", "value", "comment"]
+    assert table["key"].tolist() == ["FILTER", "EXPTIME"] * 4
+    assert table["image"].tolist() == [label for label in images.labels() for _ in range(2)]
+    assert table["value"].mask.tolist() == [False, False] * 3 + [True, False]
+    assert table[table["key"] == "EXPTIME"]["value"].tolist() == [10.0, 20.0, 30.0, 5.0]
+
     groups = images.group_by("FILTER")
-    assert [list(group["image"]) for group in groups.groups] == [
-        [images[0].label, images[2].label], [images[1].label], [images[3].label]]
-    assert images[list(groups.groups[0]["image"])].files() == [files[0].resolve(), files[2].resolve()]
+    assert list(groups) == [("V",), ("R",), (None,)]
+    assert all(isinstance(group, FitsArray) for group in groups.values())
+    assert groups[("V",)].labels() == [images[0].label, images[2].label]
+    assert groups[("V",)].files() == [files[0].resolve(), files[2].resolve()]
+    assert groups[(None,)].labels() == [images[3].label]
+
+    pairs = images.group_by(["FILTER", "EXPTIME"])
+    assert list(pairs) == [("V", 10.0), ("R", 20.0), ("V", 30.0), (None, 5.0)]
+    assert pairs[("V", 10.0)].hselect(["FILTER", "EXPTIME"])["value"].tolist() == ["V", 10.0]
     with pytest.raises(ValueError, match="keywords repeat: FILTER"):
         images.hselect(["FILTER", "filter"])
     with pytest.raises(ValueError, match="at least one keyword"):
         images.hselect([])
 
 
-def test_group_by_keeps_types_apart() -> None:
-    images = FitsArray([_image(EXPTIME=30), _image(EXPTIME="30"), _image(EXPTIME=30)])
-    assert images.group_by("EXPTIME")["group"].tolist() == [0, 0, 1]
+def test_group_by_keeps_types_apart_and_counts_repeated_files(files: list[Path]) -> None:
+    images = FitsArray([_image(EXPTIME=30), _image(EXPTIME="30"), _image(EXPTIME=30.0)])
+    groups = images.group_by("EXPTIME")
+    assert list(groups) == [(30,), ("30",)] and len(groups[(30,)]) == 2  # 30 and 30.0 are one value
+    assert groups[(30,)].labels() == [images[0].label, images[2].label]
+    twice = FitsArray.from_paths([files[0], files[0]])  # the same file given twice is two images
+    assert len(twice.group_by("FILTER")[("V",)]) == 2
 
 
 # ----- saving ----------------------------------------------------------------------
@@ -269,7 +285,7 @@ def test_background_and_timing_lists(small_header: fits.Header) -> None:
     assert len(values) == 2 and values[0].jd == values[1].jd
     written = images.set_timing(target=target, location=(40.0, 30.0, 100.0)).shift_time(30 * u.s)
     assert written[0].pure_header()[_timing.KEYS["jd"]] == values[0].jd
-    assert _timing.KEYS["time"] in written.header().colnames
+    assert _timing.KEYS["time"] in written.header()["key"].tolist()
 
 
 def test_show_writes_a_gif(tmp_path: Path, small_header: fits.Header) -> None:
@@ -314,27 +330,77 @@ def test_every_operation_reaches_the_images(monkeypatch: pytest.MonkeyPatch) -> 
 # ----- Fits.hedit ----------------------------------------------------------------------
 
 
-def test_hedit_sets_and_comments(small: Fits) -> None:
+def test_hedit_in_memory_changes_the_image_itself(small: Fits) -> None:
     edited = small.hedit("observer", "Ada", comments="who observed")
-    assert edited.pure_header()["OBSERVER"] == "Ada"
-    assert edited.pure_header().comments["OBSERVER"] == "who observed"
-    assert "OBSERVER" not in small.pure_header()
-    assert edited.history()[-1].startswith("hedit(keys='observer', values='Ada'")
-    several = small.hedit(["A", "B"], [1, 2.5], ["first", "second"])
-    assert (several.pure_header()["A"], several.pure_header()["B"]) == (1, 2.5)
-    same = small.hedit(["C", "D"], 0)
-    assert same.pure_header()["C"] == same.pure_header()["D"] == 0
+    assert edited is small and small.pure_header()["OBSERVER"] == "Ada"
+    assert small.pure_header().comments["OBSERVER"] == "who observed"
+    assert small.history()[-1].startswith("hedit(keys='observer', values='Ada'")
+    small.hedit(["A", "B"], [1, 2.5], ["first", "second"])
+    assert (small.pure_header()["A"], small.pure_header()["B"]) == (1, 2.5)
+    small.hedit(["C", "D"], 0)
+    assert small.pure_header()["C"] == small.pure_header()["D"] == 0
 
 
 def test_hedit_delete_and_copy(small: Fits, caplog: pytest.LogCaptureFixture) -> None:
+    small.hedit("TARGET", "OBJECT", value_is_key=True)
+    assert small.pure_header()["TARGET"] == "test"
     with caplog.at_level(logging.INFO, logger="myraflib._header"):
-        deleted = small.hedit(["OBJECT", "NOTHERE"], delete=True)
-    assert "OBJECT" not in deleted.pure_header()
+        small.hedit(["OBJECT", "NOTHERE"], delete=True)
+    assert "OBJECT" not in small.pure_header()
     assert "NOTHERE is not in the header" in caplog.text
-    copied = small.hedit("TARGET", "OBJECT", value_is_key=True)
-    assert copied.pure_header()["TARGET"] == "test"
     with pytest.raises(HeaderKeyError, match="MISSING is not in the header"):
         small.hedit("TARGET", "MISSING", value_is_key=True)
+
+
+@pytest.mark.parametrize("suffix", [".fits", ".fits.gz", ".fits.fz"])
+def test_hedit_file_in_place(tmp_path: Path, small_header: fits.Header, suffix: str) -> None:
+    path = tmp_path / f"frame{suffix}"
+    data = np.arange(100, dtype=np.int16).reshape(10, 10)
+    if suffix == ".fits.fz":
+        fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data, small_header)]).writeto(path)
+    else:
+        fits.PrimaryHDU(data, small_header).writeto(path)
+    image = Fits.from_path(path)
+    image.data()  # loaded before the edit: it must be read again after it
+    assert image.hedit(["OBSERVER", "CRVAL1"], ["Ada", 11.0], comments="edited") is image
+    assert image.path == path and image.pure_header()["OBSERVER"] == "Ada"
+    assert image.pixels_to_skys([4.0], [4.0])["sky"][0].ra.deg == pytest.approx(11.0)  # the WCS follows
+    reopened = Fits.from_path(path)
+    assert reopened.pure_header()["OBSERVER"] == "Ada" and reopened.pure_header().comments["OBSERVER"] == "edited"
+    assert reopened.history()[-1].startswith("hedit(keys=['OBSERVER', 'CRVAL1']")
+    np.testing.assert_array_equal(reopened.data(), data)
+    image.hedit("OBSERVER", delete=True)
+    assert "OBSERVER" not in Fits.from_path(path).pure_header()
+
+
+def test_hedit_save_to_writes_a_copy(tmp_path: Path, small_file: Path, small: Fits) -> None:
+    original = Fits.from_path(small_file)
+    copy = original.hedit("OBSERVER", "Ada", save_to=tmp_path / "out")
+    assert copy.path == tmp_path / "out" / "small.fits" and copy.pure_header()["OBSERVER"] == "Ada"
+    assert "OBSERVER" not in Fits.from_path(small_file).pure_header()
+    with pytest.raises(OverwriteError):
+        original.hedit("OBSERVER", "Bob", save_to=tmp_path / "out")
+    memory_copy = small.hedit("A", 1, save_to=tmp_path / "out")
+    assert memory_copy.path == tmp_path / "out" / f"{small.label}.fits" and "A" not in small.pure_header()
+
+
+def test_hedit_refuses_bzip2_in_place(tmp_path: Path, small_file: Path) -> None:
+    path = tmp_path / "small.fits.bz2"
+    path.write_bytes(bz2.compress(small_file.read_bytes()))
+    with pytest.raises(FileFormatError, match="bzip2 file cannot be edited in place"):
+        Fits.from_path(path).hedit("A", 1)
+    assert Fits.from_path(path).hedit("A", 1, save_to=tmp_path / "out").pure_header()["A"] == 1
+
+
+def test_fitsarray_hedit_in_place_and_copies(tmp_path: Path, files: list[Path]) -> None:
+    images = FitsArray.from_paths(files).append(_image(1))
+    assert images.hedit("OBSERVER", "Ada") is images
+    assert [fits.getheader(path)["OBSERVER"] for path in files] == ["Ada"] * 3
+    assert images[3].pure_header()["OBSERVER"] == "Ada"  # the image with no file changed itself
+    copies = images.hedit("OBSERVER", "Bob", save_to=tmp_path / "copies")
+    assert copies is not images and len(copies.files()) == 4
+    assert [image.pure_header()["OBSERVER"] for image in copies] == ["Bob"] * 4
+    assert fits.getheader(files[0])["OBSERVER"] == "Ada"
 
 
 def test_hedit_refusals(small: Fits) -> None:
@@ -353,15 +419,15 @@ def test_hedit_refusals(small: Fits) -> None:
 
 
 def test_hedit_rebuilds_wcs_and_unit(small: Fits) -> None:
-    moved = small.hedit("CRVAL1", 11.0)
-    assert moved.pixels_to_skys([4.0], [4.0])["sky"][0].ra.deg == pytest.approx(11.0)
-    assert small.pixels_to_skys([4.0], [4.0])["sky"][0].ra.deg == pytest.approx(10.0)
-    assert moved.pure_header()["CRVAL1"] == 11.0
-    unsolved = small.hedit(["CTYPE1", "CTYPE2"], delete=True)
-    assert unsolved.ccd().wcs is None
-    electrons = small.hedit("BUNIT", "electron")
-    assert electrons.ccd().unit == u.electron
-    np.testing.assert_array_equal(electrons.data(), small.data())
+    before = small.data().copy()
+    small.hedit("CRVAL1", 11.0)
+    assert small.pixels_to_skys([4.0], [4.0])["sky"][0].ra.deg == pytest.approx(11.0)
+    assert small.pure_header()["CRVAL1"] == 11.0
+    small.hedit("BUNIT", "electron")
+    assert small.ccd().unit == u.electron
+    np.testing.assert_array_equal(small.data(), before)
+    small.hedit(["CTYPE1", "CTYPE2"], delete=True)
+    assert small.ccd().wcs is None
 
 
 def test_checker_length_unique_and_keywords() -> None:

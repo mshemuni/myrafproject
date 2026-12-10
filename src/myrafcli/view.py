@@ -1,0 +1,67 @@
+"""Looking at images: ``show``, ``value``, ``stat``."""
+
+from __future__ import annotations
+
+import argparse
+from typing import Any
+
+from myrafcli import _common
+
+
+def register(subparsers: Any) -> None:
+    """Add ``show``, ``value`` and ``stat``."""
+    parser = _common.add_command(
+        subparsers, "show", run_show,
+        "Show images in a window (several play one after another), or save a PNG (a GIF for several) with --output.",
+        covers=("show",))
+    _common.add_files(parser)
+    parser.add_argument("--output", metavar="FILE",
+                        help="save the picture to this file (PNG, PDF, ... by extension; GIF for several images) "
+                             "instead of opening a window: works over SSH and without a display")
+    parser.add_argument("--scale", action=argparse.BooleanOptionalAction, default=True,
+                        help="IRAF zscale display limits (default: yes; --no-scale shows min to max)")
+    parser.add_argument("--interval", type=int, default=200, metavar="MS",
+                        help="time per image when showing several, in milliseconds (default: 200)")
+    parser.add_argument("--xy", nargs=2, type=float, action="append", metavar=("X", "Y"),
+                        help="circle a pixel position (repeat for more)")
+    parser.add_argument("--positions", "-p", metavar="TABLE", help="circle the positions in this table file")
+    parser.add_argument("--sky", action="append", metavar="'RA DEC'", help="circle a sky position (repeat for more)")
+    _common.add_origin(parser)
+
+    parser = _common.add_command(subparsers, "value", run_value, "Print pixel values at whole-pixel positions.",
+                                 covers=("value",))
+    _common.add_files(parser)
+    parser.add_argument("--xy", nargs=2, type=int, action="append", required=True, metavar=("X", "Y"),
+                        help="a pixel: column X, row Y (repeat for more)")
+    _common.add_origin(parser)
+    _common.add_format(parser)
+
+    parser = _common.add_command(subparsers, "stat", run_stat,
+                                 "Print image statistics (npix, mean, stddev, min, max), like IRAF imstatistics.",
+                                 covers=("imstat",))
+    _common.add_files(parser)
+    _common.add_format(parser)
+
+
+def run_show(args: argparse.Namespace) -> int:
+    images = _common.load(args)
+    sources = _common.positions(args, required=False)
+    if len(images) == 1:
+        written = images[0].show(scale=args.scale, sources=sources, output=args.output)
+    else:
+        written = images.show(scale=args.scale, sources=sources, output=args.output, interval=args.interval)
+    if written is not None:
+        _common.note(args, f"wrote {written}")
+    return 0
+
+
+def run_value(args: argparse.Namespace) -> int:
+    import numpy as np
+
+    pixels = np.asarray(args.xy, dtype=np.int64) - (1 if args.one_based else 0)
+    table = _common.load(args).value(pixels[:, 0], pixels[:, 1])
+    return _common.print_table(args, table)
+
+
+def run_stat(args: argparse.Namespace) -> int:
+    return _common.print_table(args, _common.load(args).imstat())

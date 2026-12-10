@@ -272,6 +272,11 @@ class FitsArray:
                            progress=self.progress, on_cancel=output.cancelled if output is not None else None,
                            desc=desc)
 
+    def _in_process(self, method: str, reason: str) -> None:
+        """Log at INFO that ``method`` runs in this process although workers are allowed, and why."""
+        if len(self) > 1 and _worker.worker_count(self.workers) > 1:
+            logger.info("%s runs in this process, without workers: %s", method, reason)
+
     def _images_of(self, method: str, save_to: str | Path | None, *args: Any, **kwargs: Any) -> FitsArray:
         """Return the images ``method`` makes from each image, keeping each one's output name.
 
@@ -318,24 +323,26 @@ class FitsArray:
 
     def data(self) -> list[npt.NDArray[Any]]:
         """Return each image's pixels (read-only arrays)."""
+        self._in_process("data", "it hands back the pixels themselves")
         return self._each("data")
 
     def ccd(self) -> list[Any]:
         """Return a copy of each image as ``CCDData``."""
+        self._in_process("ccd", "it hands back the images themselves")
         return self._each("ccd")
 
     def pure_header(self) -> list[Any]:
         """Return each image's header (``astropy.io.fits.Header``)."""
-        return self._each("pure_header")
+        return self._each("pure_header", parallel=True)
 
     def header(self) -> QTable:
-        """Return the headers as one ``QTable``: ``image``, then a column per keyword (missing ones masked)."""
+        """Return every image's header as one ``QTable`` of ``image, key, value, comment``, one row per card."""
         return self._table_of("header")
 
     def history(self, myraf_only: bool = True) -> QTable:
         """Return the history as a ``QTable`` of ``image`` and ``history``, one row per entry."""
-        rows = [(image.label, entry) for image, entries in zip(self._images, self._each("history", myraf_only))
-                for entry in entries]
+        histories = self._each("history", myraf_only, parallel=True)
+        rows = [(image.label, entry) for image, entries in zip(self._images, histories) for entry in entries]
         return QTable(rows=rows, names=("image", "history"), dtype=(str, str))
 
     def value(self, x: npt.ArrayLike, y: npt.ArrayLike) -> QTable:
@@ -345,6 +352,7 @@ class FitsArray:
         image and position, in the images' order.
         """
         xs, ys = np.broadcast_arrays(np.atleast_1d(x), np.atleast_1d(y))
+        self._in_process("value", "it reads a few pixels, so workers would cost more than they save")
         values = self._each("value", xs, ys)
         count = xs.size
         return QTable({
@@ -359,17 +367,24 @@ class FitsArray:
         return self._table_of("imstat")
 
     def hselect(self, keys: str | Sequence[str]) -> QTable:
-        """Return a ``QTable`` of ``image`` and the values of the header keywords ``keys`` (missing ones masked)."""
-        return _header.hselect(self.pure_header(), self.labels(), keys)
+        """Return the header keywords ``keys`` of every image as one ``QTable`` of ``image, key, value, comment``.
 
-    def group_by(self, keys: str | Sequence[str]) -> QTable:
-        """Return :meth:`hselect`'s table grouped by the values of ``keys``.
-
-        The table's ``groups`` (astropy) hold one group per distinct set of
-        values, numbered in ``group`` by first appearance; ``array[list(group["image"])]``
-        gives a group's images, e.g. to combine flats per filter.
+        One row per image and keyword; a keyword an image lacks keeps its row
+        with ``value`` and ``comment`` masked (see ``Fits.hselect``).
         """
-        return _header.group_by(self.pure_header(), self.labels(), keys)
+        return self._table_of("hselect", keys)
+
+    def group_by(self, keys: str | Sequence[str]) -> dict[tuple[Any, ...], FitsArray]:
+        """Return the images grouped by the values of ``keys``: ``{values: FitsArray}``.
+
+        ``values`` is the tuple of values the group's images share, in key
+        order (``None`` for a missing keyword); groups keep the order they
+        first appear in, and images their order in this array. E.g. combine
+        flats per filter: ``for (band,), flats in array.group_by("FILTER").items(): ...``.
+        """
+        count = 1 if isinstance(keys, str) else len(keys)
+        return {values: self._subset(positions)
+                for values, positions in _header.group_by(self.hselect(keys), count).items()}
 
     # ----- writing ------------------------------------------------------
 
@@ -392,8 +407,18 @@ class FitsArray:
 
     def hedit(self, keys: str | Sequence[str], values: Any = None, comments: str | Sequence[str] | None = None,
               delete: bool = False, value_is_key: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return the images with header keywords set or removed (see ``Fits.hedit``)."""
-        return self._images_of("hedit", save_to, keys, values, comments, delete, value_is_key)
+        """Set or remove header keywords of every image (see ``Fits.hedit``).
+
+        Without ``save_to`` every image is edited in place (its file's header,
+        or the image itself if it has no file) and this ``FitsArray`` is
+        returned. With ``save_to`` edited copies are written to that folder and
+        returned as a new ``FitsArray``; these images are unchanged.
+        """
+        if save_to is None:
+            self._in_process("hedit", "without save_to the edits must reach these images")
+            self._each("hedit", keys, values, comments, delete, value_is_key)
+            return self
+        return self._images_of("_edited", save_to, keys, values, comments, delete, value_is_key)
 
     def imarith(self, other: Any, operator: str, reverse: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return ``image <operator> other`` for every image.
@@ -546,6 +571,7 @@ class FitsArray:
 
     def background(self, box_size: int = 64, filter_size: int = 3) -> list[Any]:
         """Return each image's 2-D background (photutils ``Background2D``)."""
+        self._in_process("background", "it hands back the background maps themselves")
         return self._each("background", box_size, filter_size)
 
     def extract(self, threshold: float = 1.5, n_pixels: int = 5, deblend: bool = True, n_levels: int = 32,
@@ -671,7 +697,8 @@ class FitsArray:
 
     def coordinate_picker(self, scale: bool = True) -> QTable:
         """Show each image in turn and return the points clicked, as a table of ``image, x, y``."""
-        return self._table_of("coordinate_picker", scale, parallel=False)  # clicks happen in this process
+        self._in_process("coordinate_picker", "the clicks happen in this window")
+        return self._table_of("coordinate_picker", scale, parallel=False)
 
     # ----- timing -------------------------------------------------------
 
