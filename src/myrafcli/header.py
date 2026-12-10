@@ -99,7 +99,7 @@ def register(subparsers: Any) -> None:
                         help="IRAF's atmospheric scale height (default: 750)")
     timing.add_argument("--sec-z", action="store_true", help="plain sec z instead of IRAF's formula")
     timing.add_argument("--iraf-keys", action="store_true",
-                        help="write IRAF's JD, HJD and AIRMASS keywords instead of MY_*")
+                        help="write IRAF's JD, HJD and AIRMASS keywords instead of MY-*")
     timing.add_argument("--dry-run", action="store_true", help="only print the values; change no file")
     _common.add_output(timing)
     _common.add_format(timing)
@@ -166,13 +166,12 @@ def run_hcalc(args: argparse.Namespace) -> int:
             **options, iraf_keys=args.iraf_keys, save_to=save_to))
     from astropy.table import QTable
 
+    from myraflib import _timing
+
+    keys = _timing.IRAF_KEYS if args.iraf_keys else _timing.KEYS  # the columns are named as the header keys
     values = images.timing(**options)
-    table = QTable({
-        "image": images.labels(),
-        "jd": [value.jd for value in values],
-        "hjd": [value.hjd for value in values],
-        "bjd": [value.bjd for value in values],
-        "airmass": [value.airmass for value in values],
-        "altitude": [value.altitude for value in values],
-    })
+    table = QTable({"image": images.labels()})
+    for name in ("jd", "hjd", "bjd", "airmass"):
+        table[keys[name]] = [getattr(value, name) for value in values]
+    table["altitude"] = [value.altitude for value in values]  # not written to the header
     return _common.print_table(args, table)

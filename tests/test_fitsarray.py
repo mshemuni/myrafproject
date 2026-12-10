@@ -348,7 +348,9 @@ def test_every_operation_reaches_the_images(monkeypatch: pytest.MonkeyPatch) -> 
     assert [call[0] for call in calls][::2] == ["align", "zero_correction", "dark_correction", "flat_correction",
                                                 "ccdproc", "cosmic_clean", "solve_field", "rotate", "hedit",
                                                 "map_to_sky", "coordinate_picker"]
-    assert calls[0][1][0] is image and calls[10][2]["niter"] == 2
+    snapshot = calls[0][1][0]  # the reference is one of the images changed in place: a copy taken first
+    assert isinstance(snapshot, Fits) and snapshot is not image and snapshot.label == image.label
+    assert calls[2][1][0] is image and calls[10][2]["niter"] == 2
 
 
 # ----- Fits.hedit ----------------------------------------------------------------------
@@ -464,3 +466,20 @@ def test_checker_length_unique_and_keywords() -> None:
     Checker.editable_keyword("OBJECT", ("NAXIS",))
     with pytest.raises(ValueError, match="written by save"):
         Checker.editable_keyword("naxis", ("NAXIS",))
+
+
+def test_align_reference_by_position_or_image(small_header: fits.Header) -> None:
+    data = np.random.default_rng(3).normal(100, 5, (10, 10))
+    reference = Fits.from_data_header(data, small_header)
+    moved = Fits.from_data_header(data, small_header).shift(2, 0)
+    images = FitsArray([reference, moved])
+    assert images.align(method="wcs") is images  # reference 0, onto a copy taken first
+    np.testing.assert_allclose(images[1].data()[:, :-2], data[:, :-2], rtol=1e-6)
+    assert "align(reference=Fits('memory_" in images[1].history()[-1]
+    other = FitsArray([Fits.from_data_header(data, small_header).shift(0, 1)])
+    other.align(Fits.from_data_header(data, small_header), method="wcs")
+    np.testing.assert_allclose(other[0].data()[:-1], data[:-1], rtol=1e-6)
+    with pytest.raises(IndexError, match="reference=5 is outside"):
+        images.align(5)
+    with pytest.raises(TypeError, match="reference must be a position"):
+        images.align("first")  # type: ignore[arg-type]

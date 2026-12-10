@@ -63,7 +63,7 @@ class ImageOps(Protocol):
     def bin(self, factor: int | tuple[int, int], method: str = "average",
             save_to: str | Path | None = None) -> Self: ...
 
-    def shift(self, x_shift: float, y_shift: float, interpolant: str = "linear", boundary: str = "nearest",
+    def shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: str = "linear", boundary: str = "nearest",
               constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> Self: ...
 
     def rotate(self, angle: float, interpolant: str = "linear", boundary: str = "nearest",

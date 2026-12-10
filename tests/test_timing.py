@@ -278,16 +278,16 @@ def test_fits_timing_and_set_timing() -> None:
     values = image.timing()
     assert values.jd == pytest.approx(expected.jd, abs=1e-9) and values.airmass == pytest.approx(expected.airmass)
     written = copy(image).set_timing().pure_header()
-    assert written["MY_JD"] == pytest.approx(expected.jd, abs=1e-9)
-    assert written["MY_HJD"] == pytest.approx(expected.hjd, abs=1e-9)  # v3 swapped HJD and BJD
-    assert written["MY_BJD"] == pytest.approx(expected.bjd, abs=1e-9)
-    assert written["MY_ARMSS"] == pytest.approx(expected.airmass)
-    assert written.comments["MY_BJD"].startswith("BJD (TDB)")
-    assert written.comments["MY_ARMSS"] == "airmass, IRAF effective (MYRaf)"
+    assert written["MY-JD"] == pytest.approx(expected.jd, abs=1e-9)
+    assert written["MY-HJD"] == pytest.approx(expected.hjd, abs=1e-9)  # v3 swapped HJD and BJD
+    assert written["MY-BJD"] == pytest.approx(expected.bjd, abs=1e-9)
+    assert written["MY-ARMSS"] == pytest.approx(expected.airmass)
+    assert written.comments["MY-BJD"].startswith("BJD (TDB)")
+    assert written.comments["MY-ARMSS"] == "airmass, IRAF effective (MYRaf)"
     secant = copy(image).set_timing(airmass="middle", scale=None)
-    assert secant.pure_header()["MY_ARMSS"] == pytest.approx(
+    assert secant.pure_header()["MY-ARMSS"] == pytest.approx(
         T.timing(NIGHT, ORION, LA_PALMA, scale=None).airmass)
-    assert secant.pure_header().comments["MY_ARMSS"] == "airmass, sec z middle (MYRaf)"
+    assert secant.pure_header().comments["MY-ARMSS"] == "airmass, sec z middle (MYRaf)"
     assert "airmass='middle', scale=None" in secant.history()[0]
     assert copy(image).set_timing().history()[0].startswith("set_timing(target=None, location=None, time='mid'")
     west = _observed()
@@ -313,17 +313,17 @@ def test_set_timing_iraf_keys(caplog: pytest.LogCaptureFixture) -> None:
     header["AIRMASS"] = (1.234, "from the telescope")
     image = Fits.from_data_header(image.data(), header)
     mine = copy(image).set_timing().pure_header()
-    assert mine["AIRMASS"] == 1.234 and "JD" not in mine and "MY_ARMSS" in mine  # the default leaves them alone
+    assert mine["AIRMASS"] == 1.234 and "JD" not in mine and "MY-ARMSS" in mine  # the default leaves them alone
     with caplog.at_level(logging.INFO, logger="myraflib.fits"):
         iraf = copy(image).set_timing(iraf_keys=True)
     written = iraf.pure_header()
     expected = image.timing()
     assert written["JD"] == pytest.approx(expected.jd, abs=1e-9)
     assert written["HJD"] == pytest.approx(expected.hjd, abs=1e-9)
-    assert written["MY_BJD"] == pytest.approx(expected.bjd, abs=1e-9)  # IRAF has no BJD keyword
+    assert written["MY-BJD"] == pytest.approx(expected.bjd, abs=1e-9)  # IRAF has no BJD keyword
     assert written["AIRMASS"] == pytest.approx(expected.airmass)
     assert written.comments["AIRMASS"] == "airmass, IRAF effective (MYRaf)"
-    assert not any(key in written for key in ("MY_JD", "MY_HJD", "MY_ARMSS"))
+    assert not any(key in written for key in ("MY-JD", "MY-HJD", "MY-ARMSS"))
     assert "replacing AIRMASS = 1.234" in caplog.text and "replacing JD" not in caplog.text
     assert "iraf_keys=True" in iraf.history()[0]
 
@@ -331,5 +331,5 @@ def test_set_timing_iraf_keys(caplog: pytest.LogCaptureFixture) -> None:
 def test_set_timing_skips_an_undefined_airmass(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger="myraflib.fits"):
         written = _observed().set_timing(exposure=86400.0).pure_header()  # the exposure's ends lie in daytime
-    assert "MY_JD" in written and "MY_ARMSS" not in written  # FITS cannot hold NaN
-    assert "MY_ARMSS not written: the airmass is not defined" in caplog.text
+    assert "MY-JD" in written and "MY-ARMSS" not in written  # FITS cannot hold NaN
+    assert "MY-ARMSS not written: the airmass is not defined" in caplog.text

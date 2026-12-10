@@ -500,3 +500,8 @@ def test_align_match_iraf_agrees_with_the_fast_path(sample: Fits, method: str) -
     scale = float(np.abs(sample.data()).max())
     assert np.allclose(iraf.data()[inner], fast.data()[inner], rtol=0, atol=1e-3 * scale)
     assert "match_iraf=True" in iraf.history()[-1]
+
+
+def test_shift_defaults_to_no_move_in_the_other_direction(small: Fits) -> None:
+    np.testing.assert_array_equal(copy(small).shift(y_shift=-2).data(), copy(small).shift(0, -2).data())
+    np.testing.assert_array_equal(copy(small).shift(3).data(), copy(small).shift(3, 0).data())

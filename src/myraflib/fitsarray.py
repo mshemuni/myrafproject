@@ -495,7 +495,7 @@ class FitsArray:
         """Return every image binned (see ``Fits.bin``)."""
         return self._images_of("bin", save_to, factor, method)
 
-    def shift(self, x_shift: float, y_shift: float, interpolant: str = "linear", boundary: str = "nearest",
+    def shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: str = "linear", boundary: str = "nearest",
               constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image shifted by the same amount (see ``Fits.shift``)."""
         return self._images_of("shift", save_to, x_shift, y_shift, interpolant, boundary, constant, match_iraf)
@@ -505,10 +505,27 @@ class FitsArray:
         """Return every image turned ``angle`` degrees counter-clockwise about its centre (see ``Fits.rotate``)."""
         return self._images_of("rotate", save_to, angle, interpolant, boundary, constant, match_iraf)
 
-    def align(self, reference: Fits, method: str = "stars", interpolant: str = "linear", boundary: str = "nearest",
-              constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image resampled onto ``reference``'s pixel grid (see ``Fits.align``)."""
-        return self._images_of("align", save_to, reference, method, interpolant, boundary, constant, match_iraf)
+    def align(self, reference: int | Fits = 0, method: str = "stars", interpolant: str = "linear",
+              boundary: str = "nearest", constant: float = 0.0, match_iraf: bool = False,
+              save_to: str | Path | None = None) -> FitsArray:
+        """Resample every image onto ``reference``'s pixel grid (see ``Fits.align``).
+
+        ``reference`` is a position in this ``FitsArray`` (default 0, the first
+        image) or any ``Fits``. When it is one of these images and they change
+        in place, they are aligned onto a copy of it taken before the batch, so
+        every image is aligned onto the same, unchanged reference.
+        """
+        if isinstance(reference, Fits):
+            chosen = reference
+        else:
+            Checker.index("reference", reference, len(self))
+            chosen = self._images[int(reference)]
+        if save_to is None and any(image is chosen or (chosen.path is not None and image.path == chosen.path)
+                                   for image in self._images):
+            snapshot = Fits(ccd=chosen.ccd())
+            snapshot._label = chosen.label  # the history names the reference, not the copy
+            chosen = snapshot
+        return self._images_of("align", save_to, chosen, method, interpolant, boundary, constant, match_iraf)
 
     # ----- calibration --------------------------------------------------
 

@@ -11,7 +11,7 @@
   from arguments or from the header.
 
 v3 wrote HJD under ``MY_BJD`` and BJD under ``MY_HJD``; here each value goes
-under its own key (see :data:`KEYS`).
+under its own ``MY-`` key (see :data:`KEYS`).
 """
 
 from __future__ import annotations
@@ -37,16 +37,16 @@ CALENDAR_UNITS = ("month", "year")
 
 KEYS = {
     "time": "MY-DATE",
-    "jd": "MY_JD",
-    "hjd": "MY_HJD",
-    "bjd": "MY_BJD",
-    "airmass": "MY_ARMSS",
+    "jd": "MY-JD",
+    "hjd": "MY-HJD",
+    "bjd": "MY-BJD",
+    "airmass": "MY-ARMSS",
 }
 # IRAF's keywords (setjd, setairmass), written with set_timing(iraf_keys=True); IRAF has no BJD keyword.
 IRAF_KEYS = {
     "jd": "JD",
     "hjd": "HJD",
-    "bjd": "MY_BJD",
+    "bjd": "MY-BJD",
     "airmass": "AIRMASS",
 }
 COMMENTS = {

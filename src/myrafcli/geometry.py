@@ -39,8 +39,10 @@ def register(subparsers: Any) -> None:
     parser = _common.add_command(subparsers, "shift", run_shift, "Shift images by pixels, like IRAF imshift.",
                                  covers=("shift",))
     _common.add_files(parser)
-    parser.add_argument("--dx", type=float, required=True, help="shift along x, in pixels")
-    parser.add_argument("--dy", type=float, required=True, help="shift along y, in pixels")
+    parser.add_argument("--dx", type=float, default=0.0,
+                        help="shift along x, in pixels; negative is left, e.g. --dx -200 (default: 0)")
+    parser.add_argument("--dy", type=float, default=0.0,
+                        help="shift along y, in pixels; negative is down (default: 0)")
     _common.add_resampling(parser)
     _common.add_output(parser)
 
@@ -48,7 +50,8 @@ def register(subparsers: Any) -> None:
                                  "Resample images onto a reference image's pixels, by their stars or their WCS.",
                                  covers=("align",))
     _common.add_files(parser)
-    parser.add_argument("--reference", "-r", required=True, metavar="FILE", help="the reference image")
+    parser.add_argument("--reference", "-r", default="0", metavar="N|FILE",
+                        help="the reference: a position among FILE (from 0) or an image file (default: 0, the first)")
     parser.add_argument("--method", choices=ALIGN_METHODS, default="stars",
                         help="match star patterns, or map through the WCS (both images plate solved; "
                              "default: stars)")
@@ -84,13 +87,19 @@ def run_rotate(args: argparse.Namespace) -> int:
 
 
 def run_shift(args: argparse.Namespace) -> int:
+    if args.dx == 0 and args.dy == 0:
+        raise _common.UsageError("give --dx or --dy (or both)")
     images = _common.load(args)
     return _common.write_images(args, images, lambda images, save_to: images.shift(
         args.dx, args.dy, **_resampling(args), save_to=save_to))
 
 
 def run_align(args: argparse.Namespace) -> int:
-    reference = _common.open_image(args.reference)
+    from myraflib.utils import Fixer
+
+    reference: Any = Fixer.text_value(args.reference)
+    if not isinstance(reference, int) or isinstance(reference, bool):
+        reference = _common.open_image(args.reference)
     images = _common.load(args)
     return _common.write_images(args, images, lambda images, save_to: images.align(
         reference, args.method, **_resampling(args), save_to=save_to))

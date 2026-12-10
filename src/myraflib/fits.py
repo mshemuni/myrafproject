@@ -434,7 +434,7 @@ class Fits:
         result = _geometry.bin_image(self._loaded(), factor_x, factor_y, method)
         return self._derived(result, "bin", {"factor": factor, "method": method})
 
-    def shift(self, x_shift: float, y_shift: float, interpolant: str = "linear", boundary: str = "nearest",
+    def shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: str = "linear", boundary: str = "nearest",
               constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> Fits:
         """Return the image moved by ``(x_shift, y_shift)`` pixels, like IRAF ``imshift``.
 
@@ -452,7 +452,7 @@ class Fits:
         return self._settle(self._shift(x_shift=x_shift, y_shift=y_shift, interpolant=interpolant, boundary=boundary,
                                         constant=constant, match_iraf=match_iraf), save_to)
 
-    def _shift(self, x_shift: float, y_shift: float, interpolant: str = "linear", boundary: str = "nearest",
+    def _shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: str = "linear", boundary: str = "nearest",
                constant: float = 0.0, match_iraf: bool = False) -> Fits:
         """Return the result of :meth:`shift` as a new image in memory; this image is unchanged."""
         result = _geometry.shift(self._loaded(), x_shift, y_shift, interpolant, boundary, constant, match_iraf)
@@ -823,10 +823,10 @@ class Fits:
                    iraf_keys: bool = False, save_to: str | Path | None = None) -> Fits:
         """Return the image with JD, HJD, BJD and airmass written to the header (see ``timing``).
 
-        Keys: ``MY_JD``, ``MY_HJD``, ``MY_BJD``, ``MY_ARMSS`` (``_timing.KEYS``),
+        Keys: ``MY-JD``, ``MY-HJD``, ``MY-BJD``, ``MY-ARMSS`` (``_timing.KEYS``),
         which never clash with the telescope's own keywords. ``iraf_keys=True``
         writes IRAF's ``JD``, ``HJD`` and ``AIRMASS`` instead (``_timing.IRAF_KEYS``;
-        BJD stays ``MY_BJD``), replacing any values already there, as IRAF
+        BJD stays ``MY-BJD``), replacing any values already there, as IRAF
         ``setjd``/``setairmass`` do. An airmass that is not defined (the target
         is below the horizon) is not written, with a warning.
 

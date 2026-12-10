@@ -297,16 +297,19 @@ def test_hcalc_timing_print_and_write(capsys: pytest.CaptureFixture[str], star_f
     site = ["--site", "40", "30", "1000", "--target", "05:41:00 -02:27:00"]
     code, out, _ = run(capsys, "hcalc", "timing", str(star_file), *site, "-f", "json")
     row = rows(out)[0]
-    assert code == 0 and row["jd"] == pytest.approx(2458850.333506944, abs=1e-6)
-    assert row["airmass"] > 1 and row["hjd"] != row["jd"]
+    assert list(row) == ["image", "MY-JD", "MY-HJD", "MY-BJD", "MY-ARMSS", "altitude"]  # named as the header keys
+    assert code == 0 and row["MY-JD"] == pytest.approx(2458850.333506944, abs=1e-6)
+    assert row["MY-ARMSS"] > 1 and row["MY-HJD"] != row["MY-JD"]
+    header = fits.getheader(star_file)
+    assert all(header[key] == pytest.approx(row[key]) for key in ("MY-JD", "MY-HJD", "MY-BJD", "MY-ARMSS"))
 
     code, _, _ = run(capsys, "hcalc", "timing", str(star_file), *site, "--iraf-keys", "-o", str(tmp_path / "w"))
     header = fits.getheader(tmp_path / "w" / "stars.fits")
-    assert code == 0 and header["JD"] == pytest.approx(row["jd"]) and "AIRMASS" in header
+    assert code == 0 and header["JD"] == pytest.approx(row["MY-JD"]) and "AIRMASS" in header
 
     code, out, _ = run(capsys, "hcalc", "timing", str(star_file), *site, "--sec-z", "--airmass", "middle",
                        "-f", "json")
-    assert rows(out)[0]["airmass"] != row["airmass"]
+    assert rows(out)[0]["MY-ARMSS"] != row["MY-ARMSS"]
 
 
 def test_hcalc_timing_named_observatory(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
@@ -319,12 +322,13 @@ def test_hcalc_timing_named_observatory(capsys: pytest.CaptureFixture[str], star
 def test_hcalc_timing_writes_in_place_unless_dry_run(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
     site = ("--site", "40", "30", "0", "--target", "05:41:00 -02:27:00")
     code, out, _ = run(capsys, "hcalc", "timing", str(star_file), *site, "--dry-run", "-f", "json")
-    assert code == 0 and rows(out)[0]["jd"] > 0 and "MY_JD" not in fits.getheader(star_file)
+    assert code == 0 and rows(out)[0]["MY-JD"] > 0 and "MY-JD" not in fits.getheader(star_file)
     code, _, err = run(capsys, "hcalc", "timing", str(star_file), *site, "--dry-run", "--iraf-keys")
     assert code == 2 and "--dry-run changes no file" in err
     code, out, err = run(capsys, "hcalc", "timing", str(star_file), *site, "--iraf-keys", "-f", "json")
     header = fits.getheader(star_file)
-    assert code == 0 and "changed 1 file(s) in place" in err and header["JD"] == pytest.approx(rows(out)[0]["jd"])
+    assert list(rows(out)[0]) == ["image", "JD", "HJD", "MY-BJD", "AIRMASS", "altitude"]
+    assert code == 0 and "changed 1 file(s) in place" in err and header["JD"] == pytest.approx(rows(out)[0]["JD"])
 
 
 # ----- arithmetic and geometry --------------------------------------------------------
@@ -808,3 +812,31 @@ def test_image_commands_change_files_in_place(capsys: pytest.CaptureFixture[str]
     code, _, err = run(capsys, "crop", str(star_file), "--x", "0", "--y", "0", "--width", "2", "--height", "2",
                        "--overwrite")
     assert code == 2 and "--overwrite needs --output-dir" in err
+
+
+def test_shift_one_direction_and_negative_values(capsys: pytest.CaptureFixture[str], star_file: Path,
+                                                 tmp_path: Path) -> None:
+    original = fits.getdata(star_file).astype(float)
+    for options in (["--dx", "-3"], ["--dx=-3"], ["--dx", "-3", "--dy", "0"]):
+        code, _, err = run(capsys, "shift", str(star_file), *options, "-o", str(tmp_path / "out"), "--overwrite")
+        assert code == 0, err
+        moved = fits.getdata(tmp_path / "out" / star_file.name)
+        np.testing.assert_array_equal(moved[:, :-3], original[:, 3:])  # moved 3 pixels left, none up or down
+    code, _, err = run(capsys, "shift", str(star_file), "--dy", "-2.5", "-o", str(tmp_path / "y"))
+    assert code == 0, err
+    code, _, err = run(capsys, "shift", str(star_file))
+    assert code == 2 and "give --dx or --dy (or both)" in err
+
+
+def test_align_reference_by_position(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    original = fits.getdata(star_file).astype(np.float32)
+    first, second = tmp_path / "a.fits", tmp_path / "b.fits"
+    first.write_bytes(star_file.read_bytes())
+    run(capsys, "shift", str(star_file), "--dx", "2", "--dy", "1", "-o", str(tmp_path / "moved"))
+    (tmp_path / "moved" / "stars.fits").rename(second)
+    code, _, err = run(capsys, "align", str(first), str(second), "--method", "wcs")  # default: -r 0, in place
+    assert code == 0, err
+    np.testing.assert_allclose(fits.getdata(second)[5:-5, 5:-5], original[5:-5, 5:-5], rtol=1e-4)
+    np.testing.assert_allclose(fits.getdata(first), original, rtol=1e-6)  # the reference onto itself
+    code, _, err = run(capsys, "align", str(first), "-r", "3", "--method", "wcs")
+    assert code == 1 and "reference=3 is outside the 1 items" in err
