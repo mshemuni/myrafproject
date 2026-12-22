@@ -70,6 +70,14 @@ QToolButton[role="switcher"] {{ background: transparent; font-weight: bold; padd
 QToolButton[role="switcher"]:hover {{ background: {hover}; }}
 QToolButton[role="switcher"]:checked {{ background: {checked}; }}
 
+QToolBar {{ background: {window}; border: none; border-right: 1px solid {border}; padding: 4px; spacing: 2px; }}
+QToolBar QToolButton {{ background: transparent; padding: 6px 4px; font-size: 8pt; }}
+QToolBar QToolButton:hover, QToolBar QToolButton:pressed {{ background: {hover}; }}
+QToolBar QToolButton::menu-indicator {{ image: none; }}
+QStatusBar {{ background: {window}; border-top: 1px solid {border}; }}
+QStatusBar::item {{ border: none; }}
+QStatusBar QPushButton {{ padding: 1px 10px; }}
+
 QLabel[role="dim"] {{ color: {dim}; }}
 QLabel[role="value"] {{ font-family: monospace; }}
 
@@ -112,6 +120,7 @@ QMenuBar::item:selected {{ background: {hover}; }}
 QMenu {{ background: {view}; border: 1px solid {border}; border-radius: 8px; padding: 6px; }}
 QMenu::item {{ padding: 6px 24px 6px 12px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {hover}; }}
+QMenu::item:disabled {{ color: {dim}; }}
 QMenu::separator {{ height: 1px; background: {border}; margin: 4px 6px; }}
 
 QProgressBar {{ background: {button}; border: none; border-radius: 4px; height: 8px; text-align: center; }}
@@ -141,6 +150,15 @@ def style_sheet(name: str) -> str:
 def asset(name: str) -> str:
     """Return the path of the packaged asset ``name``, with forward slashes (as style sheets want)."""
     return str(resources.files("myrafgui") / "assets" / name).replace("\\", "/")
+
+
+def tool_icon(name: str) -> QtGui.QIcon:
+    """Return the packaged drawing ``name`` (black lines) in the theme's text colour."""
+    drawing = (resources.files("myrafgui") / "assets" / name).read_text(encoding="utf-8")
+    pixmap = QtGui.QPixmap()
+    pixmap.loadFromData(drawing.replace("#000000", colours().text).replace(
+        "<svg ", '<svg width="48" height="48" ', 1).encode("utf-8"), "SVG")
+    return QtGui.QIcon(pixmap)
 
 
 def colours() -> Colours:

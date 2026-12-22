@@ -90,6 +90,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "theme": "flat-dark",  # "flat-dark", "flat-light", "system", "myraf" or a qt-themes name
         "geometry": "",  # the main window's size and place (Qt, base64)
         "state": "",  # its docks and toolbars (Qt, base64)
+        "tabs": False,  # show the windows of the MDI area as tabs
+        "confirm_in_place": True,  # ask before a form changes the files themselves
     },
 }
 

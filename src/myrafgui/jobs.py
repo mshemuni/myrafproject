@@ -80,6 +80,7 @@ class Job(QtCore.QRunnable):
 class Jobs(QtCore.QObject):
     """Runs :class:`Job`\\ s one at a time on a thread of its own and tells the window what runs."""
 
+    job_queued = QtCore.Signal(object)  # the Job, before it can start
     job_started = QtCore.Signal(object)  # the Job
     job_finished = QtCore.Signal(object)  # the Job
 
@@ -111,12 +112,17 @@ class Jobs(QtCore.QObject):
         if on_cancelled is not None:
             job.signals.cancelled.connect(on_cancelled)
         self._jobs.append(job)
+        self.job_queued.emit(job)
         self.pool.start(job)
         return job
 
     def busy(self) -> bool:
         """Return whether a job runs or waits."""
         return bool(self._jobs)
+
+    def waiting(self) -> int:
+        """Return how many jobs wait for the running one."""
+        return sum(job is not self.current for job in self._jobs)
 
     def cancel(self) -> None:
         """Ask the running job to stop (it keeps the frames that finished); waiting jobs still run."""

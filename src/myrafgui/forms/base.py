@@ -1,0 +1,239 @@
+"""``BaseForm``: what every form shares, so a form only builds its fields and calls one library method.
+
+A form is a window of the MDI area with its own fields (``self.ui.body``),
+a "Save to" folder when it makes images, a line saying what it applies to,
+and Run. A subclass gives:
+
+- ``title`` and, when it changes or makes images, ``makes_images = True``;
+- ``build()``: put the fields in ``self.ui.body``;
+- ``fields()``: which field holds which setting (read when the form opens, stored on Run);
+- ``operation(save_to)``: read the fields and return the function to run on
+  the files, or raise ``ValueError`` to refuse;
+- ``done(result)``: show the result (tables); images are handled here.
+
+Run works on the files selected in the tree when it is pressed (or the
+selected group's), as a background job: the window stays usable, and the
+status bar shows progress and Cancel. Without a "Save to" folder the files
+themselves are changed, after asking once per form (the setting
+``gui.confirm_in_place``); the tree's statistics and the viewers are then
+read again. With one, the new files become a new group in the tree.
+A form cannot be closed while its job runs.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from PySide6 import QtGui, QtWidgets
+
+from myrafgui import style
+from myrafgui.jobs import Job
+from myrafgui.ui.ui_base_form import Ui_BaseForm
+from myraflib.config import config
+from myraflib.fitsarray import FitsArray
+
+if TYPE_CHECKING:
+    from myrafgui.main_window import MainWindow
+
+logger = logging.getLogger(__name__)
+
+Operation = Callable[[FitsArray], Any]
+
+
+def field_value(widget: QtWidgets.QWidget) -> Any:
+    """Return what ``widget`` holds (a combo box: its index, as the settings store it)."""
+    if isinstance(widget, QtWidgets.QAbstractButton):
+        return widget.isChecked()
+    if isinstance(widget, QtWidgets.QComboBox):
+        return widget.currentIndex()
+    if isinstance(widget, QtWidgets.QSpinBox | QtWidgets.QDoubleSpinBox):
+        return widget.value()
+    if isinstance(widget, QtWidgets.QLineEdit):
+        return widget.text()
+    raise TypeError(f"no value to read from a {type(widget).__name__}")
+
+
+def set_field(widget: QtWidgets.QWidget, value: Any) -> None:
+    """Show ``value`` in ``widget``; the opposite of :func:`field_value`."""
+    if isinstance(widget, QtWidgets.QAbstractButton):
+        widget.setChecked(bool(value))
+    elif isinstance(widget, QtWidgets.QComboBox):
+        widget.setCurrentIndex(int(value))
+    elif isinstance(widget, QtWidgets.QSpinBox):
+        widget.setValue(int(value))
+    elif isinstance(widget, QtWidgets.QDoubleSpinBox):
+        widget.setValue(float(value))
+    elif isinstance(widget, QtWidgets.QLineEdit):
+        widget.setText(str(value))
+    else:
+        raise TypeError(f"cannot show a value in a {type(widget).__name__}")
+
+
+class BaseForm(QtWidgets.QWidget):
+    """A form of the MDI area; see the module's description."""
+
+    title: ClassVar[str] = ""
+    makes_images: ClassVar[bool] = False
+
+    def __init__(self, window: MainWindow) -> None:
+        super().__init__()
+        self.main = window
+        self.ui = Ui_BaseForm()
+        self.ui.setupUi(self)
+        self.job: Job | None = None
+        self.confirmed = False
+        self.ui.outputRow.setVisible(self.makes_images)
+        style.set_role(self.ui.summary, "dim")
+        self.build()
+        self.load_settings()
+        self.ui.browseButton.clicked.connect(self._browse)
+        self.ui.runButton.clicked.connect(lambda checked=False: self.run())
+        window.files.selection_changed.connect(self.update_summary)
+        self.update_summary()
+
+    # ----- for the subclasses -------------------------------------------------
+
+    def build(self) -> None:
+        """Put the form's fields in ``self.ui.body``."""
+
+    def fields(self) -> Mapping[str, QtWidgets.QWidget]:
+        """Return the fields kept in the settings, by setting key."""
+        return {}
+
+    def operation(self, save_to: Path | None) -> Operation:
+        """Read the fields and return what to run on the files; raise ``ValueError`` to refuse.
+
+        Called on the main thread; the function returned runs on the job's
+        thread, so it must not touch any widget.
+        """
+        raise NotImplementedError
+
+    def done(self, result: Any) -> None:
+        """Show ``result`` (on the main thread)."""
+
+    # ----- settings -----------------------------------------------------------
+
+    def load_settings(self) -> None:
+        """Fill the fields from the settings; one that does not fit keeps the form's own default."""
+        for key, widget in self.fields().items():
+            try:
+                set_field(widget, config.get(key))
+            except (TypeError, ValueError) as exc:
+                logger.warning("setting %s not used: %s", key, exc)
+
+    def save_settings(self) -> None:
+        """Store the fields in the settings."""
+        for key, widget in self.fields().items():
+            value = field_value(widget)
+            if value != config.get(key):
+                config.set(key, value)
+
+    # ----- running ------------------------------------------------------------
+
+    def busy(self) -> bool:
+        """Return whether this form's job runs or waits."""
+        return self.job is not None
+
+    def folder(self) -> Path | None:
+        """Return the "Save to" folder, or ``None`` when empty."""
+        text = self.ui.folder.text().strip()
+        return Path(text).expanduser() if self.makes_images and text else None
+
+    def update_summary(self) -> None:
+        """Say which files Run would work on now; without any, Run is disabled."""
+        chosen = self.main.files.targets()
+        self.ui.runButton.setEnabled(chosen is not None and not self.busy())
+        if self.busy():
+            self.ui.summary.setText("running…")
+        elif chosen is None:
+            self.ui.summary.setText("select files or a group")
+        else:
+            group, paths, whole = chosen
+            self.ui.summary.setText(f"applies to all {len(paths)} file(s) of {self.main.files.name(group)}" if whole
+                                    else f"applies to {len(paths)} file(s)")
+
+    def confirm(self, text: str) -> tuple[bool, bool]:
+        """Ask the user; return whether they said yes, and whether to stop asking (tests replace this)."""
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Question, self.title, text,
+                                    QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                                    self)
+        never = QtWidgets.QCheckBox("Don't ask again", box)
+        box.setCheckBox(never)
+        yes = box.exec() == QtWidgets.QMessageBox.StandardButton.Yes
+        return yes, yes and never.isChecked()
+
+    def _may_change(self, count: int) -> bool:
+        """Ask before changing the files themselves, once per form and only while the setting is on."""
+        if self.confirmed or not config.get("gui.confirm_in_place"):
+            return True
+        yes, never = self.confirm(f"{self.title}: change {count} file(s) themselves?\n"
+                                  "To keep them, choose a folder in \"Save to\".")
+        if never:
+            config.set("gui.confirm_in_place", False)
+        self.confirmed = yes
+        return yes
+
+    def run(self) -> Job | None:
+        """Run the operation on the files chosen in the tree, as a job; return it, or ``None`` when refused."""
+        if self.busy():
+            return None
+        chosen = self.main.files.targets()
+        if chosen is None:
+            self.main.show_message(f"{self.title}: select files or a group in the tree", error=True)
+            return None
+        paths = chosen[1]  # fixed now: a later selection does not change what this run works on
+        save_to = self.folder()
+        try:
+            operation = self.operation(save_to)
+        except ValueError as exc:
+            self.main.show_message(f"{self.title}: {exc}", error=True)
+            return None
+        in_place = self.makes_images and save_to is None
+        if in_place and not self._may_change(len(paths)):
+            return None
+        self.save_settings()
+
+        def ended() -> None:
+            self.job = None
+            self.update_summary()
+            if in_place:  # also after an error or Cancel: some files may have changed
+                self.main.refresh_files(paths)
+
+        def result(value: Any) -> None:
+            ended()
+            if save_to is not None and isinstance(value, FitsArray):
+                files = [path for path in value.files() if path is not None]
+                self.main.add_files(files, f"{self.title} · {save_to.name}")
+            self.done(value)
+
+        def failed(exc: BaseException) -> None:
+            ended()
+            self.main.show_message(f"{self.title} failed: {exc}", error=True)
+
+        def cancelled() -> None:
+            ended()
+            self.main.show_message(f"{self.title}: cancelled" + (
+                "; the files already finished are kept" if self.makes_images else ""))
+
+        self.job = self.main.jobs.submit(
+            self.title,
+            lambda progress, cancel: operation(FitsArray.from_paths(paths, progress=progress, cancel=cancel)),
+            on_result=result, on_error=failed, on_cancelled=cancelled)
+        self.update_summary()
+        return self.job
+
+    def _browse(self) -> None:
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Save to", self.ui.folder.text())
+        if folder:
+            self.ui.folder.setText(folder)
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802 (Qt's name)
+        """Stay open while the job runs: its result needs the form."""
+        if self.busy():
+            self.main.show_message(f"{self.title} is running: cancel it before closing")
+            event.ignore()
+            return
+        super().closeEvent(event)

@@ -130,6 +130,13 @@ class FrameCache:
             while len(self._frames) > self.keep:
                 self._frames.popitem(last=False)
 
+    def forget(self, paths: Sequence[Path]) -> None:
+        """Drop ``paths``, kept or being read (their files changed)."""
+        with self._lock:
+            for path in paths:
+                self._frames.pop(path, None)
+                self._pending.pop(path, None)
+
     def close(self) -> None:
         """Stop reading ahead and forget every frame."""
         self._reader.shutdown(wait=False, cancel_futures=True)
@@ -176,6 +183,7 @@ class Viewer(QtWidgets.QWidget):
     """An image window: one file, or several as frames to step through and play."""
 
     frame_changed = QtCore.Signal(int)
+    cursor_moved = QtCore.Signal(str, str)  # the 0-based position and the pixel value, as shown
 
     def __init__(self, paths: Sequence[str | Path], parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -398,6 +406,15 @@ class Viewer(QtWidgets.QWidget):
         self.cache.read_ahead(self.paths[index + 1:index + 1 + READ_AHEAD])
         self.frame_changed.emit(index)
 
+    def reload(self, paths: Sequence[str | Path]) -> None:
+        """Read the frames among ``paths`` again (their files changed), taking new limits when the shown one did."""
+        changed = [Path(path) for path in paths]
+        self.cache.forget(changed)
+        if self.paths[self.index] in changed:
+            self.frame = None
+            self._levels_set = False
+            self.show_frame(self.index)
+
     def step(self, delta: int) -> None:
         """Show the frame ``delta`` away, wrapping around when Loop is ticked."""
         target = self.index + delta
@@ -589,6 +606,7 @@ class Viewer(QtWidgets.QWidget):
         self.ui.imageValue.setText(info["image"])
         self.ui.valueValue.setText(info["value"])
         self.ui.wcsValue.setText(info["wcs"])
+        self.cursor_moved.emit(info["image"], info["value"])
         self._magnify(data_x, data_y)
         return False
 

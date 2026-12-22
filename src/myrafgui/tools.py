@@ -1,0 +1,63 @@
+"""Every tool of the window, by group: the one list behind the tool panel, the menu bar and Ctrl+K.
+
+A tool whose form is not built yet has no ``open``: it is shown disabled,
+with a tooltip saying so. Building its form means giving it one here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from myrafgui.main_window import MainWindow
+
+NOT_YET = "Not available yet"
+
+
+@dataclass(frozen=True)
+class Tool:
+    """One tool: its name, what it does (the tooltip, also searched by Ctrl+K), and how its form is opened."""
+
+    name: str
+    about: str
+    open: Callable[[MainWindow], object] | None = None
+    shortcut: str = ""
+
+
+GROUPS: dict[str, tuple[Tool, ...]] = {
+    "Calibrate": (
+        Tool("CCDProc", "Zero, dark and flat correction"),
+        Tool("Combine", "Combine images; zero, dark and flat combine"),
+        Tool("Cosmic clean", "Remove cosmic rays"),
+    ),
+    "Geometry": (
+        Tool("Align", "Align images on their stars or WCS"),
+        Tool("Shift", "Shift images"),
+        Tool("Rotate", "Rotate images"),
+        Tool("Crop", "Cut a part of the images (trim)"),
+        Tool("Bin", "Average or sum blocks of pixels"),
+    ),
+    "Measure": (
+        Tool("Statistics", "Image statistics (imstat) and pixel values"),
+        Tool("Detection", "Background and star finding (extract, daofind)"),
+        Tool("Photometry", "Aperture photometry (phot), with star tracking"),
+        Tool("WCS", "Convert between pixels and sky coordinates"),
+        Tool("Astrometry", "Plate solving with astrometry.net"),
+    ),
+    "Header": (
+        Tool("Header", "Show headers and MYRaf's history"),
+        Tool("Hedit", "Edit header keywords", lambda window: window.open_hedit(), "Ctrl+E"),
+        Tool("Hselect", "List chosen header keywords"),
+        Tool("Header calculator", "Time shift, JD, HJD, BJD and airmass (hcalc)"),
+    ),
+    "Tools": (
+        Tool("Arithmetic", "Add, subtract, multiply or divide images (imarith)"),
+        Tool("Import pictures, video or cube", "Make FITS files from pictures, a video or a FITS cube"),
+        Tool("Analyze storage", "Restore or delete leftover temporary files"),
+        Tool("Observatories", "Your observatories"),
+        Tool("Settings", "Theme, workers, memory, API key"),
+        Tool("Log", "MYRaf's log"),
+    ),
+}
