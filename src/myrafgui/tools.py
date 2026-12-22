@@ -10,6 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from myrafgui.forms.statistics import StatisticsForm
+
 if TYPE_CHECKING:
     from myrafgui.main_window import MainWindow
 
@@ -40,7 +42,8 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
         Tool("Bin", "Average or sum blocks of pixels"),
     ),
     "Measure": (
-        Tool("Statistics", "Image statistics (imstat) and pixel values"),
+        Tool("Statistics", "Image statistics (imstat) and pixel values",
+             lambda window: window.open_once(StatisticsForm, "Statistics", 420, 300)),
         Tool("Detection", "Background and star finding (extract, daofind)"),
         Tool("Photometry", "Aperture photometry (phot), with star tracking"),
         Tool("WCS", "Convert between pixels and sky coordinates"),

@@ -303,6 +303,7 @@ src/myrafgui/
   statusbar.py      running job, segmented progress bar, Cancel, cursor position and value
   viewer.py         image window (ginga): Single, Play and Compare modes, view controls, picking
   results.py        result window for any QTable: sort, filter, Copy, Export, Plot
+  plot.py           plot window for a result table's columns (matplotlib)
   forms/
     base.py         BaseForm: load/save settings by key, get the selected FitsArray from the tree, run a job, save results to a directory, report errors
     photometry.py, arithmetic.py, ccdproc.py, combine.py, align.py, geometry.py (shift/rotate/crop/bin),
@@ -324,6 +325,13 @@ src/myrafgui/
   - Menu bar: File, Edit, View, Calibrate, Geometry, Measure, Header, Window, Tools, Help, with keyboard shortcuts. Ctrl+K opens a command palette that finds any tool by name.
   - Status bar: the running job, the segmented progress bar (one segment per worker), Cancel, and the cursor's 0-based position and value.
   - Keeping the MDI area tidy: a form opens once (opening it again brings it to the front) and runs on the files selected when Run is pressed; double-clicking a file reuses the active viewer, Shift+double-click opens a new one; results open in a new result window; the window layout is saved and restored.
+- **Result window** (since v0.0.105): any result table, in a new window for each run, named after the form and what it ran on (e.g. "Statistics · Group 1").
+  - Titles carry the unit; numbers show 12 significant digits and files only their name, with the full value in the tooltip, in Copy and in Export.
+  - Clicking a title sorts, again reverses, a third time restores the table's own order; missing values and NaN come last.
+  - The filter box takes words (each must appear in the row) and conditions (`mean > 100`, `flag = ok`, `datetime < 2026-01-01`); missing values and NaN meet no condition.
+  - Copy (Ctrl+C) puts the selected cells, or the whole table, on the clipboard as tab-separated text with titles. Export (Ctrl+S) writes ECSV (units, times and sky positions kept), CSV, FITS or VOTable. Plot (Ctrl+P) draws one column against another or the row number, as points, a line or a histogram, with times as dates and magnitudes upside down. All three use the rows shown, as sorted.
+  - A table with pixel positions says that they count from 0, in the window and in an exported CSV (as the CLI does).
+- **Statistics form:** `imstat` of the chosen files, or `value` at pixels typed one per line.
 - **Viewer modes:**
   - Single: one image. Double-click a file, or select it and press Space.
   - Play: the selected files in order, with a frame slider, play/pause, fps and loop, all on one scale so changes in brightness are real; "Blink 2" switches between two files.
@@ -425,7 +433,7 @@ src/myrafgui/
    - **7b.** Working with files: the tool panel, the rest of the menu bar, Ctrl+K, the status bar's segmented progress and Cancel, `BaseForm`, `viewer.py` (Single, Play, Compare, view controls, picking), `results.py`, and the context menus. In four parts (split in v0.0.104), each with its context menus: the window shell and `BaseForm` (issue #24), the result window with the Statistics form brought forward from 7e (#25), Compare and Blink (#26), picking (#27).
    - **7c.** Header forms: Header, Hedit, Hselect, Hcalc, history.
    - **7d.** Processing forms: Arithmetic, Shift, Rotate, Crop, Bin, Align, Cosmic, CCDProc, Combine.
-   - **7e.** Measurement forms: Statistics, Detection, Photometry (with tracking), WCS, Astrometry.
+   - **7e.** Measurement forms: Detection, Photometry (with tracking), WCS, Astrometry.
    - **7f.** Tools: import video and cubes, Analyze storage window and disk notice, Observatories, Settings, About, Log.
 8. **Docs.**
    - Write the docs fresh: an overview of the in-memory model, per-method API pages (generated), the CLI with tab-completion setup, the GUI, and example notebooks.
@@ -530,10 +538,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.104**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.105**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.105 | 2026-12-22 | Result window and Statistics form described (issue #25): sorting with missing values last, filter by words and conditions, Copy as tab-separated text, Export to ECSV, CSV, FITS or VOTable, plot window (`plot.py`). `BaseForm` opens every table a form returns in a result window. |
 | v0.0.104 | 2026-12-22 | Phase 7b split into four parts (issues #24–#27); the Statistics form moves there from 7e. `tools.py`, `palette.py` and `statusbar.py` added to the GUI layout; tools without a form are shown disabled; Astrometry goes under Measure, Arithmetic under Tools. `BaseForm`: no drag and drop (forms run on the tree's selection), refresh after a run in place, new group after saving to a folder. |
 | v0.0.103 | 2026-12-22 | Speed target for question 44 set (issue #17): under 10 s for any one `match_iraf=True` operation on `sample.fits`, measured at 7.2 s at most after speeding up `lsinc` (same pixels); checked by `tests/test_speed.py`, only on request (`pytest -m speed`). |
 | v0.0.102 | 2026-12-22 | Open question 61 decided (issue #4): IRAF 2.18.1 outputs confirm that `reflect` mirrors about the edge pixel and `blkavg` averages partial edge blocks over their own pixels. First golden files saved in `tests/golden/iraf/`; `imshift` with `sinc`/`lsinc` deliberately differs from IRAF, which has a bug there. |

@@ -9,7 +9,8 @@ and Run. A subclass gives:
 - ``fields()``: which field holds which setting (read when the form opens, stored on Run);
 - ``operation(save_to)``: read the fields and return the function to run on
   the files, or raise ``ValueError`` to refuse;
-- ``done(result)``: show the result (tables); images are handled here.
+- ``done(result)``, only to do more than usual with the result: tables open
+  in a result window and images are handled here.
 
 Run works on the files selected in the tree when it is pressed (or the
 selected group's), as a background job: the window stays usable, and the
@@ -27,6 +28,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from astropy.table import Table
 from PySide6 import QtGui, QtWidgets
 
 from myrafgui import style
@@ -85,6 +87,7 @@ class BaseForm(QtWidgets.QWidget):
         self.ui.setupUi(self)
         self.job: Job | None = None
         self.confirmed = False
+        self.subject = ""  # what the last run worked on, for titles
         self.ui.outputRow.setVisible(self.makes_images)
         style.set_role(self.ui.summary, "dim")
         self.build()
@@ -112,7 +115,9 @@ class BaseForm(QtWidgets.QWidget):
         raise NotImplementedError
 
     def done(self, result: Any) -> None:
-        """Show ``result`` (on the main thread)."""
+        """Show ``result`` (on the main thread): a table opens in a result window."""
+        if isinstance(result, Table):
+            self.main.show_table(result, f"{self.title} · {self.subject}")
 
     # ----- settings -----------------------------------------------------------
 
@@ -184,7 +189,8 @@ class BaseForm(QtWidgets.QWidget):
         if chosen is None:
             self.main.show_message(f"{self.title}: select files or a group in the tree", error=True)
             return None
-        paths = chosen[1]  # fixed now: a later selection does not change what this run works on
+        group, paths, whole = chosen  # fixed now: a later selection does not change what this run works on
+        name = self.main.files.name(group)
         save_to = self.folder()
         try:
             operation = self.operation(save_to)
@@ -195,6 +201,7 @@ class BaseForm(QtWidgets.QWidget):
         if in_place and not self._may_change(len(paths)):
             return None
         self.save_settings()
+        self.subject = name if whole else paths[0].name if len(paths) == 1 else f"{len(paths)} files of {name}"
 
         def ended() -> None:
             self.job = None

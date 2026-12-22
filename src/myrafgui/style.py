@@ -70,7 +70,8 @@ QToolButton[role="switcher"] {{ background: transparent; font-weight: bold; padd
 QToolButton[role="switcher"]:hover {{ background: {hover}; }}
 QToolButton[role="switcher"]:checked {{ background: {checked}; }}
 
-QToolBar {{ background: {window}; border: none; border-right: 1px solid {border}; padding: 4px; spacing: 2px; }}
+QToolBar {{ background: {window}; border: none; padding: 4px; spacing: 2px; }}
+QToolBar#toolPanel {{ border-right: 1px solid {border}; }}
 QToolBar QToolButton {{ background: transparent; padding: 6px 4px; font-size: 8pt; }}
 QToolBar QToolButton:hover, QToolBar QToolButton:pressed {{ background: {hover}; }}
 QToolBar QToolButton::menu-indicator {{ image: none; }}
@@ -101,16 +102,26 @@ QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px; backgroun
     border: 1px solid {border}; }}
 QCheckBox::indicator:checked {{ background: {accent}; border: 1px solid {accent}; image: url("{check}"); }}
 
+QRadioButton {{ spacing: 6px; }}
+QRadioButton::indicator {{ width: 14px; height: 14px; border-radius: 8px; background: {button};
+    border: 1px solid {dim}; }}
+QRadioButton::indicator:checked {{ width: 6px; height: 6px; background: {accent_text}; border: 5px solid {accent}; }}
+
 QSlider::groove:horizontal {{ height: 4px; background: {button}; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {accent}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: #ffffff; border: 1px solid {border}; width: 16px; height: 16px;
     margin: -7px 0; border-radius: 9px; }}
+
+QPlainTextEdit {{ background: {button}; color: {text}; border: 1px solid transparent; border-radius: 6px; }}
+QPlainTextEdit:focus {{ border: 1px solid {accent}; }}
+QPlainTextEdit:disabled {{ color: {dim}; }}
 
 QTreeView, QListView {{ background: {view}; border: none; border-radius: 6px;
     selection-background-color: {accent}; selection-color: {accent_text}; outline: 0; }}
 QTreeView::item, QListView::item {{ padding: 3px 2px; }}
 QTableView {{ background: {view}; border: none; border-radius: 6px; gridline-color: transparent; }}
 QTableView::item {{ padding: 4px 10px; }}
+QTableView::item:selected {{ background: {accent}; color: {accent_text}; }}
 QHeaderView::section {{ background: {window}; color: {dim}; border: none; padding: 4px 10px; }}
 QDockWidget::title {{ padding: 6px; font-weight: bold; }}
 
