@@ -57,7 +57,7 @@ def test_one_image_opens_on_the_scale_buttons(qtbot: Any, solved: Path) -> None:
     shown.ui.groupColor.click()
     assert shown.ui.buttons.currentWidget() is shown.ui.colorPage and shown.ui.groupColor.isChecked()
     assert not shown.ui.groupRegion.isEnabled() and not shown.ui.groupAnalysis.isEnabled()  # nothing there yet
-    assert shown.ui.groupRegion.toolTip() == "Comes with coordinate picking"
+    assert shown.ui.groupRegion.toolTip() == "For forms that pick on the image: press their Pick on image"
     assert shown.ui.viewValue.text().startswith("Zoom ")  # no frame number for one file
 
 

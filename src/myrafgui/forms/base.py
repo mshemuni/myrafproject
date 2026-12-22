@@ -29,10 +29,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from astropy.table import Table
-from PySide6 import QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
-from myrafgui.jobs import Job
+from myrafgui.jobs import Job, JobFunction
 from myrafgui.ui.ui_base_form import Ui_BaseForm
 from myraflib.config import config
 from myraflib.fitsarray import FitsArray
@@ -76,6 +76,8 @@ def set_field(widget: QtWidgets.QWidget, value: Any) -> None:
 
 class BaseForm(QtWidgets.QWidget):
     """A form of the MDI area; see the module's description."""
+
+    closed = QtCore.Signal()
 
     title: ClassVar[str] = ""
     makes_images: ClassVar[bool] = False
@@ -204,31 +206,50 @@ class BaseForm(QtWidgets.QWidget):
         self.subject = name if whole else paths[0].name if len(paths) == 1 else f"{len(paths)} files of {name}"
 
         def ended() -> None:
-            self.job = None
-            self.update_summary()
             if in_place:  # also after an error or Cancel: some files may have changed
                 self.main.refresh_files(paths)
 
         def result(value: Any) -> None:
-            ended()
             if save_to is not None and isinstance(value, FitsArray):
                 files = [path for path in value.files() if path is not None]
                 self.main.add_files(files, f"{self.title} · {save_to.name}")
             self.done(value)
 
-        def failed(exc: BaseException) -> None:
-            ended()
-            self.main.show_message(f"{self.title} failed: {exc}", error=True)
-
-        def cancelled() -> None:
-            ended()
-            self.main.show_message(f"{self.title}: cancelled" + (
-                "; the files already finished are kept" if self.makes_images else ""))
-
-        self.job = self.main.jobs.submit(
+        return self.start(
             self.title,
             lambda progress, cancel: operation(FitsArray.from_paths(paths, progress=progress, cancel=cancel)),
-            on_result=result, on_error=failed, on_cancelled=cancelled)
+            result, ended, "; the files already finished are kept" if self.makes_images else "")
+
+    def start(self, name: str, function: JobFunction, result: Callable[[Any], object],
+              ended: Callable[[], object] | None = None, kept: str = "") -> Job | None:
+        """Run ``function`` as this form's job ``name`` and give its result to ``result``; ``None`` when one runs.
+
+        ``ended`` is called first, also after an error or Cancel; ``kept``
+        is added to the message about Cancel.
+        """
+        if self.busy():
+            self.main.show_message(f"{self.title}: wait until its job is done")
+            return None
+
+        def end() -> None:
+            self.job = None
+            self.update_summary()
+            if ended is not None:
+                ended()
+
+        def finished(value: Any) -> None:
+            end()
+            result(value)
+
+        def failed(exc: BaseException) -> None:
+            end()
+            self.main.show_message(f"{name} failed: {exc}", error=True)
+
+        def cancelled() -> None:
+            end()
+            self.main.show_message(f"{name}: cancelled{kept}")
+
+        self.job = self.main.jobs.submit(name, function, on_result=finished, on_error=failed, on_cancelled=cancelled)
         self.update_summary()
         return self.job
 
@@ -243,4 +264,5 @@ class BaseForm(QtWidgets.QWidget):
             self.main.show_message(f"{self.title} is running: cancel it before closing")
             event.ignore()
             return
+        self.closed.emit()
         super().closeEvent(event)

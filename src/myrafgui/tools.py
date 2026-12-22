@@ -43,7 +43,7 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
     ),
     "Measure": (
         Tool("Statistics", "Image statistics (imstat) and pixel values",
-             lambda window: window.open_once(StatisticsForm, "Statistics", 420, 300)),
+             lambda window: window.open_once(StatisticsForm, "Statistics", 580, 480)),
         Tool("Detection", "Background and star finding (extract, daofind)"),
         Tool("Photometry", "Aperture photometry (phot), with star tracking"),
         Tool("WCS", "Convert between pixels and sky coordinates"),

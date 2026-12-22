@@ -379,10 +379,14 @@ class Ui_Viewer(object):
         self.regionPageLayout = QHBoxLayout(self.regionPage)
         self.regionPageLayout.setObjectName(u"regionPageLayout")
         self.regionPageLayout.setContentsMargins(0, 0, 0, 0)
-        self.regionNote = QLabel(self.regionPage)
-        self.regionNote.setObjectName(u"regionNote")
+        self.regionButtons = QHBoxLayout()
+        self.regionButtons.setObjectName(u"regionButtons")
 
-        self.regionPageLayout.addWidget(self.regionNote)
+        self.regionPageLayout.addLayout(self.regionButtons)
+
+        self.regionSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.regionPageLayout.addItem(self.regionSpacer)
 
         self.buttons.addWidget(self.regionPage)
         self.analysisPage = QWidget()
@@ -420,13 +424,36 @@ class Ui_Viewer(object):
 
         self.layout.addWidget(self.buttons)
 
+        self.pickBar = QWidget(Viewer)
+        self.pickBar.setObjectName(u"pickBar")
+        self.pickBarLayout = QHBoxLayout(self.pickBar)
+        self.pickBarLayout.setObjectName(u"pickBarLayout")
+        self.pickBarLayout.setContentsMargins(10, 3, 3, 3)
+        self.pickLabel = QLabel(self.pickBar)
+        self.pickLabel.setObjectName(u"pickLabel")
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        sizePolicy.setHorizontalStretch(1)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.pickLabel.sizePolicy().hasHeightForWidth())
+        self.pickLabel.setSizePolicy(sizePolicy)
+
+        self.pickBarLayout.addWidget(self.pickLabel)
+
+        self.pickDone = QToolButton(self.pickBar)
+        self.pickDone.setObjectName(u"pickDone")
+
+        self.pickBarLayout.addWidget(self.pickDone)
+
+
+        self.layout.addWidget(self.pickBar)
+
         self.canvasHost = QFrame(Viewer)
         self.canvasHost.setObjectName(u"canvasHost")
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(1)
-        sizePolicy.setHeightForWidth(self.canvasHost.sizePolicy().hasHeightForWidth())
-        self.canvasHost.setSizePolicy(sizePolicy)
+        sizePolicy1 = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        sizePolicy1.setHorizontalStretch(0)
+        sizePolicy1.setVerticalStretch(1)
+        sizePolicy1.setHeightForWidth(self.canvasHost.sizePolicy().hasHeightForWidth())
+        self.canvasHost.setSizePolicy(sizePolicy1)
         self.canvasHostLayout = QVBoxLayout(self.canvasHost)
         self.canvasHostLayout.setObjectName(u"canvasHostLayout")
         self.canvasHostLayout.setContentsMargins(0, 0, 0, 0)
@@ -559,7 +586,6 @@ class Ui_Viewer(object):
 #if QT_CONFIG(tooltip)
         self.invert.setToolTip(QCoreApplication.translate("Viewer", u"Invert the colour map", None))
 #endif // QT_CONFIG(tooltip)
-        self.regionNote.setText(QCoreApplication.translate("Viewer", u"Regions come with coordinate picking.", None))
         self.analysisNote.setText(QCoreApplication.translate("Viewer", u"Analysis comes with photometry.", None))
         self.swap.setText(QCoreApplication.translate("Viewer", u"swap", None))
 #if QT_CONFIG(tooltip)
@@ -569,5 +595,6 @@ class Ui_Viewer(object):
 #if QT_CONFIG(tooltip)
         self.difference.setToolTip(QCoreApplication.translate("Viewer", u"Show A \u2212 B beside them", None))
 #endif // QT_CONFIG(tooltip)
+        self.pickDone.setText(QCoreApplication.translate("Viewer", u"Finish", None))
     # retranslateUi
 

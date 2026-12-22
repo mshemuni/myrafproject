@@ -2,28 +2,14 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from myrafgui.forms.base import BaseForm, Operation
+from myrafgui.positions import PositionsBox
 from myrafgui.ui.ui_statistics import Ui_Statistics
-
-
-def parse_pixels(text: str) -> tuple[list[int], list[int]]:
-    """Return the ``x`` and ``y`` of the pixels in ``text``, one ``x y`` or ``x, y`` per line (blank lines skipped)."""
-    xs, ys = [], []
-    for number, line in enumerate(text.splitlines(), start=1):
-        if not line.strip():
-            continue
-        match = re.fullmatch(r"\s*(\d+)\s*[\s,;]\s*(\d+)\s*", line)
-        if match is None:
-            raise ValueError(f"line {number}: {line.strip()!r} is not a pixel; type x y, whole numbers from 0")
-        xs.append(int(match[1]))
-        ys.append(int(match[2]))
-    if not xs:
-        raise ValueError("type the pixels to read, one x y per line")
-    return xs, ys
 
 
 class StatisticsForm(BaseForm):
@@ -34,13 +20,24 @@ class StatisticsForm(BaseForm):
     def build(self) -> None:
         self.form = Ui_Statistics()
         self.form.setupUi(self.ui.body)
-        self.form.pixels.setEnabled(False)
-        self.form.values.toggled.connect(self.form.pixels.setEnabled)
+        self.positions = PositionsBox(self)
+        self.form.positionsLayout.addWidget(self.positions)
+        self.ui.formLayout.setStretchFactor(self.ui.body, 1)  # the list takes the window's free height
+        self.positions.setEnabled(False)
+        self.form.values.toggled.connect(self._values)
+
+    def _values(self, on: bool) -> None:
+        self.positions.setEnabled(on)
+        if not on:
+            self.positions.finish()
 
     def operation(self, save_to: Path | None) -> Operation:
         if not self.form.values.isChecked():
             return lambda images: images.imstat()
-        xs, ys = parse_pixels(self.form.pixels.toPlainText())
+        points = self.positions.points()
+        if not points:
+            raise ValueError("give the positions to read: pick them on the image, or type x and y")
+        xs, ys = np.floor(np.asarray(points).T + 0.5).astype(int)  # the pixel each position is in
 
         def value(images: Any) -> Any:
             return images.value(xs, ys)

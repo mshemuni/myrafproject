@@ -38,6 +38,7 @@ from astropy.table import MaskedColumn, QTable
 from astropy.time import Time
 from astropy.wcs import WCS
 from photutils.aperture import CircularAnnulus, CircularAperture
+from scipy.ndimage import maximum_filter, uniform_filter
 
 from myraflib import _timing
 from myraflib._version import __version__
@@ -144,6 +145,35 @@ def centre(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float, y: fl
     if np.hypot(cx - x, cy - y) > MAX_SHIFT:
         return x, y, 106
     return cx, cy, code
+
+
+def nearest_star(data: npt.NDArray[Any], x: float, y: float, reach: float, threshold: float = 4.0,
+                 cbox: float = 7.0) -> tuple[float, float] | None:
+    """Return the centre of the star nearest to ``(x, y)`` (0-based), or ``None`` without one within ``reach`` pixels.
+
+    A star is a peak of the image, smoothed over 3 x 3 pixels, that stands
+    ``threshold`` robust standard deviations above its surroundings. Its
+    centre is found as ``photometry`` does with ``calgorithm="centroid"``.
+    """
+    if not _inside(data.shape, x, y):
+        return None
+    rows, cols, _ = _box(data.shape, x, y, int(max(2 * reach, 10)))
+    cutout = np.asarray(data[rows, cols], dtype=np.float64)
+    good = np.isfinite(cutout)
+    if not good.any():
+        return None
+    smooth = uniform_filter(np.where(good, cutout, np.median(cutout[good])), 3, mode="nearest")
+    level = np.median(smooth)
+    noise = 1.4826 * np.median(np.abs(smooth - level))
+    row, col = np.mgrid[rows, cols]
+    distance = np.hypot(col - x, row - y)
+    peaks = (distance <= reach) & (smooth == maximum_filter(smooth, 7, mode="nearest")) & (
+        smooth - level > threshold * noise)
+    if not peaks.any():
+        return None
+    best = np.unravel_index(np.argmin(np.where(peaks, distance, np.inf)), distance.shape)
+    cx, cy, code = centre(np.where(good, cutout, np.nan), None, float(best[1]), float(best[0]), "centroid", cbox)
+    return (cx + cols.start, cy + rows.start) if code in (0, 102) else None  # 102: cut by the image's edge
 
 
 @dataclass

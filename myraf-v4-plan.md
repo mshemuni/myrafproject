@@ -301,7 +301,9 @@ src/myrafgui/
   tools.py          the one list of tools, by group: feeds the tool panel, the menus and Ctrl+K
   palette.py        the Ctrl+K command palette, over the menu bar's actions
   statusbar.py      running job, segmented progress bar, Cancel, cursor position and value
-  viewer.py         image window (ginga): Single and Play modes, Blink, view controls, picking
+  viewer.py         image window (ginga): Single and Play modes, Blink, view controls, the picking mode
+  picking.py        what a form picks on the image: marks, or a rectangle; undo, actions, drawing
+  positions.py      a form's list of positions, in step with the marks: Pick on image, Detect, Load, Save
   compare.py        Compare: two linked images in one viewer, A − B, Swap
   results.py        result window for any QTable: sort, filter, Copy, Export, Plot
   plot.py           plot window for a result table's columns (matplotlib)
@@ -360,13 +362,13 @@ src/myrafgui/
   - Viewer toolbar: rotate 90°, flip X/Y, fit to window (Home) and reset.
   - Linked views (Compare, Play) pan, zoom and rotate together.
 - **Picking positions on the image** (Photometry, WCS, Align, the coordinate picker):
-  - Picking is a mode a form turns on with its "Pick on image" button; it binds the form to the active viewer, and a bar over the image says which form is picking. Esc or the button ends it. Outside the mode, clicks only show the pixel's value.
-  - Double-click on empty sky: add a mark ("Snap to star" in the form moves it to the centroid). An accidental double-click is rarer than an accidental click.
-  - Click on a mark: select it; click more marks to add them to the selection; click a selected mark to deselect it; click empty sky or Esc clears the selection. Selecting changes nothing by itself.
-  - Delete or Backspace (or the form's "Remove selected"): remove the selected marks. Dragging a selected mark moves all selected marks. Ctrl+Z undoes the last add, remove or move.
-  - The form lists the marks (`id, x, y`, plus `ra, dec` with a WCS), kept in step with the image both ways: rows can be typed or edited, deleted or cleared; "Detect" fills the list from `daofind`; "Load"/"Save" read and write a table file.
+  - Picking is a mode a form turns on with its "Pick on image" button; it binds the form to the viewer used last (without one, the files chosen in the tree are opened), and a bar over the image says which form is picking. The viewer's "region" buttons hold the picking actions. Esc or the button ends it and goes back to the form. A viewer has one picker at a time; closing the viewer or the form ends the picking. Outside the mode, clicks only show the pixel's value.
+  - Double-click on empty sky: add a mark. With "Snap to star" on, it goes to the centroid of the nearest star (a peak 4 robust standard deviations above its surroundings, within 6 image pixels or 10 screen pixels); without a star there, it stays where clicked and the bar says so. An accidental double-click is rarer than an accidental click.
+  - Click on a mark: select it; click more marks to add them to the selection; click a selected mark to deselect it; click empty sky or Esc clears the selection (Esc again ends the picking). Selecting changes nothing by itself.
+  - Delete or Backspace (or the form's "Remove selected"): remove the selected marks. Dragging a selected mark moves all selected marks. Ctrl+Z undoes the last add, remove or move, one change at a time (the last 100).
+  - The form lists the marks (`id, x, y`, plus `ra, dec` with a WCS), kept in step with the image both ways: `x` and `y` can be typed or edited (the empty last row adds one), pasted as lines of `x y`, deleted or cleared; "Detect" replaces the list with the stars `daofind` finds; "Load"/"Save" read and write a table file (`id, x, y` and `ra, dec` in degrees, which the CLI's `--positions` reads; a table with only RA/Dec is placed with the image's WCS). The Statistics form uses it for pixel values, each position read at the pixel it is in.
   - In a batch, marks are placed on one frame (the photometry reference) and tracking follows them (phase 4e).
-  - Crop uses the same mode with a rectangle: drag to draw it, drag its edges to adjust; panning then uses the wheel-press drag.
+  - Crop uses the same mode with a rectangle: drag to draw it, drag an edge or corner to adjust, drag inside to move it; whole pixels, never beyond the image; panning then uses the wheel-press drag. The Crop form itself comes in 7d.
 - **Context menus (right click):**
   - At most two levels (a menu and, only when needed, one submenu); the menus below are all flat. Nothing lives only in a context menu: every item is also in the menu bar, a form or a key, and the menu shows the key next to the item. Operations (Photometry, Combine, ...) are not in context menus; they are in the tool panel, the menu bar and Ctrl+K.
   - In the viewer, a right click without moving opens the menu; a right drag sets contrast.
@@ -539,10 +541,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.106**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.107**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.107 | 2026-12-23 | Picking described as built (issue #27): `picking.py` (marks and the rectangle) and `positions.py` (the form's list), first used by the Statistics form's pixel values; the viewer used last is picked on; what counts as a star for "Snap to star"; Detect and Load replace the list and can be undone; the rectangle moves when dragged inside. |
 | v0.0.106 | 2026-12-22 | Compare and Blink described (issue #26): Compare is one viewer with linked images (`compare.py`), A's limits for both unless "per image", A − B beside them; Blink switches between the frame shown and the next at its own speed; changing frames keeps the place and zoom; Ctrl+C copies the cursor's position. |
 | v0.0.105 | 2026-12-22 | Result window and Statistics form described (issue #25): sorting with missing values last, filter by words and conditions, Copy as tab-separated text, Export to ECSV, CSV, FITS or VOTable, plot window (`plot.py`). `BaseForm` opens every table a form returns in a result window. |
 | v0.0.104 | 2026-12-22 | Phase 7b split into four parts (issues #24–#27); the Statistics form moves there from 7e. `tools.py`, `palette.py` and `statusbar.py` added to the GUI layout; tools without a form are shown disabled; Astrometry goes under Measure, Arithmetic under Tools. `BaseForm`: no drag and drop (forms run on the tree's selection), refresh after a run in place, new group after saving to a folder. |

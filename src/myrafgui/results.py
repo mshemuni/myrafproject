@@ -228,6 +228,30 @@ class TableModel(QtCore.QAbstractTableModel):
             table.write(path, format=name, overwrite=True)
 
 
+def export_table(window: MainWindow, parent: QtWidgets.QWidget, model: TableModel, title: str,
+                 heading: str = "Export") -> Path | None:
+    """Ask for a file and write ``model``'s rows to it; return the file, or ``None`` when nothing was written."""
+    filters = {f"{text} (*{extension})": extension for extension, (text, _) in FORMATS.items()}
+    suggested = re.sub(r"[^\w.-]+", "_", title).strip("_") + ".ecsv"
+    name, chosen = QtWidgets.QFileDialog.getSaveFileName(parent, heading, suggested, ";;".join(filters))
+    if not name:
+        return None
+    path = Path(name)
+    if path.suffix.lower() not in FORMATS:
+        path = path.with_name(path.name + filters.get(chosen, ".ecsv"))
+        if path.exists():  # the dialog asked about the name typed, not about this one
+            window.show_message(f"Not exported: {path.name} exists; choose it to replace it", error=True)
+            return None
+    try:
+        model.write(path)
+    except Exception as exc:
+        logger.exception("export to %s failed", path)
+        window.show_message(f"Export failed: {exc}", error=True)
+        return None
+    window.show_message(f"Exported {len(model.rows)} row(s) to {path.name}")
+    return path
+
+
 class ResultWindow(QtWidgets.QWidget):
     """A table in a window of the MDI area; see the module's description."""
 
@@ -304,25 +328,7 @@ class ResultWindow(QtWidgets.QWidget):
 
     def export(self) -> Path | None:
         """Ask for a file and write the rows shown to it; return the file, or ``None`` when nothing was written."""
-        filters = {f"{text} (*{extension})": extension for extension, (text, _) in FORMATS.items()}
-        suggested = re.sub(r"[^\w.-]+", "_", self.title).strip("_") + ".ecsv"
-        name, chosen = QtWidgets.QFileDialog.getSaveFileName(self, "Export", suggested, ";;".join(filters))
-        if not name:
-            return None
-        path = Path(name)
-        if path.suffix.lower() not in FORMATS:
-            path = path.with_name(path.name + filters.get(chosen, ".ecsv"))
-            if path.exists():  # the dialog asked about the name typed, not about this one
-                self.main.show_message(f"Not exported: {path.name} exists; choose it to replace it", error=True)
-                return None
-        try:
-            self.model.write(path)
-        except Exception as exc:
-            logger.exception("export to %s failed", path)
-            self.main.show_message(f"Export failed: {exc}", error=True)
-            return None
-        self.main.show_message(f"Exported {len(self.model.rows)} row(s) to {path.name}")
-        return path
+        return export_table(self.main, self, self.model, self.title)
 
     def plot(self) -> PlotWindow:
         """Open a plot of the rows shown; it starts with the current column when that holds numbers."""

@@ -8,7 +8,8 @@ static.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, TypeVar
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
 import numpy.typing as npt
@@ -16,6 +17,9 @@ import numpy.typing as npt
 from myraflib.errors import (
     ApiKeyError, DisplayError, NotSolvedError, OperatorError, OverCorrectionError, ShapeMismatchError,
 )
+
+if TYPE_CHECKING:
+    from astropy.table import QTable
 
 T = TypeVar("T")
 
@@ -197,6 +201,19 @@ class Fixer:
         if pairs.ndim != 2 or pairs.shape[1] != 2:
             raise ValueError("give xs and ys, a table with x/y columns, or (x, y) pairs")
         return pairs[:, 0].copy(), pairs[:, 1].copy()
+
+    @staticmethod
+    def read_table(path: str | Path) -> QTable:
+        """Return the table in ``path`` (ECSV, CSV, FITS, VOTable, or any ASCII table astropy reads)."""
+        from astropy.table import QTable
+
+        file = Path(path).expanduser()
+        if not file.is_file():
+            raise FileNotFoundError(f"no such file: {path}")
+        try:
+            return QTable.read(file)
+        except Exception:  # astropy cannot tell the format from the name: try ASCII
+            return QTable.read(file, format="ascii")
 
     @staticmethod
     def boundary_index(index: npt.NDArray[np.int64], size: int, boundary: str) -> npt.NDArray[np.int64]:

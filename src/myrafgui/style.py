@@ -5,7 +5,7 @@ Widgets opt in to a few looks through dynamic properties:
 - ``linked`` = ``first``, ``middle``, ``last`` or ``only``: buttons joined in a row
   (see :func:`link`);
 - ``role`` = ``switcher``: the full-width group tabs; ``dim``: a quiet label;
-  ``value``: a monospace value.
+  ``value``: a monospace value; ``banner``: a bar saying that a mode is on.
 """
 
 from __future__ import annotations
@@ -78,6 +78,9 @@ QToolBar QToolButton::menu-indicator {{ image: none; }}
 QStatusBar {{ background: {window}; border-top: 1px solid {border}; }}
 QStatusBar::item {{ border: none; }}
 QStatusBar QPushButton {{ padding: 1px 10px; }}
+
+QWidget[role="banner"] {{ background: {accent}; border-radius: 6px; }}
+QWidget[role="banner"] QLabel {{ background: transparent; color: {accent_text}; }}
 
 QLabel[role="dim"] {{ color: {dim}; }}
 QLabel[role="value"] {{ font-family: monospace; }}
