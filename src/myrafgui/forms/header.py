@@ -1,4 +1,4 @@
-"""The header forms: Header (headers and history) and Hselect (chosen keywords). They only read.
+"""The header forms: Header (headers and history), Hselect (chosen keywords) and the header calculator.
 
 - Header shows, in a result window, the headers of the chosen files
   (``header``), the operations MYRaf recorded in them or every ``HISTORY``
@@ -9,27 +9,45 @@
   per file and keyword; one a file lacks keeps an empty row. The keywords
   offered are those of the file last clicked in the tree, with its values;
   others can be typed.
+- Header calculator is ``myraf hcalc``: JD, HJD, BJD, airmass and altitude,
+  shown in a result window (``timing``) and, when asked, written to the
+  headers (``set_timing``); or a header time moved into another keyword
+  (``shift_time``). An empty field means the default it shows in grey. The
+  lists offer keywords of the file last clicked, and observatories.
 
-Editing headers is the Hedit window's (:mod:`myrafgui.hedit`).
+Header and Hselect only read. Editing headers is the Hedit window's (:mod:`myrafgui.hedit`).
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from astropy.table import QTable
 from PySide6 import QtCore, QtWidgets
 
+from myrafgui import style
 from myrafgui.forms.base import BaseForm, Operation
-from myrafgui.hedit import read_cards, show_value
+from myrafgui.hedit import Cards, read_cards, show_value
 from myrafgui.keywords import KeywordPicker
 from myrafgui.ui.ui_header import Ui_Header
+from myrafgui.ui.ui_header_calculator import Ui_HeaderCalculator
+from myraflib._timing import AIRMASS_TYPES, KEYS, timing_table
+from myraflib.config import config
 from myraflib.fitsarray import FitsArray
+from myraflib.utils import Fixer
+
+if TYPE_CHECKING:
+    from myrafgui.main_window import MainWindow
 
 logger = logging.getLogger(__name__)
+
+TIME, EXPOSURE = "DATE-OBS", "EXPTIME"  # the library's default keywords
+UNITS = ("s", "min", "h", "d", "month", "year")  # in the order of the form's list
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def cards_table(images: FitsArray) -> QTable:
@@ -69,6 +87,51 @@ class HeaderForm(BaseForm):
             self.main.show_message(f"{self.showing}: nothing in {self.subject}")
 
 
+class CurrentHeader(QtCore.QObject):
+    """The header of the file last clicked in the tree, read again when MYRaf changes that file."""
+
+    changed = QtCore.Signal()
+
+    def __init__(self, window: MainWindow, parent: QtCore.QObject) -> None:
+        super().__init__(parent)
+        self.main = window
+        self.path: Path | None = None
+        self.cards: Cards = {}
+        self.error = ""  # why the file cannot be read
+        self._pending = False
+        window.files.selection_changed.connect(self._tree_changed)
+        window.files_changed.connect(self._files_changed)
+        self.read()
+
+    def read(self) -> None:
+        """Read the header of the file last clicked (without one, of the file read before)."""
+        self.path = self.main.files.current_file() or self.path
+        self.cards, self.error = {}, ""
+        if self.path is not None:
+            try:
+                self.cards = read_cards(self.path)
+            except Exception as exc:
+                logger.warning("cannot read the header of %s: %s", self.path, exc)
+                self.error = str(exc)
+        self.changed.emit()
+
+    def _tree_changed(self) -> None:
+        """Follow the tree once it has settled."""
+        if not self._pending:
+            self._pending = True
+            QtCore.QTimer.singleShot(0, self, self._follow)
+
+    def _follow(self) -> None:
+        self._pending = False
+        path = self.main.files.current_file()
+        if path is not None and path != self.path:
+            self.read()
+
+    def _files_changed(self, paths: Sequence[Path]) -> None:
+        if self.path in paths:
+            self.read()
+
+
 class HselectForm(BaseForm):
     """Chosen header keywords of the files, in a result window."""
 
@@ -80,46 +143,154 @@ class HselectForm(BaseForm):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.picker)
         self.ui.formLayout.setStretchFactor(self.ui.body, 1)  # the lists take the window's free height
-        self.shown: Path | None = None
-        self._pending = False
-        self.main.files.selection_changed.connect(self._tree_changed)
-        self.main.files_changed.connect(self._files_changed)
+        self.header = CurrentHeader(self.main, self)
+        self.header.changed.connect(self._offer)
         self._offer()
-
-    def _tree_changed(self) -> None:
-        """Offer the keywords of the file clicked, once the tree has settled."""
-        if not self._pending:
-            self._pending = True
-            QtCore.QTimer.singleShot(0, self, self._follow)
-
-    def _follow(self) -> None:
-        self._pending = False
-        path = self.main.files.current_file()
-        if path is not None and path != self.shown:
-            self._offer()
-
-    def _files_changed(self, paths: Sequence[Path]) -> None:
-        if self.shown in paths:
-            self._offer()
 
     def _offer(self) -> None:
         """List the keywords of the file last clicked in the tree, with their values."""
-        path = self.main.files.current_file() or self.shown
+        path, error = self.header.path, self.header.error
         if path is None:
-            self.picker.set_keywords({}, "Click a file to list its keywords")
-            return
-        self.shown = path
-        try:
-            cards = read_cards(path)
-        except Exception as exc:
-            logger.warning("cannot read the header of %s: %s", path, exc)
-            self.picker.set_keywords({}, f"{path.name}: cannot be read ({exc})")
-            return
-        self.picker.set_keywords({key: show_value(value) for key, (value, _) in cards.items()},
-                                 f"Keywords of {path.name}")
+            source = "Click a file to list its keywords"
+        else:
+            source = f"{path.name}: cannot be read ({error})" if error else f"Keywords of {path.name}"
+        self.picker.set_keywords({key: show_value(value) for key, (value, _) in self.header.cards.items()}, source)
 
     def operation(self, save_to: Path | None) -> Operation:
         keys = self.picker.chosen()
         if not keys:
             raise ValueError("tick the keywords to show, or type one and press Enter")
         return lambda images: images.hselect(keys)
+
+
+def read_number(text: str, name: str) -> float:
+    """Return the number typed in the field ``name``; raise ``ValueError`` when it is none."""
+    try:
+        return float(text)
+    except ValueError:
+        raise ValueError(f"{name}: {text!r} is not a number" if text else f"give the {name}") from None
+
+
+def read_place(text: str) -> str | tuple[float, ...] | None:
+    """Return the observatory typed: a name or keyword, ``(latitude, longitude, height)``, or ``None`` when empty."""
+    parts = text.replace(",", " ").split()
+    try:
+        numbers = tuple(float(part) for part in parts)
+    except ValueError:
+        return text
+    if numbers and len(numbers) != 3:
+        raise ValueError("observatory: give latitude, longitude and height, such as 36.8 30.3 2500")
+    return numbers or None
+
+
+class HeaderCalculatorForm(BaseForm):
+    """JD, HJD, BJD, airmass and altitude (``timing``, ``set_timing``), or a time moved (``shift_time``)."""
+
+    title = "Header calculator"
+    makes_images = True
+
+    def build(self) -> None:
+        self.form = Ui_HeaderCalculator()
+        self.form.setupUi(self.ui.body)
+        style.set_role(self.form.note, "dim")
+        self.table: QTable | None = None  # the values of the last run
+        self.output_key = ""  # what the last run wrote a moved time to
+        for box in (self.form.target, self.form.location, self.form.time, self.form.exposure, self.form.shiftKey):
+            box.completer().setFilterMode(QtCore.Qt.MatchFlag.MatchContains)
+            box.completer().setCompletionMode(QtWidgets.QCompleter.CompletionMode.PopupCompletion)
+        for box, default in ((self.form.target, "from the header: RA and DEC, else OBJECT"),
+                             (self.form.location, "from the header: OBSGEO or SITELAT"),
+                             (self.form.time, "mid-exposure"), (self.form.exposure, EXPOSURE),
+                             (self.form.shiftKey, TIME)):
+            cast(QtWidgets.QLineEdit, box.lineEdit()).setPlaceholderText(default)
+        self.form.shift.toggled.connect(self._update_fields)
+        self.form.write.toggled.connect(self._update_fields)
+        self.form.formula.currentIndexChanged.connect(self._update_fields)
+        self.form.exposure.editTextChanged.connect(self._update_note)
+        self.header = CurrentHeader(self.main, self)
+        self.header.changed.connect(self._offer)
+        self._offer()
+        self._offer_places(config.own_observatories())
+        # astropy may download its list of sites: not on the main thread
+        self.main.jobs.submit("Reading observatory names", lambda progress, cancel: config.observatories(),
+                              on_result=self._offer_places)
+        self._update_fields()
+
+    def writes(self) -> bool:
+        return self.form.shift.isChecked() or self.form.write.isChecked()
+
+    def _update_fields(self) -> None:
+        self.form.pages.setCurrentWidget(self.form.shiftPage if self.form.shift.isChecked() else self.form.timingPage)
+        self.form.irafKeys.setEnabled(self.form.write.isChecked())
+        self.form.scale.setEnabled(self.form.formula.currentIndex() == 0)
+        self.ui.outputRow.setEnabled(self.writes())
+
+    def _offer(self) -> None:
+        """Offer the keywords of the file last clicked in the lists they fit; what is typed stays."""
+        values = {key: value for key, (value, _) in self.header.cards.items()}
+        times = [key for key, value in values.items() if isinstance(value, str) and DATE.match(value)]
+        _offer(self.form.time, times)
+        _offer(self.form.shiftKey, times)
+        _offer(self.form.target, [key for key, value in values.items() if isinstance(value, str) and key not in times])
+        _offer(self.form.exposure, [key for key, value in values.items() if isinstance(value, int | float)
+                                    and not isinstance(value, bool) and ("EXP" in key or "TIME" in key)])
+        self._update_note()
+
+    def _offer_places(self, names: list[str]) -> None:
+        _offer(self.form.location, names)
+
+    def _update_note(self) -> None:
+        """Say when the file last clicked lacks the exposure keyword: the library then takes 0 seconds."""
+        key = self.form.exposure.currentText().strip().upper() or EXPOSURE
+        lacks = bool(self.header.cards) and isinstance(Fixer.text_value(key), str) and key not in self.header.cards
+        self.form.note.setText(f"{self.header.path.name} has no {key}: its exposure counts as 0"
+                               if lacks and self.header.path is not None else "")
+
+    def operation(self, save_to: Path | None) -> Operation:
+        self.table = None
+        return self._shift(save_to) if self.form.shift.isChecked() else self._timing(save_to)
+
+    def _shift(self, save_to: Path | None) -> Operation:
+        amount = read_number(self.form.amount.text().strip(), "amount")
+        unit = UNITS[self.form.unit.currentIndex()]
+        key = self.form.shiftKey.currentText().strip().upper() or TIME
+        output_key = self.output_key = self.form.outputKey.text().strip().upper() or KEYS["time"]
+        return lambda images: images.shift_time(amount, unit, key=key, output_key=output_key, save_to=save_to)
+
+    def _timing(self, save_to: Path | None) -> Operation:
+        write = self.form.write.isChecked()
+        iraf_keys = write and self.form.irafKeys.isChecked()
+        options: dict[str, Any] = {
+            "target": self.form.target.currentText().strip() or None,
+            "location": read_place(self.form.location.currentText().strip()),
+            "time": self.form.time.currentText().strip().upper() or "mid",
+            "exposure": Fixer.text_value(self.form.exposure.currentText().strip() or EXPOSURE),
+            "west_longitude": self.form.westLongitude.isChecked(),
+            "airmass": AIRMASS_TYPES[self.form.airmass.currentIndex()],
+            "scale": (read_number(self.form.scale.text().strip(), "scale height")
+                      if self.form.formula.currentIndex() == 0 else None),
+        }
+
+        def run(images: FitsArray) -> FitsArray | None:
+            # The values come first: a file they cannot be computed for stops the run before any file has changed.
+            self.table = timing_table(images.labels(), images.timing(**options), iraf_keys)
+            return images.set_timing(**options, iraf_keys=iraf_keys, save_to=save_to) if write else None
+
+        return run
+
+    def done(self, result: Any) -> None:
+        if self.table is not None:
+            super().done(self.table)
+        else:
+            self.main.show_message(f"{self.title}: {self.output_key} written to {len(result)} file(s)")
+
+
+def _offer(box: QtWidgets.QComboBox, texts: Sequence[str]) -> None:
+    """List ``texts`` in an editable combo box, keeping what is typed in it."""
+    typed = box.currentText()
+    box.blockSignals(True)
+    box.clear()
+    box.addItems(list(texts))
+    box.setCurrentIndex(-1)
+    box.setEditText(typed)
+    box.blockSignals(False)

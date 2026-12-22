@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from myrafgui.forms.header import HeaderForm, HselectForm
+from myrafgui.forms.header import HeaderCalculatorForm, HeaderForm, HselectForm
 from myrafgui.forms.statistics import StatisticsForm
 
 if TYPE_CHECKING:
@@ -56,7 +56,8 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
         Tool("Hedit", "Edit header keywords", lambda window: window.open_hedit(), "Ctrl+E"),
         Tool("Hselect", "List chosen header keywords",
              lambda window: window.open_once(HselectForm, "Hselect", 420, 560)),
-        Tool("Header calculator", "Time shift, JD, HJD, BJD and airmass (hcalc)"),
+        Tool("Header calculator", "Time shift, JD, HJD, BJD and airmass (hcalc)",
+             lambda window: window.open_once(HeaderCalculatorForm, "Header calculator", 520, 480)),
     ),
     "Tools": (
         Tool("Arithmetic", "Add, subtract, multiply or divide images (imarith)"),

@@ -4,7 +4,8 @@ A form is a window of the MDI area with its own fields (``self.ui.body``),
 a "Save to" folder when it makes images, a line saying what it applies to,
 and Run. A subclass gives:
 
-- ``title`` and, when it changes or makes images, ``makes_images = True``;
+- ``title`` and, when it changes or makes images, ``makes_images = True``
+  (with ``writes()`` when it can also only show something);
 - ``build()``: put the fields in ``self.ui.body``;
 - ``fields()``: which field holds which setting (read when the form opens, stored on Run);
 - ``operation(save_to)``: read the fields and return the function to run on
@@ -116,6 +117,10 @@ class BaseForm(QtWidgets.QWidget):
         """
         raise NotImplementedError
 
+    def writes(self) -> bool:
+        """Return whether Run would change or make images, as the fields are now."""
+        return self.makes_images
+
     def done(self, result: Any) -> None:
         """Show ``result`` (on the main thread): a table opens in a result window."""
         if isinstance(result, Table):
@@ -145,9 +150,9 @@ class BaseForm(QtWidgets.QWidget):
         return self.job is not None
 
     def folder(self) -> Path | None:
-        """Return the "Save to" folder, or ``None`` when empty."""
+        """Return the "Save to" folder, or ``None`` when empty or not used."""
         text = self.ui.folder.text().strip()
-        return Path(text).expanduser() if self.makes_images and text else None
+        return Path(text).expanduser() if self.writes() and text else None
 
     def update_summary(self) -> None:
         """Say which files Run would work on now; without any, Run is disabled."""
@@ -199,7 +204,8 @@ class BaseForm(QtWidgets.QWidget):
         except ValueError as exc:
             self.main.show_message(f"{self.title}: {exc}", error=True)
             return None
-        in_place = self.makes_images and save_to is None
+        writes = self.writes()
+        in_place = writes and save_to is None
         if in_place and not self._may_change(len(paths)):
             return None
         self.save_settings()
@@ -218,7 +224,7 @@ class BaseForm(QtWidgets.QWidget):
         return self.start(
             self.title,
             lambda progress, cancel: operation(FitsArray.from_paths(paths, progress=progress, cancel=cancel)),
-            result, ended, "; the files already finished are kept" if self.makes_images else "")
+            result, ended, "; the files already finished are kept" if writes else "")
 
     def start(self, name: str, function: JobFunction, result: Callable[[Any], object],
               ended: Callable[[], object] | None = None, kept: str = "") -> Job | None:

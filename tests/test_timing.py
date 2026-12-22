@@ -130,6 +130,15 @@ def test_resolve_target_by_name() -> None:
         T.resolve_target(None, fits.Header())
 
 
+def test_a_name_is_looked_up_once() -> None:
+    """A batch asks for the same name for every file: Sesame is asked once; a failure is not kept."""
+    with mock.patch.object(SkyCoord, "from_name", side_effect=[RuntimeError("offline"), ORION]) as lookup:
+        with pytest.raises(CoordinateError):
+            T.resolve_target("Barnard 33 once")
+        assert all(T.resolve_target("Barnard 33 once") is not None for _ in range(3))
+    assert lookup.call_count == 2
+
+
 @pytest.mark.parametrize(
     "header",
     [

@@ -341,7 +341,7 @@ src/myrafgui/
   - Play: the selected files in order, with a frame slider, play/pause, fps and loop, all on one scale so changes in brightness are real; "Blink" (B) switches between the frame shown and the next one, at its own speed (2 per second to start with). Changing frames keeps the place and the zoom.
   - Compare: two selected files side by side with pan, zoom, rotation and cursor linked; "A − B" adds the difference image beside them (same size only; for display, nothing is saved); "Swap" exchanges them. One window with one set of buttons: zoom, pan, rotation, flips, colours and scale are shared, matched pixel by pixel, not by WCS. The cursor shows as a cross on the other images, and the Value line gives A, B and A − B. Both use A's limits unless "per image" is ticked. Opened from the file tree or the View menu with exactly two files selected; a double-click in the tree never replaces a comparison. More than two images are compared by tiling viewers.
 - **Dependencies go one way:** `myrafcli` and `myrafgui` both use `myraflib`; `myraflib` imports neither of them and never imports Qt (a test checks this). The one `myraf` script points to `myrafcli:main`; `myraf gui` imports `myrafgui` only when run and calls `myrafgui.app:main`. Without the `gui` extra, `myraf gui` prints "install myraf[gui]" instead of an import traceback.
-- **`BaseForm`** holds the shared behaviour: settings load/save, getting files from the tree, running a job, and saving results. After a run in place, the tree's statistics and the open viewers are read again; files saved to a folder become a new group. A form cannot be closed while its job runs. Each form only builds its parameters and calls one `Fits`/`FitsArray` method. This removes the 14 copied settings methods and the per-form helpers.
+- **`BaseForm`** holds the shared behaviour (a form that can also only show something says so in `writes()`; it then asks nothing and "Save to" is off): settings load/save, getting files from the tree, running a job, and saving results. After a run in place, the tree's statistics and the open viewers are read again; files saved to a folder become a new group. A form cannot be closed while its job runs. Each form only builds its parameters and calls one `Fits`/`FitsArray` method. This removes the 14 copied settings methods and the per-form helpers.
 - **Background jobs:** every library call runs through `jobs.Worker` on a `QThreadPool`. Progress shows in the status bar and errors in a toast. The window stays responsive. Viewer updates stay on the main thread.
 - **Files in the new model:**
   - The tree still lists files on disk.
@@ -390,7 +390,11 @@ src/myrafgui/
 - **Hselect form:** the keywords of the file last clicked, with its values, are ticked from a searchable list and put in order (the list Group by uses); others can be typed. The choice stays when other files are clicked. Run shows `hselect`'s table as it is.
 - **Header values in result windows:** in a column with numbers and text, numbers sort before text, and a condition with a number (`value > 100`) compares with the numbers only.
 - **Changed files:** the main window tells its windows which files MYRaf changed (`files_changed`), so Hedit and Hselect read the header they show again.
-- **Header calculator form:** calls `_timing` through `Fits`/`FitsArray`; the time, HJD/BJD and airmass maths leaves the GUI.
+- **Header calculator form:** `myraf hcalc` with the same options; it calls `_timing` through `Fits`/`FitsArray`, so the time, HJD/BJD and airmass maths leaves the GUI.
+  - JD, HJD, BJD, airmass and altitude open in a result window and, unless "Write them to the headers" is unticked, are written to the headers (in the files, or in copies with "Save to"). The values of all files are computed first, so a file they cannot be computed for stops the run before any file has changed.
+  - Or a header time is moved by an amount into another keyword (`shift_time`).
+  - An empty field means the default it shows in grey. The lists offer fitting keywords of the file last clicked, and observatories (the user's at once; astropy's list, which may be downloaded, is read as a job); anything else can be typed, also an observatory as latitude, longitude and height. A note says when the file last clicked lacks the exposure keyword, as its exposure then counts as 0.
+  - An object name is looked up online once per process, not once per file.
 - **Logging:** `app.main` configures logging once, writing to the log file in the settings folder. `MainWindow` only uses a logger. Settings get a log level (default INFO for the log file), and later per-module levels.
 - **Smoke tests with `pytest-qt`:** start `MainWindow` offscreen, open each form, and run one job on `sample.fits`.
 
@@ -546,10 +550,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.108**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.109**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.109 | 2026-12-23 | Header calculator form described (issue #33): the options of `myraf hcalc`, values computed for all files before any is changed, keyword and observatory lists; a target's name is looked up once per process; forms that can also only show (`BaseForm.writes`). Phase 7c is complete. |
 | v0.0.108 | 2026-12-23 | Header and Hselect forms described (issue #32); phase 7c in two parts (#32, #33); keyword list shared with Group by (`keywords.py`); mixed header values sort and compare as numbers in result windows; windows showing headers read changed files again. |
 | v0.0.107 | 2026-12-23 | Picking described as built (issue #27): `picking.py` (marks and the rectangle) and `positions.py` (the form's list), first used by the Statistics form's pixel values; the viewer used last is picked on; what counts as a star for "Snap to star"; Detect and Load replace the list and can be undone; the rectangle moves when dragged inside. |
 | v0.0.106 | 2026-12-22 | Compare and Blink described (issue #26): Compare is one viewer with linked images (`compare.py`), A's limits for both unless "per image", A − B beside them; Blink switches between the frame shown and the next at its own speed; changing frames keeps the place and zoom; Ctrl+C copies the cursor's position. |
