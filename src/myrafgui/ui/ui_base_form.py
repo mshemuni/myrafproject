@@ -69,6 +69,11 @@ class Ui_BaseForm(object):
 
         self.runLayout.addWidget(self.summary)
 
+        self.defaultsButton = QPushButton(BaseForm)
+        self.defaultsButton.setObjectName(u"defaultsButton")
+
+        self.runLayout.addWidget(self.defaultsButton)
+
         self.runButton = QPushButton(BaseForm)
         self.runButton.setObjectName(u"runButton")
 
@@ -90,6 +95,10 @@ class Ui_BaseForm(object):
         self.folderLabel.setText(QCoreApplication.translate("BaseForm", u"Save to", None))
         self.folder.setPlaceholderText(QCoreApplication.translate("BaseForm", u"Empty: change the files themselves", None))
         self.browseButton.setText(QCoreApplication.translate("BaseForm", u"Browse\u2026", None))
+#if QT_CONFIG(tooltip)
+        self.defaultsButton.setToolTip(QCoreApplication.translate("BaseForm", u"Put every option back to its default", None))
+#endif // QT_CONFIG(tooltip)
+        self.defaultsButton.setText(QCoreApplication.translate("BaseForm", u"Defaults", None))
         self.runButton.setText(QCoreApplication.translate("BaseForm", u"Run", None))
         pass
     # retranslateUi

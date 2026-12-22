@@ -44,20 +44,27 @@ RESERVED_OBSERVATORY = "NEW"  # v3 GUI placeholder, kept in the file but never l
 
 DEFAULT_OBSERVATORIES: dict[str, dict[str, float]] = {RESERVED_OBSERVATORY: {"lat": 0, "lon": 0, "height": 0}}
 
-# v3's settings (same structure and keys), then v4's additions.
+# v3's settings (same structure and keys), then v4's additions. A default that differed from IRAF's or the
+# library's is now theirs; a file written by v3 keeps its own values.
 DEFAULT_SETTINGS: dict[str, Any] = {
     "ZMag": 25,
     "display": {"interval": 100},
     "operations": {
         "arithmetic": {"operation": 0, "default_value": 0},
         "combine": {
-            "combine": {"method": 0, "clipping": 0, "weight": "None"},
-            "zerocombine": {"method": 2, "clipping": 2, "weight": "None"},
-            "darkcombine": {"method": 2, "clipping": 2, "weight": "EXPTIME"},
-            "flatcombine": {"method": 2, "clipping": 2, "weight": "None"},
+            # IRAF's options. method: average, mean (the same), median, sum; clipping: none, sigclip, minmax and,
+            # new in v4, avsigclip; weight, what the images are scaled by: None, mode, median, mean or a keyword.
+            "combine": {"method": 0, "clipping": 0, "weight": "None", "nlow": 1, "nhigh": 1, "nkeep": 1,
+                        "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0},
+            "zerocombine": {"method": 0, "clipping": 2, "weight": "None", "nlow": 0, "nhigh": 1, "nkeep": 1,
+                            "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0},
+            "darkcombine": {"method": 0, "clipping": 2, "weight": "EXPTIME", "nlow": 0, "nhigh": 1, "nkeep": 1,
+                            "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0},
+            "flatcombine": {"method": 0, "clipping": 3, "weight": "mode", "nlow": 1, "nhigh": 1, "nkeep": 1,
+                            "lsigma": 3.0, "hsigma": 3.0, "blank": 1.0},
         },
         "transform": {"align": {"maximum_control_point": 50, "detection_sigma": 5.0, "minimum_area": 50}},
-        "ccdproc": {"exposure": "None", "force": False},
+        "ccdproc": {"exposure": "auto", "force": False},
         "photometry": {
             "kind": 0,
             "exposure": "None",
@@ -72,8 +79,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "edit": {
         "cosmic_clean": {
             "sigclip": 4.5, "sigfrac": 0.3, "objlim": 5.0, "gain": 1.0, "readnoise": 6.5, "satlevel": 65535.0,
-            "niter": 4, "sepmed": True, "cleantype": 0, "fsmode": 0, "psfmodel": 0, "psffwhm": 2.5, "psfsize": 7,
-            "psfbeta": 4.76, "gain_apply": True,
+            "niter": 4, "sepmed": True, "cleantype": 2, "fsmode": 0, "psfmodel": 0, "psffwhm": 2.5, "psfsize": 7,
+            "psfbeta": 4.765, "gain_apply": True,
         },
         "wcs": {"astrometry_apikey": "", "save": False},
     },
@@ -177,6 +184,10 @@ class Config:
         for part in self._key(key).split("."):
             node = node[part]
         return node
+
+    def default(self, key: str) -> Any:
+        """Return the default of one setting, whatever is stored."""
+        return copy.deepcopy(Fixer.flatten(DEFAULT_SETTINGS)[self._key(key)])
 
     def set(self, key: str, value: Any) -> Any:
         """Store one setting, converted to its default's type; return the stored value."""

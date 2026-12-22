@@ -306,3 +306,27 @@ def test_presets_use_known_options() -> None:
     for name, preset in _calibration.PRESETS.items():
         out = _calibration.combine(_ccds(10, 20, 30, 40, EXPTIME=[1.0, 1.0, 1.0, 1.0]), **preset)
         assert out.data.shape == (3, 4), name
+
+
+def test_cosmic_clean_refuses_what_loses_the_pixels(science: Fits) -> None:
+    before = science.data().copy()
+    with pytest.raises(ValueError, match="gain=0 must be above 0"):
+        science.cosmic_clean(gain=0)
+    with pytest.raises(ValueError, match="odd sides, not 6"):
+        science.cosmic_clean(fsmode="convolve", psfsize=6)
+    with pytest.raises(ValueError, match="odd sides, not 5 x 4"):
+        science.cosmic_clean(fsmode="convolve", psfk=np.ones((5, 4)))
+    assert np.array_equal(science.data(), before)
+
+
+def test_read_kernel(tmp_path: Path) -> None:
+    kernel = np.arange(9.0).reshape(3, 3)
+    np.save(tmp_path / "psf.npy", kernel)
+    np.savetxt(tmp_path / "psf.txt", kernel)
+    for name in ("psf.npy", "psf.txt"):
+        read = _calibration.read_kernel(tmp_path / name)
+        assert read.dtype == np.float32 and np.array_equal(read, kernel)
+    (tmp_path / "bad.txt").write_text("a star")
+    for name in ("bad.txt", "none.npy"):
+        with pytest.raises(ValueError, match=f"cannot read a PSF from .*{name}"):
+            _calibration.read_kernel(tmp_path / name)

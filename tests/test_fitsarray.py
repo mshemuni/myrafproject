@@ -366,9 +366,6 @@ def test_every_operation_reaches_the_images(monkeypatch: pytest.MonkeyPatch) -> 
     snapshot = calls[0][1][0]  # the reference is one of the images changed in place: a copy taken first
     assert isinstance(snapshot, Fits) and snapshot is not image and snapshot.label == image.label
     assert calls[2][1][0] is master and calls[10][2]["niter"] == 2
-    images.ccdproc(flat=image)  # a master among the images is copied first too
-    flat = calls[-1][1][2]
-    assert isinstance(flat, Fits) and flat is not image and flat.label == image.label
 
 
 # ----- Fits.hedit ----------------------------------------------------------------------
@@ -484,6 +481,52 @@ def test_checker_length_unique_and_keywords() -> None:
     Checker.editable_keyword("OBJECT", ("NAXIS",))
     with pytest.raises(ValueError, match="written by save"):
         Checker.editable_keyword("naxis", ("NAXIS",))
+
+
+def _frames(folder: Path, **headers: dict[str, object]) -> dict[str, Path]:
+    """Write one small image per name, its pixels ``value`` and its size ``size``; return the paths."""
+    paths = {}
+    for name, keys in headers.items():
+        size, value = int(str(keys.pop("size", 6))), float(str(keys.pop("value", 100)))
+        paths[name] = folder / f"{name}.fits"
+        fits.PrimaryHDU(np.full((size, 8), value, dtype=np.float32), fits.Header(keys)).writeto(paths[name])
+    return paths
+
+
+@pytest.mark.parametrize(("bad", "message"), [
+    ({"ZEROCOR": "done", "EXPTIME": 10}, "the image is already zero corrected"),
+    ({"size": 5, "EXPTIME": 10}, r"zero has shape \(6, 8\), expected \(5, 8\)"),
+    ({}, "header keyword 'EXPTIME' is missing"),
+])
+def test_ccdproc_checks_every_image_first(tmp_path: Path, bad: dict[str, object], message: str) -> None:
+    """One image that cannot be corrected: none of the others has changed."""
+    paths = _frames(tmp_path, good={"EXPTIME": 10}, bad=bad, zero={"value": 5}, dark={"value": 10, "EXPTIME": 20})
+    images = [paths["good"], paths["bad"]]
+    before = [path.read_bytes() for path in images]
+    zero, dark = Fits.from_path(paths["zero"]), Fits.from_path(paths["dark"])
+    with pytest.raises((ValueError, KeyError), match=f"bad.fits: {message}"):
+        FitsArray.from_paths(images).ccdproc(zero, dark, exposure="EXPTIME")
+    with pytest.raises((ValueError, KeyError), match="bad.fits"):
+        FitsArray.from_paths(images).ccdproc(zero, dark, exposure="EXPTIME", save_to=tmp_path / "out")
+    assert [path.read_bytes() for path in images] == before and not (tmp_path / "out").exists()
+
+
+def test_a_master_among_the_images(tmp_path: Path) -> None:
+    """In place it would be corrected with itself and lost; copies leave it as it is."""
+    paths = _frames(tmp_path, science={"value": 100}, zero={"value": 5})
+    images, zero = FitsArray.from_paths(paths.values()), Fits.from_path(paths["zero"])
+    for correct in (images.zero_correction, images.dark_correction, images.flat_correction, images.ccdproc):
+        with pytest.raises(ValueError, match=r"zero\.fits is one of the images: in place"):
+            correct(zero)
+    made = images.zero_correction(zero, save_to=tmp_path / "out")
+    assert [float(image.data()[0, 0]) for image in made] == [95.0, 0.0]
+    assert float(Fits.from_path(paths["zero"]).data()[0, 0]) == 5.0
+
+
+def test_a_dark_without_an_exposure_of_its_own(tmp_path: Path) -> None:
+    paths = _frames(tmp_path, science={"EXPTIME": 10}, dark={"value": 5, "EXPTIME": 0})
+    with pytest.raises(KeyError, match="the dark's EXPTIME is 0"):
+        FitsArray.from_paths([paths["science"]]).dark_correction(Fits.from_path(paths["dark"]))
 
 
 @pytest.mark.parametrize("workers", [1, 2])

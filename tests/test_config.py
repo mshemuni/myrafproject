@@ -220,3 +220,13 @@ def test_solve_field_reads_the_key_from_settings() -> None:
         with pytest.raises(RuntimeError):
             Fits.sample().solve_field(api_key="given")
     assert [call.args[1] for call in solve.call_args_list] == ["from-settings", "given"]
+
+
+def test_default_is_not_the_stored_value() -> None:
+    key = "operations.ccdproc.exposure"
+    config.set(key, "None")
+    assert config.get(key) == "None" and config.default(key) == "auto"
+    config.default("operations.photometry.apertures").append(3)
+    assert config.default("operations.photometry.apertures") == []  # a copy
+    with pytest.raises(ValueError, match="key"):
+        config.default("operations.nothing")

@@ -74,6 +74,16 @@
       </widget>
      </item>
      <item>
+      <widget class="QPushButton" name="defaultsButton">
+       <property name="toolTip">
+        <string>Put every option back to its default</string>
+       </property>
+       <property name="text">
+        <string>Defaults</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QPushButton" name="runButton">
        <property name="text">
         <string>Run</string>

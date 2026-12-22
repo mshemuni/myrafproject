@@ -13,7 +13,8 @@ Combining follows IRAF ``imcombine`` and its ``zerocombine``/``darkcombine``/
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import ccdproc
@@ -30,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 ZERO_KEY, DARK_KEY, FLAT_KEY = "ZEROCOR", "DARKCOR", "FLATCOR"
 EXPOSURE_KEYS = ("DARKTIME", "EXPTIME")
+
+Outline = tuple[Mapping[str, Any], tuple[int, ...]]  # an image's header and shape
 
 COMBINE_METHODS = ("average", "median", "sum")
 REJECTIONS = ("none", "minmax", "avsigclip", "sigclip")
@@ -76,30 +79,50 @@ def zero_correction(ccd: CCDData, zero: CCDData, zero_name: str, force: bool = F
     return _finish(result, ccd, ZERO_KEY, f"Zero level correction image is {zero_name}")
 
 
-def exposure_of(ccd: CCDData, key: str) -> float:
+def exposure_of(header: Mapping[str, Any], key: str) -> float:
     """Return the exposure time in header keyword ``key``."""
     try:
-        return float(ccd.meta[key])
+        return float(header[key])
     except (KeyError, TypeError, ValueError) as exc:
         raise HeaderKeyError(f"header keyword {key!r} is missing or not a number") from exc
 
 
-def dark_scale(ccd: CCDData, dark: CCDData, exposure: str | None) -> float:
+def _scale_key(header: Mapping[str, Any], dark: Mapping[str, Any], exposure: str | None) -> str | None:
+    """Return the keyword the dark is scaled by, or ``None`` when it is not."""
+    if exposure != "auto":
+        return exposure
+    return next((key for key in EXPOSURE_KEYS if key in header and key in dark), None)
+
+
+def dark_scale(header: Mapping[str, Any], dark: Mapping[str, Any], exposure: str | None) -> float:
     """Return the factor the dark is multiplied by before subtracting.
 
     ``exposure="auto"``: ``DARKTIME`` if both images have it, else ``EXPTIME``
     if both have it, else 1 (logged). A keyword name uses that keyword;
-    ``None`` means no scaling.
+    ``None`` means no scaling. ``header`` and ``dark`` are the headers.
     """
-    if exposure is None:
+    key = _scale_key(header, dark, exposure)
+    if key is None:
+        if exposure is not None:
+            logger.warning("no DARKTIME or EXPTIME in both images; the dark is not scaled")
         return 1.0
-    if exposure == "auto":
-        for key in EXPOSURE_KEYS:
-            if ccd.meta and dark.meta and key in ccd.meta and key in dark.meta:
-                return exposure_of(ccd, key) / exposure_of(dark, key)
-        logger.warning("no DARKTIME or EXPTIME in both images; the dark is not scaled")
-        return 1.0
-    return exposure_of(ccd, exposure) / exposure_of(dark, exposure)
+    of_dark = exposure_of(dark, key)
+    if not of_dark:
+        raise HeaderKeyError(f"the dark's {key} is 0, so it cannot be scaled")
+    return exposure_of(header, key) / of_dark
+
+
+def check_masters(image: Outline, masters: Mapping[str, Outline], exposure: str | None, force: bool) -> None:
+    """Raise what correcting ``image`` would raise, from the headers and shapes alone.
+
+    ``masters`` has the masters given, by name: ``zero``, ``dark`` and ``flat``.
+    """
+    header, shape = image
+    for what, (_, master_shape) in masters.items():
+        Checker.not_corrected(header, {"zero": ZERO_KEY, "dark": DARK_KEY, "flat": FLAT_KEY}[what], what, force)
+        Checker.shape(shape, master_shape, what)
+    if "dark" in masters and _scale_key(header, masters["dark"][0], exposure) is not None:
+        dark_scale(header, masters["dark"][0], exposure)
 
 
 def dark_correction(ccd: CCDData, dark: CCDData, dark_name: str, exposure: str | None = "auto",
@@ -107,7 +130,7 @@ def dark_correction(ccd: CCDData, dark: CCDData, dark_name: str, exposure: str |
     """Return ``ccd - dark × scale`` (see :func:`dark_scale`)."""
     Checker.not_corrected(ccd.meta, DARK_KEY, "dark", force)
     Checker.shape(ccd.shape, dark.shape, "dark")
-    scale = dark_scale(ccd, dark, exposure)
+    scale = dark_scale(ccd.meta, dark.meta, exposure)
     result = ccdproc.subtract_dark(_as_float(ccd), _as_float(dark), dark_exposure=1 * u.s,
                                    data_exposure=scale * u.s, scale=True)
     note = f"Dark current image is {dark_name}" + (f" scaled by {scale:g}" if scale != 1 else "")
@@ -129,8 +152,16 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
     """Return ``ccd`` cleaned with L.A.Cosmic (astroscrappy, through ccdproc).
 
     ``params`` go to ``ccdproc.cosmicray_lacosmic`` unchanged. The cosmic-ray
-    pixels are added to the mask.
+    pixels are added to the mask. A gain that is not above 0 and a PSF with an
+    even side are refused: the pixels would be lost, or moved by half a pixel.
     """
+    if not params.get("gain", 1.0) > 0:
+        raise ValueError(f"gain={params['gain']} must be above 0")
+    psfk = params.get("psfk")
+    if params.get("fsmode") == "convolve":
+        sides = (params.get("psfsize", 7),) if psfk is None else np.shape(psfk)
+        if len(sides) != (1 if psfk is None else 2) or any(side % 2 == 0 for side in sides):
+            raise ValueError(f"the PSF must be an image with odd sides, not {' x '.join(map(str, sides))}")
     result = ccdproc.cosmicray_lacosmic(_as_float(ccd), **params)
     header = fits.Header(ccd.meta) if ccd.meta else fits.Header()
     return CCDData(
@@ -138,6 +169,15 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
         wcs=ccd.wcs.deepcopy() if ccd.wcs is not None else None,
         mask=result.mask, uncertainty=result.uncertainty,
     )
+
+
+def read_kernel(path: str | Path) -> np.ndarray:
+    """Return the PSF kernel in ``path``: a ``.npy`` file, or a text file of numbers, one row a line."""
+    file = Path(path).expanduser()
+    try:
+        return np.asarray(np.load(file) if file.suffix.lower() == ".npy" else np.loadtxt(file), dtype=np.float32)
+    except (OSError, ValueError, EOFError) as exc:
+        raise ValueError(f"cannot read a PSF from {file}: {exc}") from exc
 
 
 # ----- combining -----------------------------------------------------------------
@@ -154,7 +194,7 @@ def scale_factors(ccds: Sequence[CCDData], scale: str, exposure: str = "EXPTIME"
     if scale == "none":
         return np.ones(len(ccds), dtype=np.float32)
     if scale == "exposure":
-        levels = [max(0.001, exposure_of(ccd, exposure)) for ccd in ccds]
+        levels = [max(0.001, exposure_of(ccd.meta, exposure)) for ccd in ccds]
     else:
         integer = _imcombine.is_short([ccd.data for ccd in ccds])
         levels = [float(_imcombine.statistic(ccd.data, scale, ccd.mask, integer)) for ccd in ccds]
