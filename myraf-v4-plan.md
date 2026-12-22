@@ -527,108 +527,108 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.101**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row below.
+The document is at **v0.0.101**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
-| v0.0.1 | 2026-12-09 | First draft: target layout, core design, phases, checks, open questions. |
-| v0.0.2 | 2026-12-09 | Added the CLI and GUI sections (current state and design). Updated the layout, phases 1, 6 and 7, and the checks. Added open questions 14–17; the release-number question is now 18. |
-| v0.0.3 | 2026-12-09 | Open question 17 decided: tables by default, JSON via `--format json`. |
-| v0.0.4 | 2026-12-09 | Open question 16 decided: every command in v4.0. Added full CLI parity with the library and the GUI (parity table and test), tab completion with `argcomplete`, `_timing.py` and the shared `config.py`. Updated the layout, GUI settings, phases 3 and 6, and the checks. |
-| v0.0.5 | 2026-12-09 | Open question 15 decided: PySide6; GTK considered and not chosen. Added the PySide6 port step to phase 7. |
-| v0.0.6 | 2026-12-09 | Open question 14 decided: install options `myraf`, `myraf[gui]`, `myraf[test]`, `myraf[docs]`. `im show` works without Qt and gets `--output`. `myraf` without the GUI extra prints an install hint. Updated phase 1 and the checks. |
-| v0.0.7 | 2026-12-09 | Open question 13 decided: Python 3.14+; sep and astroalign removed (photutils + aafitrans + scikit-image); photometry `backend` option dropped; pyqtdarktheme replaced by qt-themes. Added open questions 19–24. |
-| v0.0.8 | 2026-12-09 | Open question 24 decided: aafitrans copied into `myraflib/_vendor/` with its license (no longer a dependency). Added open question 25. |
-| v0.0.9 | 2026-12-09 | Open question 25 decided: the matching code is our own module `_matching.py` (was `_vendor/aafitrans.py`), kept in flake8, mypy and coverage, with its own tests. Updated the layout and phase 3. |
-| v0.0.10 | 2026-12-09 | Open question 20 decided: only the needed catalog columns, plus parallel `FitsArray` batches (`workers=`). Added open question 26. |
-| v0.0.11 | 2026-12-09 | Open question 21 decided: strict tolerances; IRAF reference outputs for background, statistics, combining and photometry; injected stars for detection. Updated phase 0 and the checks. |
-| v0.0.12 | 2026-12-09 | Open question 19 decided: photometry follows IRAF's `phot` (centering, annulus/dannulus sky, IRAF magnitudes and errors, IRAF parameter names). Updated the core design and the GUI photometry form. Added open question 27. |
-| v0.0.13 | 2026-12-09 | Open question 18 decided: version numbers `4.0.0.dev0` → `4.0.0`, release name "Arf" (Cahit Arf). Updated phase 1. |
-| v0.0.14 | 2026-12-09 | v3 is no longer a reference: phase 0 builds a reference set from IRAF, SExtractor, WCSTools and injected stars. Open question 12 decided. Added open questions 28 and 29. |
-| v0.0.15 | 2026-12-09 | Open question 11 decided: mocked network tests; API key order (command line/argument, settings, built-in default). Added open question 30. |
-| v0.0.16 | 2026-12-09 | Open question 10 decided: one logger per module, `--log-level` in the CLI, a log-level setting in the GUI, no `logger=` argument. |
-| v0.0.17 | 2026-12-09 | Open question 9 decided: photometry returns a `QTable` with fixed columns, units and settings in `meta`; star tracking against a reference frame with stable `id`s. Added open questions 31–35. |
-| v0.0.18 | 2026-12-09 | Open question 8 decided: unsaved images are labelled `memory_1`, `memory_2`, ... |
-| v0.0.19 | 2026-12-09 | Open question 7 decided: three packages, `myraflib`, `myrafcli`, `myrafgui`. Updated the layout, the CLI section, packaging and phase 6. |
-| v0.0.20 | 2026-12-09 | Open question 6 decided: `typing.Protocol` checked by mypy, shared with the CLI parity test. |
-| v0.0.21 | 2026-12-09 | Open question 5 decided: `save()` picks the smallest integer type for whole-number pixels and float32 otherwise; `dtype=` overrides. Notes v3's lossy `smallest_data_type` bug. |
-| v0.0.22 | 2026-12-09 | Open question 4 decided: pixels keep the file's type in memory; arithmetic, calibration and interpolation return float32. |
-| v0.0.23 | 2026-12-09 | Open question 3 decided: unit from `BUNIT` else ADU; WCS always kept and updated by every transform, tested with a pixel grid. Added open question 36. |
-| v0.0.24 | 2026-12-09 | Open question 2 decided: the core stores a `CCDData`. |
-| v0.0.25 | 2026-12-09 | Open question 1 decided: memory budget (half the available RAM), managed temporary files with manifest, `analyze`/`restore`/`clean` in Python, CLI (`im analyze`) and GUI (Analyze storage window), disk-space check. Added `temp.py` and `psutil`. Added open questions 37 and 38. |
-| v0.0.26 | 2026-12-09 | Crash leftovers are cleaned automatically at the next start; the `temp.auto_clean` setting (default on) turns this off to keep them for analyze/restore. |
-| v0.0.27 | 2026-12-09 | Open question 38 decided: the disk notice depends on how much MYRaf's leftovers use (low free space and ≥ 5% used by MYRaf) and shows free space before and after cleanup. |
-| v0.0.28 | 2026-12-09 | Added operation history: MYRaf `HISTORY` cards written at once (exact call + `#` version/time), `history(myraf_only=True)` on `Fits` and `FitsArray`, `im history`. Open question 37 decided (rerun from history). Added open questions 39 and 40. |
-| v0.0.29 | 2026-12-09 | Open question 39 decided: no file checksums in history. |
-| v0.0.30 | 2026-12-09 | Open question 36 decided: full, exact SIP support in every transform (coefficients recomputed algebraically), covered by the pixel-grid test. |
-| v0.0.31 | 2026-12-09 | Open question 35 decided: tracking fallback chain for unmatched frames (star match, WCS, unmatched measurement with empty `id`, skip). |
-| v0.0.32 | 2026-12-09 | Open question 33 decided: `fwhm_gauss`, `fwhm_moment`, `fwhm_radial` columns; header-key columns get the `_hea` suffix. Added open question 41. |
-| v0.0.33 | 2026-12-09 | Open question 32 decided: IRAF error-code columns `cier`, `sier`, `pier`; `flag` only for MYRaf tracking states. |
-| v0.0.34 | 2026-12-09 | Open question 31 decided: `datetime` is an astropy `Time` at mid-exposure. |
-| v0.0.35 | 2026-12-09 | Open question 30 decided: astrometry.net key required (built-in key removed); solving uploads a source list, falls back to a compressed image, and downloads only the WCS. Added open questions 42 and 43. |
-| v0.0.36 | 2026-12-09 | Open question 29 decided: cosmic-ray cleaning trusted to astroscrappy/ccdproc; tests mock it and check MYRaf's wiring. |
-| v0.0.37 | 2026-12-09 | Open question 28 decided: `match_iraf` option (default False = scipy/scikit-image; True = IRAF-identical interpolants and boundaries in `_interp.py`). Added open question 44. |
-| v0.0.38 | 2026-12-09 | Open question 27 decided: photometry uses IRAF's defaults (`calgorithm` changes to `none`), verified in phase 0. |
-| v0.0.39 | 2026-12-09 | Open question 26 decided: process pool with half the CPUs by default, no shared memory, segmented (JDM-style) progress bar. |
-| v0.0.40 | 2026-12-09 | Open question 23 decided: background box 64, filter 3 (SExtractor defaults; IRAF has none), exposed as parameters. |
-| v0.0.41 | 2026-12-09 | Open question 22 decided for now: `extract()` returns photutils `SourceCatalog` default columns as a `QTable`. |
-| v0.0.42 | 2026-12-09 | Open question 44 decided: `sinc`, `lsinc`, `drizzle` optimised (numpy row blocks), with a timing check in phase 3. |
-| v0.0.43 | 2026-12-09 | Open question 43 decided: fallback plate-solve uploads use bzip2 (smallest format astrometry.net accepts). |
-| v0.0.44 | 2026-12-09 | Open question 42 decided: list-only plate solving needs at least 10 clean sources. |
-| v0.0.45 | 2026-12-09 | Open question 41 decided: the Gaussian FWHM fit is optional, off by default; its column is masked when off. |
-| v0.0.46 | 2026-12-09 | Open question 40 decided: history is shown only, no `replay`; restore's internal rerun stays. |
-| v0.0.47 | 2026-12-09 | Open question 34 decided: master star list is the user's stars, or else the clean sources on the reference frame; no later additions. All open questions are now decided. |
-| v0.0.48 | 2026-12-09 | Open question 45 decided: input formats (FITS/FIT, compressed, extensions, videos, cubes, generated headers, video frame times). Added open questions 46–50. |
-| v0.0.49 | 2026-12-09 | Open question 46 decided: masks and uncertainties are saved as `MASK`/`UNCERT` extensions and read back. |
-| v0.0.50 | 2026-12-09 | Open question 47 decided: CI on Linux, Windows and macOS. |
-| v0.0.51 | 2026-12-09 | Open question 48 decided: reference tools run once on the maintainer's Linux machine, with versions and commands recorded. |
-| v0.0.52 | 2026-12-09 | Open question 49 decided: v3 is discontinued. |
-| v0.0.53 | 2026-12-09 | Open question 50 decided: coverage minimums 90% (library, CLI) and 70% (GUI), enforced in CI. All open questions decided. |
-| v0.0.54 | 2026-12-09 | Added and decided questions 51–55: IRAF defaults everywhere, saturation fallback, MYRaf-managed worker processes (no user guard), cancelling, PyPI releases from GitHub Actions. Added the "no setup work for users" principle. |
-| v0.0.55 | 2026-12-09 | Restart: v4 begins from an empty tree on the fork `mshemuni/myrafproject`, branch `v4-redesign` (only `LICENSE` and `sample.fits` kept). Phase 1 writes all config fresh; phase 5 dropped; phase 7 builds the GUI fresh; phase 8 writes docs fresh. Questions 56 (dropped) and 57 (decided) added; open question 58 added. |
-| v0.0.56 | 2026-12-09 | Open question 58 decided: GUI forms are Qt Designer `.ui` files compiled with `pyside6-uic`. |
-| v0.0.57 | 2026-12-09 | macOS removed from CI for now (slow runner queues). Added open question 59. |
-| v0.0.58 | 2026-12-09 | `_validate.py` renamed `utils.py`, with two classes of static methods: `Checker` (only checks, raises on failure) and `Fixer` (returns a fixed value). |
-| v0.0.59 | 2026-12-09 | Added open questions 60 (lookup-table distortions in transforms) and 61 (IRAF `reflect` boundary and `blkavg` edge blocks, to confirm in Phase 0). |
-| v0.0.60 | 2026-12-09 | Added open question 62 (IRAF `avsigclip`, `mode` scaling and combine presets, to confirm in Phase 0). |
-| v0.0.61 | 2026-12-09 | Added open question 63 (`extract()` speed at SExtractor's defaults). |
-| v0.0.62 | 2026-12-09 | Added open questions 64 (longitude sign in headers), 65 (effective airmass) and 66 (header keys for timing). |
-| v0.0.63 | 2026-12-09 | `align`: `method="wcs"` looks up every pixel through RA/Dec with MYRaf's own resampler instead of reproject (not a dependency; keeps `interpolant`, `boundary`, masks and uncertainties the same as `shift`/`rotate`); `method="stars"` uses the same resampler instead of a scikit-image warp. |
-| v0.0.64 | 2026-12-09 | `match_iraf=True` for `align`: IRAF `geotran` interpolation on MYRaf's own transformation (stars or WCS). |
-| v0.0.65 | 2026-12-09 | Open question 60 decided: lookup-table distortions (`CPDIS`/`D2IM`) read and saved with the file and carried exactly through crop, shift and bin; rotate refuses. Files with them no longer lose their WCS on load. |
-| v0.0.66 | 2026-12-09 | Open question 62 decided: IRAF combine ported exactly (`_imcombine.py`): mean-normalised scaling with sampled statistics, IRAF `mode`, `avsigclip`, `nkeep`, `blank`; flat preset now `avsigclip` + `mode`; output `EXPTIME`/`DARKTIME` are the mean exposures. |
-| v0.0.67 | 2026-12-09 | Open question 63 decided: keep SExtractor's defaults for `extract()`; re-measured ~0.85 s on `sample.fits` with photutils 3.1.1. |
-| v0.0.68 | 2026-12-09 | Open question 64 decided: header longitudes east-positive by default, `west_longitude=True` reads `SITELONG`/`LONG-OBS` west-positive; `OBSGEO-L` always east-positive. |
-| v0.0.69 | 2026-12-09 | Open question 65 decided: airmass as IRAF `setairmass` by default (effective 1:4:1, scale height 750), with `airmass=` and `scale=` switches (`scale=None` for sec z). |
-| v0.0.70 | 2026-12-09 | Open question 66 decided: timing keys stay v3's `MY_*` names; `set_timing(iraf_keys=True)` writes IRAF's `JD`/`HJD`/`AIRMASS`, replacing existing values. |
-| v0.0.71 | 2026-12-09 | Pixel origin specified (issue #10, question 67): 0-based everywhere; CLI `--one-based` flag; golden tests convert 1-based tools' positions; migration page states it. |
-| v0.0.72 | 2026-12-09 | History entries summarised and capped at 8 cards (issue #11, question 68); exact arguments for restore kept by the temporary session in a binary file (question 37 updated). |
-| v0.0.73 | 2026-12-09 | Restore reopens finished frames only (issue #12, question 69); no rerun and no arguments file. Questions 37, 40 and 68 updated; Core design, CLI and GUI say so. |
-| v0.0.74 | 2026-12-09 | One table type (issue #13, question 70): every result is a `QTable`, `header()` and `imstat()` included; pandas dropped from the dependencies; migration page notes it. |
-| v0.0.75 | 2026-12-09 | How frames reach workers (issue #14, question 71): one `FitsArray` chunk per worker; file frames as paths, in-memory frames with their data and header (counted twice in the budget); `workers=1` runs in process. |
-| v0.0.76 | 2026-12-09 | Frozen apps out of scope for 4.0 (issue #15, question 72); safety net: a frozen MYRaf runs batches in process with a log line instead of starting workers. |
-| v0.0.77 | 2026-12-09 | `readnoise` documented as recorded only, not in the photometry error, as in IRAF `phot` for stars (issue #16, question 73); error formula's square root added. |
-| v0.0.78 | 2026-12-09 | Phase 4 split into five steps, one commit each: 4a Protocol, in-memory FitsArray and `hedit` (missing from phase 3), 4b temporary files and memory budget, 4c worker processes, 4d video and cube readers, 4e star tracking. `hedit` and FitsArray results, indexing, `hselect`/`group_by` and output names described; `merge` in place, `append` returns a new array; `FitsArray.value` returns a table; `FitsArray.history` uses the `image` column. |
-| v0.0.79 | 2026-12-09 | Phase 4b details: `save_to` on every image-making `FitsArray` method, images read for one operation dropped afterwards, `restore(session, batch=None)`, `temp.analyze()` columns, leftover detection by process start time, when `auto_clean` runs. |
-| v0.0.80 | 2026-12-09 | Phase 4c details: under budget, workers send image results back as pixels (paths only with `save_to` or over budget); workers kept for the session, one-image batches in process; which methods run in workers; errors and Ctrl+C stop every worker; a cancelled session is kept at exit when `temp.auto_clean` is off. |
-| v0.0.81 | 2026-12-10 | Phase 4d details: `from_video(path, start_time=None)` and `from_cube(path, hdu=None)`, the MP4/QuickTime creation date, frame names, `Fits.from_path` refusing cubes, both readers spilling over budget. |
-| v0.0.82 | 2026-12-10 | Phase 4e details: tracking API (`reference` as a position or a `Fits`, `calgorithm` default per mode), what "centring finds the star" means, `meta["tracking"]`, skipped frames; aligned frames get no special case. |
-| v0.0.83 | 2026-12-10 | Header tables in one long shape, question 74: `header()` and `hselect(keys)` return `image, key, value, comment` on `Fits` and `FitsArray` (`Fits.hselect` added), missing keywords masked; `group_by` returns `dict[tuple, FitsArray]`; the CLI prints them as they are. |
-| v0.0.84 | 2026-12-10 | One command, question 75: `myraf` is the CLI (`im` dropped), `myraf gui` opens the GUI; scripts, CLI section, parity table, completion, Verification and the GUI layout updated. |
-| v0.0.85 | 2026-12-10 | `hedit` edits in place without `save_to` (question 76), in Python and the CLI; images only in memory change their own header; CLI errors name options (`--overwrite`), not Python arguments. |
-| v0.0.86 | 2026-12-10 | Open question 77 (issue #18): in place unless `save_to` is given, for every operation. |
-| v0.0.87 | 2026-12-10 | Header reads (`header`, `hselect`, `history`, `group_by`, `pure_header`) read only the header when the pixels are not in memory, and run in workers like every other batch; methods that must stay in this process log why at INFO. |
-| v0.0.88 | 2026-12-10 | Question 77 decided: in place unless `save_to` is given, for every method that changes headers or pixels (Fits, FitsArray, workers, CLI, GUI); operators stay new images in memory; `combine` needs `save_to`. |
-| v0.0.89 | 2026-12-10 | Timing keys use one `MY-` prefix: `MY-JD`, `MY-HJD`, `MY-BJD`, `MY-ARMSS` (with `MY-DATE`); question 66 updated. `myraf hcalc timing` names its table's columns exactly as the header keys it writes (`MY-*`, or IRAF's with `--iraf-keys`), plus `altitude`. |
-| v0.0.90 | 2026-12-10 | `shift(x_shift=0.0, y_shift=0.0)`: either direction may be left out; `myraf shift` takes `--dx`/`--dy` (default 0, negative values such as `--dx -200` work) and refuses a shift with neither. |
-| v0.0.91 | 2026-12-10 | `FitsArray.align(reference=0)`: the reference is a position in the array (default the first image) or any `Fits`; when it is one of the images changed in place, all are aligned onto a copy taken before the batch. `myraf align --reference N|FILE` (default 0). |
-| v0.0.92 | 2026-12-10 | GUI image view controls: wheel zooms at the cursor, Ctrl+left or middle drag pans, Shift+wheel rotates (not Ctrl+wheel), right drag sets contrast; 90° rotate, flips, fit and reset in the viewer toolbar; view-only, linked in Compare and Play. |
-| v0.0.93 | 2026-12-10 | GUI image view: Shift is the one modifier for moving the view: Shift+left drag or wheel-press drag pans, Shift+wheel rotates (either wheel axis, for macOS); plain clicks add or remove picks; Ctrl not used. |
-| v0.0.94 | 2026-12-10 | GUI picking: a mode a form turns on; double-click adds a mark, click selects (multi-select by clicking more), Delete removes, drag moves selected marks, Ctrl+Z undoes; the form's list mirrors the marks (edit, Detect, Load/Save). Plain drag pans (Shift+drag dropped); Shift+wheel still rotates. |
-| v0.0.95 | 2026-12-10 | GUI context menus: at most two levels, all flat for now; every item also in the menu bar, a form or a key; no operations in context menus. Menus for the viewer (picking and not), file table, result table and MDI area. Right click opens the menu, right drag sets contrast. |
-| v0.0.96 | 2026-12-10 | GUI layout: tool panel, file table (keyword columns, Group by, filter, unsaved group), MDI area with Tile/Cascade/Tabs, menu bar, Ctrl+K palette, status bar; viewer modes Single, Play, Compare; `viewer.py` and `results.py` added, `display.py` dropped. Added open questions 78–81 (progress and Cancel hook, missing forms, generated `Ui_*` modules, phase 7 steps). |
-| v0.0.97 | 2026-12-10 | Open question 81 decided: phase 7 in six steps, one commit each (7a skeleton, 7b files and viewing, 7c header forms, 7d processing forms, 7e measurement forms, 7f tools). |
-| v0.0.98 | 2026-12-10 | Open question 80 decided: generated `Ui_*` modules are committed; a test regenerates them with `pyside6-uic` and fails on any difference. |
-| v0.0.99 | 2026-12-10 | Open question 79 decided: Detection, Astrometry and Import forms, tracking fields in Photometry; Detection's background opens as an unsaved image, its stars show as marks and can be sent to Photometry; parity table names the forms. |
-| v0.0.100 | 2026-12-10 | Open question 78 decided: `progress` accepts a reporter object (`start`, `advance`, `close`); `FitsArray(cancel=...)` takes an event that stops the batch as Ctrl+C does and raises `errors.Cancelled`. Done in `myraflib` before phase 7a. |
 | v0.0.101 | 2026-12-10 | File tree replaces the file table: Import files makes a group; groups renamed, merged, and split by Group by (the original goes); each file has its `imstat` rows under it; import is one job behind a modal, cancelable dialog that keeps what was imported. Phase 7a narrowed to the bare window (MDI area, file tree, Import files); the tool panel, other menus, Ctrl+K, status bar progress and `BaseForm` move to 7b. |
+| v0.0.100 | 2026-12-10 | Open question 78 decided: `progress` accepts a reporter object (`start`, `advance`, `close`); `FitsArray(cancel=...)` takes an event that stops the batch as Ctrl+C does and raises `errors.Cancelled`. Done in `myraflib` before phase 7a. |
+| v0.0.99 | 2026-12-10 | Open question 79 decided: Detection, Astrometry and Import forms, tracking fields in Photometry; Detection's background opens as an unsaved image, its stars show as marks and can be sent to Photometry; parity table names the forms. |
+| v0.0.98 | 2026-12-10 | Open question 80 decided: generated `Ui_*` modules are committed; a test regenerates them with `pyside6-uic` and fails on any difference. |
+| v0.0.97 | 2026-12-10 | Open question 81 decided: phase 7 in six steps, one commit each (7a skeleton, 7b files and viewing, 7c header forms, 7d processing forms, 7e measurement forms, 7f tools). |
+| v0.0.96 | 2026-12-10 | GUI layout: tool panel, file table (keyword columns, Group by, filter, unsaved group), MDI area with Tile/Cascade/Tabs, menu bar, Ctrl+K palette, status bar; viewer modes Single, Play, Compare; `viewer.py` and `results.py` added, `display.py` dropped. Added open questions 78–81 (progress and Cancel hook, missing forms, generated `Ui_*` modules, phase 7 steps). |
+| v0.0.95 | 2026-12-10 | GUI context menus: at most two levels, all flat for now; every item also in the menu bar, a form or a key; no operations in context menus. Menus for the viewer (picking and not), file table, result table and MDI area. Right click opens the menu, right drag sets contrast. |
+| v0.0.94 | 2026-12-10 | GUI picking: a mode a form turns on; double-click adds a mark, click selects (multi-select by clicking more), Delete removes, drag moves selected marks, Ctrl+Z undoes; the form's list mirrors the marks (edit, Detect, Load/Save). Plain drag pans (Shift+drag dropped); Shift+wheel still rotates. |
+| v0.0.93 | 2026-12-10 | GUI image view: Shift is the one modifier for moving the view: Shift+left drag or wheel-press drag pans, Shift+wheel rotates (either wheel axis, for macOS); plain clicks add or remove picks; Ctrl not used. |
+| v0.0.92 | 2026-12-10 | GUI image view controls: wheel zooms at the cursor, Ctrl+left or middle drag pans, Shift+wheel rotates (not Ctrl+wheel), right drag sets contrast; 90° rotate, flips, fit and reset in the viewer toolbar; view-only, linked in Compare and Play. |
+| v0.0.91 | 2026-12-10 | `FitsArray.align(reference=0)`: the reference is a position in the array (default the first image) or any `Fits`; when it is one of the images changed in place, all are aligned onto a copy taken before the batch. `myraf align --reference N|FILE` (default 0). |
+| v0.0.90 | 2026-12-10 | `shift(x_shift=0.0, y_shift=0.0)`: either direction may be left out; `myraf shift` takes `--dx`/`--dy` (default 0, negative values such as `--dx -200` work) and refuses a shift with neither. |
+| v0.0.89 | 2026-12-10 | Timing keys use one `MY-` prefix: `MY-JD`, `MY-HJD`, `MY-BJD`, `MY-ARMSS` (with `MY-DATE`); question 66 updated. `myraf hcalc timing` names its table's columns exactly as the header keys it writes (`MY-*`, or IRAF's with `--iraf-keys`), plus `altitude`. |
+| v0.0.88 | 2026-12-10 | Question 77 decided: in place unless `save_to` is given, for every method that changes headers or pixels (Fits, FitsArray, workers, CLI, GUI); operators stay new images in memory; `combine` needs `save_to`. |
+| v0.0.87 | 2026-12-10 | Header reads (`header`, `hselect`, `history`, `group_by`, `pure_header`) read only the header when the pixels are not in memory, and run in workers like every other batch; methods that must stay in this process log why at INFO. |
+| v0.0.86 | 2026-12-10 | Open question 77 (issue #18): in place unless `save_to` is given, for every operation. |
+| v0.0.85 | 2026-12-10 | `hedit` edits in place without `save_to` (question 76), in Python and the CLI; images only in memory change their own header; CLI errors name options (`--overwrite`), not Python arguments. |
+| v0.0.84 | 2026-12-10 | One command, question 75: `myraf` is the CLI (`im` dropped), `myraf gui` opens the GUI; scripts, CLI section, parity table, completion, Verification and the GUI layout updated. |
+| v0.0.83 | 2026-12-10 | Header tables in one long shape, question 74: `header()` and `hselect(keys)` return `image, key, value, comment` on `Fits` and `FitsArray` (`Fits.hselect` added), missing keywords masked; `group_by` returns `dict[tuple, FitsArray]`; the CLI prints them as they are. |
+| v0.0.82 | 2026-12-10 | Phase 4e details: tracking API (`reference` as a position or a `Fits`, `calgorithm` default per mode), what "centring finds the star" means, `meta["tracking"]`, skipped frames; aligned frames get no special case. |
+| v0.0.81 | 2026-12-10 | Phase 4d details: `from_video(path, start_time=None)` and `from_cube(path, hdu=None)`, the MP4/QuickTime creation date, frame names, `Fits.from_path` refusing cubes, both readers spilling over budget. |
+| v0.0.80 | 2026-12-09 | Phase 4c details: under budget, workers send image results back as pixels (paths only with `save_to` or over budget); workers kept for the session, one-image batches in process; which methods run in workers; errors and Ctrl+C stop every worker; a cancelled session is kept at exit when `temp.auto_clean` is off. |
+| v0.0.79 | 2026-12-09 | Phase 4b details: `save_to` on every image-making `FitsArray` method, images read for one operation dropped afterwards, `restore(session, batch=None)`, `temp.analyze()` columns, leftover detection by process start time, when `auto_clean` runs. |
+| v0.0.78 | 2026-12-09 | Phase 4 split into five steps, one commit each: 4a Protocol, in-memory FitsArray and `hedit` (missing from phase 3), 4b temporary files and memory budget, 4c worker processes, 4d video and cube readers, 4e star tracking. `hedit` and FitsArray results, indexing, `hselect`/`group_by` and output names described; `merge` in place, `append` returns a new array; `FitsArray.value` returns a table; `FitsArray.history` uses the `image` column. |
+| v0.0.77 | 2026-12-09 | `readnoise` documented as recorded only, not in the photometry error, as in IRAF `phot` for stars (issue #16, question 73); error formula's square root added. |
+| v0.0.76 | 2026-12-09 | Frozen apps out of scope for 4.0 (issue #15, question 72); safety net: a frozen MYRaf runs batches in process with a log line instead of starting workers. |
+| v0.0.75 | 2026-12-09 | How frames reach workers (issue #14, question 71): one `FitsArray` chunk per worker; file frames as paths, in-memory frames with their data and header (counted twice in the budget); `workers=1` runs in process. |
+| v0.0.74 | 2026-12-09 | One table type (issue #13, question 70): every result is a `QTable`, `header()` and `imstat()` included; pandas dropped from the dependencies; migration page notes it. |
+| v0.0.73 | 2026-12-09 | Restore reopens finished frames only (issue #12, question 69); no rerun and no arguments file. Questions 37, 40 and 68 updated; Core design, CLI and GUI say so. |
+| v0.0.72 | 2026-12-09 | History entries summarised and capped at 8 cards (issue #11, question 68); exact arguments for restore kept by the temporary session in a binary file (question 37 updated). |
+| v0.0.71 | 2026-12-09 | Pixel origin specified (issue #10, question 67): 0-based everywhere; CLI `--one-based` flag; golden tests convert 1-based tools' positions; migration page states it. |
+| v0.0.70 | 2026-12-09 | Open question 66 decided: timing keys stay v3's `MY_*` names; `set_timing(iraf_keys=True)` writes IRAF's `JD`/`HJD`/`AIRMASS`, replacing existing values. |
+| v0.0.69 | 2026-12-09 | Open question 65 decided: airmass as IRAF `setairmass` by default (effective 1:4:1, scale height 750), with `airmass=` and `scale=` switches (`scale=None` for sec z). |
+| v0.0.68 | 2026-12-09 | Open question 64 decided: header longitudes east-positive by default, `west_longitude=True` reads `SITELONG`/`LONG-OBS` west-positive; `OBSGEO-L` always east-positive. |
+| v0.0.67 | 2026-12-09 | Open question 63 decided: keep SExtractor's defaults for `extract()`; re-measured ~0.85 s on `sample.fits` with photutils 3.1.1. |
+| v0.0.66 | 2026-12-09 | Open question 62 decided: IRAF combine ported exactly (`_imcombine.py`): mean-normalised scaling with sampled statistics, IRAF `mode`, `avsigclip`, `nkeep`, `blank`; flat preset now `avsigclip` + `mode`; output `EXPTIME`/`DARKTIME` are the mean exposures. |
+| v0.0.65 | 2026-12-09 | Open question 60 decided: lookup-table distortions (`CPDIS`/`D2IM`) read and saved with the file and carried exactly through crop, shift and bin; rotate refuses. Files with them no longer lose their WCS on load. |
+| v0.0.64 | 2026-12-09 | `match_iraf=True` for `align`: IRAF `geotran` interpolation on MYRaf's own transformation (stars or WCS). |
+| v0.0.63 | 2026-12-09 | `align`: `method="wcs"` looks up every pixel through RA/Dec with MYRaf's own resampler instead of reproject (not a dependency; keeps `interpolant`, `boundary`, masks and uncertainties the same as `shift`/`rotate`); `method="stars"` uses the same resampler instead of a scikit-image warp. |
+| v0.0.62 | 2026-12-09 | Added open questions 64 (longitude sign in headers), 65 (effective airmass) and 66 (header keys for timing). |
+| v0.0.61 | 2026-12-09 | Added open question 63 (`extract()` speed at SExtractor's defaults). |
+| v0.0.60 | 2026-12-09 | Added open question 62 (IRAF `avsigclip`, `mode` scaling and combine presets, to confirm in Phase 0). |
+| v0.0.59 | 2026-12-09 | Added open questions 60 (lookup-table distortions in transforms) and 61 (IRAF `reflect` boundary and `blkavg` edge blocks, to confirm in Phase 0). |
+| v0.0.58 | 2026-12-09 | `_validate.py` renamed `utils.py`, with two classes of static methods: `Checker` (only checks, raises on failure) and `Fixer` (returns a fixed value). |
+| v0.0.57 | 2026-12-09 | macOS removed from CI for now (slow runner queues). Added open question 59. |
+| v0.0.56 | 2026-12-09 | Open question 58 decided: GUI forms are Qt Designer `.ui` files compiled with `pyside6-uic`. |
+| v0.0.55 | 2026-12-09 | Restart: v4 begins from an empty tree on the fork `mshemuni/myrafproject`, branch `v4-redesign` (only `LICENSE` and `sample.fits` kept). Phase 1 writes all config fresh; phase 5 dropped; phase 7 builds the GUI fresh; phase 8 writes docs fresh. Questions 56 (dropped) and 57 (decided) added; open question 58 added. |
+| v0.0.54 | 2026-12-09 | Added and decided questions 51–55: IRAF defaults everywhere, saturation fallback, MYRaf-managed worker processes (no user guard), cancelling, PyPI releases from GitHub Actions. Added the "no setup work for users" principle. |
+| v0.0.53 | 2026-12-09 | Open question 50 decided: coverage minimums 90% (library, CLI) and 70% (GUI), enforced in CI. All open questions decided. |
+| v0.0.52 | 2026-12-09 | Open question 49 decided: v3 is discontinued. |
+| v0.0.51 | 2026-12-09 | Open question 48 decided: reference tools run once on the maintainer's Linux machine, with versions and commands recorded. |
+| v0.0.50 | 2026-12-09 | Open question 47 decided: CI on Linux, Windows and macOS. |
+| v0.0.49 | 2026-12-09 | Open question 46 decided: masks and uncertainties are saved as `MASK`/`UNCERT` extensions and read back. |
+| v0.0.48 | 2026-12-09 | Open question 45 decided: input formats (FITS/FIT, compressed, extensions, videos, cubes, generated headers, video frame times). Added open questions 46–50. |
+| v0.0.47 | 2026-12-09 | Open question 34 decided: master star list is the user's stars, or else the clean sources on the reference frame; no later additions. All open questions are now decided. |
+| v0.0.46 | 2026-12-09 | Open question 40 decided: history is shown only, no `replay`; restore's internal rerun stays. |
+| v0.0.45 | 2026-12-09 | Open question 41 decided: the Gaussian FWHM fit is optional, off by default; its column is masked when off. |
+| v0.0.44 | 2026-12-09 | Open question 42 decided: list-only plate solving needs at least 10 clean sources. |
+| v0.0.43 | 2026-12-09 | Open question 43 decided: fallback plate-solve uploads use bzip2 (smallest format astrometry.net accepts). |
+| v0.0.42 | 2026-12-09 | Open question 44 decided: `sinc`, `lsinc`, `drizzle` optimised (numpy row blocks), with a timing check in phase 3. |
+| v0.0.41 | 2026-12-09 | Open question 22 decided for now: `extract()` returns photutils `SourceCatalog` default columns as a `QTable`. |
+| v0.0.40 | 2026-12-09 | Open question 23 decided: background box 64, filter 3 (SExtractor defaults; IRAF has none), exposed as parameters. |
+| v0.0.39 | 2026-12-09 | Open question 26 decided: process pool with half the CPUs by default, no shared memory, segmented (JDM-style) progress bar. |
+| v0.0.38 | 2026-12-09 | Open question 27 decided: photometry uses IRAF's defaults (`calgorithm` changes to `none`), verified in phase 0. |
+| v0.0.37 | 2026-12-09 | Open question 28 decided: `match_iraf` option (default False = scipy/scikit-image; True = IRAF-identical interpolants and boundaries in `_interp.py`). Added open question 44. |
+| v0.0.36 | 2026-12-09 | Open question 29 decided: cosmic-ray cleaning trusted to astroscrappy/ccdproc; tests mock it and check MYRaf's wiring. |
+| v0.0.35 | 2026-12-09 | Open question 30 decided: astrometry.net key required (built-in key removed); solving uploads a source list, falls back to a compressed image, and downloads only the WCS. Added open questions 42 and 43. |
+| v0.0.34 | 2026-12-09 | Open question 31 decided: `datetime` is an astropy `Time` at mid-exposure. |
+| v0.0.33 | 2026-12-09 | Open question 32 decided: IRAF error-code columns `cier`, `sier`, `pier`; `flag` only for MYRaf tracking states. |
+| v0.0.32 | 2026-12-09 | Open question 33 decided: `fwhm_gauss`, `fwhm_moment`, `fwhm_radial` columns; header-key columns get the `_hea` suffix. Added open question 41. |
+| v0.0.31 | 2026-12-09 | Open question 35 decided: tracking fallback chain for unmatched frames (star match, WCS, unmatched measurement with empty `id`, skip). |
+| v0.0.30 | 2026-12-09 | Open question 36 decided: full, exact SIP support in every transform (coefficients recomputed algebraically), covered by the pixel-grid test. |
+| v0.0.29 | 2026-12-09 | Open question 39 decided: no file checksums in history. |
+| v0.0.28 | 2026-12-09 | Added operation history: MYRaf `HISTORY` cards written at once (exact call + `#` version/time), `history(myraf_only=True)` on `Fits` and `FitsArray`, `im history`. Open question 37 decided (rerun from history). Added open questions 39 and 40. |
+| v0.0.27 | 2026-12-09 | Open question 38 decided: the disk notice depends on how much MYRaf's leftovers use (low free space and ≥ 5% used by MYRaf) and shows free space before and after cleanup. |
+| v0.0.26 | 2026-12-09 | Crash leftovers are cleaned automatically at the next start; the `temp.auto_clean` setting (default on) turns this off to keep them for analyze/restore. |
+| v0.0.25 | 2026-12-09 | Open question 1 decided: memory budget (half the available RAM), managed temporary files with manifest, `analyze`/`restore`/`clean` in Python, CLI (`im analyze`) and GUI (Analyze storage window), disk-space check. Added `temp.py` and `psutil`. Added open questions 37 and 38. |
+| v0.0.24 | 2026-12-09 | Open question 2 decided: the core stores a `CCDData`. |
+| v0.0.23 | 2026-12-09 | Open question 3 decided: unit from `BUNIT` else ADU; WCS always kept and updated by every transform, tested with a pixel grid. Added open question 36. |
+| v0.0.22 | 2026-12-09 | Open question 4 decided: pixels keep the file's type in memory; arithmetic, calibration and interpolation return float32. |
+| v0.0.21 | 2026-12-09 | Open question 5 decided: `save()` picks the smallest integer type for whole-number pixels and float32 otherwise; `dtype=` overrides. Notes v3's lossy `smallest_data_type` bug. |
+| v0.0.20 | 2026-12-09 | Open question 6 decided: `typing.Protocol` checked by mypy, shared with the CLI parity test. |
+| v0.0.19 | 2026-12-09 | Open question 7 decided: three packages, `myraflib`, `myrafcli`, `myrafgui`. Updated the layout, the CLI section, packaging and phase 6. |
+| v0.0.18 | 2026-12-09 | Open question 8 decided: unsaved images are labelled `memory_1`, `memory_2`, ... |
+| v0.0.17 | 2026-12-09 | Open question 9 decided: photometry returns a `QTable` with fixed columns, units and settings in `meta`; star tracking against a reference frame with stable `id`s. Added open questions 31–35. |
+| v0.0.16 | 2026-12-09 | Open question 10 decided: one logger per module, `--log-level` in the CLI, a log-level setting in the GUI, no `logger=` argument. |
+| v0.0.15 | 2026-12-09 | Open question 11 decided: mocked network tests; API key order (command line/argument, settings, built-in default). Added open question 30. |
+| v0.0.14 | 2026-12-09 | v3 is no longer a reference: phase 0 builds a reference set from IRAF, SExtractor, WCSTools and injected stars. Open question 12 decided. Added open questions 28 and 29. |
+| v0.0.13 | 2026-12-09 | Open question 18 decided: version numbers `4.0.0.dev0` → `4.0.0`, release name "Arf" (Cahit Arf). Updated phase 1. |
+| v0.0.12 | 2026-12-09 | Open question 19 decided: photometry follows IRAF's `phot` (centering, annulus/dannulus sky, IRAF magnitudes and errors, IRAF parameter names). Updated the core design and the GUI photometry form. Added open question 27. |
+| v0.0.11 | 2026-12-09 | Open question 21 decided: strict tolerances; IRAF reference outputs for background, statistics, combining and photometry; injected stars for detection. Updated phase 0 and the checks. |
+| v0.0.10 | 2026-12-09 | Open question 20 decided: only the needed catalog columns, plus parallel `FitsArray` batches (`workers=`). Added open question 26. |
+| v0.0.9 | 2026-12-09 | Open question 25 decided: the matching code is our own module `_matching.py` (was `_vendor/aafitrans.py`), kept in flake8, mypy and coverage, with its own tests. Updated the layout and phase 3. |
+| v0.0.8 | 2026-12-09 | Open question 24 decided: aafitrans copied into `myraflib/_vendor/` with its license (no longer a dependency). Added open question 25. |
+| v0.0.7 | 2026-12-09 | Open question 13 decided: Python 3.14+; sep and astroalign removed (photutils + aafitrans + scikit-image); photometry `backend` option dropped; pyqtdarktheme replaced by qt-themes. Added open questions 19–24. |
+| v0.0.6 | 2026-12-09 | Open question 14 decided: install options `myraf`, `myraf[gui]`, `myraf[test]`, `myraf[docs]`. `im show` works without Qt and gets `--output`. `myraf` without the GUI extra prints an install hint. Updated phase 1 and the checks. |
+| v0.0.5 | 2026-12-09 | Open question 15 decided: PySide6; GTK considered and not chosen. Added the PySide6 port step to phase 7. |
+| v0.0.4 | 2026-12-09 | Open question 16 decided: every command in v4.0. Added full CLI parity with the library and the GUI (parity table and test), tab completion with `argcomplete`, `_timing.py` and the shared `config.py`. Updated the layout, GUI settings, phases 3 and 6, and the checks. |
+| v0.0.3 | 2026-12-09 | Open question 17 decided: tables by default, JSON via `--format json`. |
+| v0.0.2 | 2026-12-09 | Added the CLI and GUI sections (current state and design). Updated the layout, phases 1, 6 and 7, and the checks. Added open questions 14–17; the release-number question is now 18. |
+| v0.0.1 | 2026-12-09 | First draft: target layout, core design, phases, checks, open questions. |
