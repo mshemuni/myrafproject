@@ -98,6 +98,7 @@ def test_estimate_reads_headers_only(files: list[Path]) -> None:
 
 def test_stored_size(files: list[Path], tmp_path: Path) -> None:
     assert _storage.stored_size(files[0]) == (48, 2)
+    assert _storage.stored_shape(files[0])[0] == Fits.from_path(files[0]).data().shape
     packed = tmp_path / "packed.fits.fz"
     fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(np.zeros((5, 7), dtype=np.int32))]).writeto(packed)
     assert _storage.stored_size(packed) == (35, 4)

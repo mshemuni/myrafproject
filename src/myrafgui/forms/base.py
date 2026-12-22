@@ -75,6 +75,14 @@ def set_field(widget: QtWidgets.QWidget, value: Any) -> None:
         raise TypeError(f"cannot show a value in a {type(widget).__name__}")
 
 
+def read_number(text: str, name: str) -> float:
+    """Return the number typed in the field ``name``; raise ``ValueError`` when it is none."""
+    try:
+        return float(text)
+    except ValueError:
+        raise ValueError(f"{name}: {text!r} is not a number" if text else f"give the {name}") from None
+
+
 class BaseForm(QtWidgets.QWidget):
     """A form of the MDI area; see the module's description."""
 
@@ -91,6 +99,7 @@ class BaseForm(QtWidgets.QWidget):
         self.job: Job | None = None
         self.confirmed = False
         self.subject = ""  # what the last run worked on, for titles
+        self.save_to: Path | None = None  # where the last run wrote; None: the files themselves
         self.ui.outputRow.setVisible(self.makes_images)
         style.set_role(self.ui.summary, "dim")
         self.build()
@@ -122,9 +131,12 @@ class BaseForm(QtWidgets.QWidget):
         return self.makes_images
 
     def done(self, result: Any) -> None:
-        """Show ``result`` (on the main thread): a table opens in a result window."""
+        """Show ``result`` (on the main thread): a table in a result window, images as a message how many."""
         if isinstance(result, Table):
             self.main.show_table(result, f"{self.title} · {self.subject}")
+        elif isinstance(result, FitsArray):
+            did = "changed" if self.save_to is None else f"wrote to {self.save_to.name}:"
+            self.main.show_message(f"{self.title}: {did} {len(result)} file(s)")
 
     # ----- settings -----------------------------------------------------------
 
@@ -209,6 +221,7 @@ class BaseForm(QtWidgets.QWidget):
         if in_place and not self._may_change(len(paths)):
             return None
         self.save_settings()
+        self.save_to = save_to
         self.subject = name if whole else paths[0].name if len(paths) == 1 else f"{len(paths)} files of {name}"
 
         def ended() -> None:

@@ -157,6 +157,13 @@ class Fits:
         assert self._path is not None
         return _storage.stored_size(self._path, self._hdu)[0]
 
+    def _shape(self) -> tuple[int, ...]:
+        """Return the image's shape (rows, columns), from the header if the pixels are not loaded."""
+        if self._ccd is not None:
+            return tuple(int(size) for size in self._ccd.data.shape)
+        assert self._path is not None
+        return _storage.stored_shape(self._path, self._hdu)[0]
+
     def _bytes_per_pixel(self) -> int:
         """Return the bytes per pixel as stored, from the header if the pixels are not loaded."""
         if self._ccd is not None:

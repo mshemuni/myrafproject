@@ -188,6 +188,21 @@ def test_header_stacks_mixed_types_and_missing_keys() -> None:
     assert table["value"].mask.tolist() == [False, False, False, True]
 
 
+def test_crop_refuses_before_any_image_has_changed(tmp_path: Path) -> None:
+    """The second image is too small for the part: the first one stays whole, on disk and in memory."""
+    paths = [tmp_path / "large.fits", tmp_path / "small.fits"]
+    for path, size in zip(paths, (8, 4), strict=True):
+        fits.PrimaryHDU(np.ones((size, size + 1), dtype=np.int16)).writeto(path)
+    before = [path.read_bytes() for path in paths]
+    with pytest.raises(ValueError, match=r"small\.fits: crop \(2, 0, 4, 4\) is outside the image \(5 x 4\)"):
+        FitsArray.from_paths(paths).crop(2, 0, 4, 4)
+    assert [path.read_bytes() for path in paths] == before
+    images = FitsArray([Fits(ccd=Fits.from_path(path).ccd()) for path in paths])
+    with pytest.raises(ValueError, match="outside the image"):
+        images.crop(2, 0, 4, 4)
+    assert images[0].data().shape == (8, 9)
+
+
 def test_history_table() -> None:
     images = FitsArray([_image(1), _image(2)]).crop(0, 0, 2, 2).bin(2)
     table = images.history()

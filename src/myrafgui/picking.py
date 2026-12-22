@@ -14,7 +14,7 @@ picker at a time, and a picker one viewer; closing either ends the picking.
 
 The picker holds what is picked, so the form and the image always show the
 same thing: both change it through its methods and follow its signals. Every
-change can be undone (Ctrl+Z). Positions are 0-based pixels, on the image
+change can be undone (Ctrl+Z). :class:`PickButton` is the form's button. Positions are 0-based pixels, on the image
 the viewer shows.
 """
 
@@ -33,6 +33,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from myraflib._photometry import nearest_star
 
 if TYPE_CHECKING:
+    from myrafgui.forms.base import BaseForm
     from myrafgui.viewer import Frame, Viewer
 
 Point = tuple[float, float]
@@ -501,6 +502,50 @@ def _span(one: float, other: float, size: int) -> tuple[int, int]:
     """Return the first and last whole pixel between two positions, inside ``0..size-1``."""
     first, last = np.clip([round(min(one, other)), round(max(one, other))], 0, size - 1).tolist()
     return first, last
+
+
+class PickButton(QtCore.QObject):
+    """A form's button that starts and ends its picker; when the picking ends, the form comes back to the front."""
+
+    def __init__(self, button: QtWidgets.QAbstractButton, picker: Picker, form: BaseForm) -> None:
+        super().__init__(button)
+        self.button, self.picker, self.form = button, picker, form
+        self._picking = False
+        button.toggled.connect(self.pick)
+        picker.image_changed.connect(self._image_changed)
+        form.closed.connect(self._form_closed)
+
+    def pick(self, on: bool = True) -> None:
+        """Start picking on the viewer used last (without one, on the files chosen in the tree), or stop."""
+        if not on:
+            self.picker.finish()
+            return
+        main = self.form.main
+        viewer, chosen = main.last_viewer(), main.files.targets()
+        if viewer is None and chosen is not None:
+            group, paths, whole = chosen
+            viewer = main.display(paths, main.files.name(group) if whole else paths[0].name)
+        if viewer is None or viewer.frame is None:
+            main.show_message(f"{self.form.title}: open an image, or select files, to pick on", error=True)
+            self._image_changed()
+            return
+        self.picker.start(viewer)
+        main.activate(viewer)
+        viewer.canvas.get_widget().setFocus()
+
+    def _image_changed(self) -> None:
+        """Picking started or ended, or moved to another image."""
+        picking = self.picker.viewer is not None
+        self.button.blockSignals(True)
+        self.button.setChecked(picking)
+        self.button.blockSignals(False)
+        if self._picking and not picking:
+            self.form.main.activate(self.form)
+        self._picking = picking
+
+    def _form_closed(self) -> None:
+        self._picking = False  # nothing to go back to
+        self.picker.finish()
 
 
 def sky_columns(wcs: WCS | None, points: Sequence[Point]) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
