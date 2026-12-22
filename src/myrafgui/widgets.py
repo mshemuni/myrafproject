@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Any, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -18,6 +18,24 @@ def align_labels(*layouts: QtWidgets.QFormLayout) -> None:
     width = max(label.sizeHint().width() for label in labels)
     for label in labels:
         label.setMinimumWidth(width)
+
+
+def search_list(box: QtWidgets.QComboBox) -> None:
+    """While typing in an editable combo box, list its entries that contain the text."""
+    completer = cast(QtWidgets.QCompleter, box.completer())  # an editable box has one
+    completer.setFilterMode(QtCore.Qt.MatchFlag.MatchContains)
+    completer.setCompletionMode(QtWidgets.QCompleter.CompletionMode.PopupCompletion)
+
+
+def offer(box: QtWidgets.QComboBox, texts: Sequence[str]) -> None:
+    """List ``texts`` in an editable combo box, keeping what is typed in it."""
+    typed = box.currentText()
+    box.blockSignals(True)
+    box.clear()
+    box.addItems(list(texts))
+    box.setCurrentIndex(-1)
+    box.setEditText(typed)
+    box.blockSignals(False)
 
 
 class Toaster(QtWidgets.QFrame):

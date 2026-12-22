@@ -36,6 +36,7 @@ from myrafgui import style
 from myrafgui.jobs import Job, JobFunction
 from myrafgui.ui.ui_base_form import Ui_BaseForm
 from myraflib.config import config
+from myraflib.errors import ConfigError
 from myraflib.fitsarray import FitsArray
 
 if TYPE_CHECKING:
@@ -64,6 +65,8 @@ def set_field(widget: QtWidgets.QWidget, value: Any) -> None:
     if isinstance(widget, QtWidgets.QAbstractButton):
         widget.setChecked(bool(value))
     elif isinstance(widget, QtWidgets.QComboBox):
+        if not 0 <= int(value) < widget.count():
+            raise ValueError(f"no entry {value} in the list")
         widget.setCurrentIndex(int(value))
     elif isinstance(widget, QtWidgets.QSpinBox):
         widget.setValue(int(value))
@@ -149,11 +152,14 @@ class BaseForm(QtWidgets.QWidget):
                 logger.warning("setting %s not used: %s", key, exc)
 
     def save_settings(self) -> None:
-        """Store the fields in the settings."""
+        """Store the fields in the settings; one not in use may hold a text that does not fit: it is left out."""
         for key, widget in self.fields().items():
             value = field_value(widget)
             if value != config.get(key):
-                config.set(key, value)
+                try:
+                    config.set(key, value)
+                except ConfigError as exc:
+                    logger.info("setting not stored: %s", exc)
 
     # ----- running ------------------------------------------------------------
 

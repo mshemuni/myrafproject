@@ -10,6 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from myrafgui.forms.align import AlignForm
+from myrafgui.forms.arithmetic import ArithmeticForm
 from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
 from myrafgui.forms.header import HeaderCalculatorForm, HeaderForm, HselectForm
 from myrafgui.forms.statistics import StatisticsForm
@@ -37,7 +39,8 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
         Tool("Cosmic clean", "Remove cosmic rays"),
     ),
     "Geometry": (
-        Tool("Align", "Align images on their stars or WCS"),
+        Tool("Align", "Align images on their stars or WCS",
+             lambda window: window.open_once(AlignForm, "Align", 500, 330)),
         Tool("Shift", "Shift images", lambda window: window.open_once(ShiftForm, "Shift", 440, 320)),
         Tool("Rotate", "Rotate images", lambda window: window.open_once(RotateForm, "Rotate", 440, 290)),
         Tool("Crop", "Cut a part of the images (trim)",
@@ -62,7 +65,8 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
              lambda window: window.open_once(HeaderCalculatorForm, "Header calculator", 520, 480)),
     ),
     "Tools": (
-        Tool("Arithmetic", "Add, subtract, multiply or divide images (imarith)"),
+        Tool("Arithmetic", "Add, subtract, multiply or divide images (imarith)",
+             lambda window: window.open_once(ArithmeticForm, "Arithmetic", 500, 340)),
         Tool("Import pictures, video or cube", "Make FITS files from pictures, a video or a FITS cube"),
         Tool("Analyze storage", "Restore or delete leftover temporary files"),
         Tool("Observatories", "Your observatories"),

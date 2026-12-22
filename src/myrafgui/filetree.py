@@ -92,7 +92,7 @@ class FileTree(QtCore.QObject):
     """Runs the tree widget of the main window's Files dock."""
 
     display_requested = QtCore.Signal(list, str, bool)  # paths, window title, in a new window
-    selection_changed = QtCore.Signal()  # the selection, the current row or the rows changed
+    selection_changed = QtCore.Signal()  # the selection, the current row, the rows or a group's name changed
 
     def __init__(self, tree: QtWidgets.QTreeWidget, window: MainWindow) -> None:
         super().__init__(window)
@@ -283,6 +283,7 @@ class FileTree(QtCore.QObject):
         item.setData(0, NAME, name)
         self.tree.blockSignals(False)
         self._count(item)
+        self.selection_changed.emit()  # forms show the group's name
 
     def merge(self, groups: Sequence[QtWidgets.QTreeWidgetItem] | None = None) -> QtWidgets.QTreeWidgetItem | None:
         """Move the files of the other groups into the first one (a file already there is not added twice)."""

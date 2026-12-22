@@ -400,6 +400,10 @@ src/myrafgui/
   - Crop: the rectangle is drawn on the image or typed (first x and y from 0, width, height), both in step. After a crop in place the picking ends, as the image is the part now; the numbers stay, for the next group.
   - `FitsArray.crop` looks at the size of every image first, from the headers, and refuses before any file has changed when the part does not fit on one.
   - Bin: a factor along x and y, average or sum.
+- **Arithmetic and Align** (issue #38): the forms that need a second image. It is chosen in one shared field, `ImageBox` (`choosing.py`): a file of the tree, listed with its group, or the path of any other file, typed or browsed for. The field follows the tree and keeps the choice when a group is renamed, merged or removed.
+  - Arithmetic: each image with a number, with one image, or with the images of a group taken one by one in order; "The other way round" puts the other one first. A line writes out what Run would compute. The operator and the number are kept in v3's settings.
+  - Align: onto the first of the files, or any image, by the stars or the WCS, with the options of `ResamplingBox`. One file with no reference is refused.
+  - In place, an image that is the other operand, the reference or a master of the same batch is used as it was before the batch: `FitsArray` takes a copy first. Before, only `align` did; `imarith` could read it after it had changed, giving wrong pixels without an error. A `FitsArray` operand that holds one of the images at another position is refused in place.
 - **Logging:** `app.main` configures logging once, writing to the log file in the settings folder. `MainWindow` only uses a logger. Settings get a log level (default INFO for the log file), and later per-module levels.
 - **Smoke tests with `pytest-qt`:** start `MainWindow` offscreen, open each form, and run one job on `sample.fits`.
 
@@ -555,10 +559,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.110**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.111**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.111 | 2026-12-23 | Arithmetic and Align forms described (issue #38), with one field for choosing a second image (`choosing.py`). In place, an operand, reference or master that is itself one of the images is copied before the batch; crossed pairs are refused. |
 | v0.0.110 | 2026-12-23 | Phase 7d split into three parts (issues #37–#39). Geometry forms described (#37): shared resampling options, the rectangle of Crop drawn or typed, `FitsArray.crop` refuses before any file has changed; forms say how many files they changed or wrote. |
 | v0.0.109 | 2026-12-23 | Header calculator form described (issue #33): the options of `myraf hcalc`, values computed for all files before any is changed, keyword and observatory lists; a target's name is looked up once per process; forms that can also only show (`BaseForm.writes`). Phase 7c is complete. |
 | v0.0.108 | 2026-12-23 | Header and Hselect forms described (issue #32); phase 7c in two parts (#32, #33); keyword list shared with Group by (`keywords.py`); mixed header values sort and compare as numbers in result windows; windows showing headers read changed files again. |
