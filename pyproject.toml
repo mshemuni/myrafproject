@@ -85,7 +85,8 @@ myrafgui = ["py.typed", "assets/*", "ui/*.ui"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra -m 'not speed'"
+markers = ["speed: timing checks, run only on request (pytest -m speed)"]
 
 [tool.coverage.run]
 source = ["myraflib", "myrafcli", "myrafgui"]
