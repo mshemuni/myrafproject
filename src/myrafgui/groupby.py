@@ -13,15 +13,15 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtWidgets
 
 from myrafgui.jobs import Reporter
+from myrafgui.keywords import KeywordPicker
 from myrafgui.ui.ui_group_by import Ui_GroupByDialog
 from myraflib.errors import Cancelled
 from myraflib.fits import Fits
 
 SKIPPED = ("", "COMMENT", "HISTORY")
-KEY = QtCore.Qt.ItemDataRole.UserRole
 
 Headers = list[dict[str, Any]]
 
@@ -79,60 +79,20 @@ class GroupByDialog(QtWidgets.QDialog):
         self.headers = headers
         self.ok = self.ui.buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
         self.ok.setText("Group")
+        self.picker = KeywordPicker("Tick the keywords to group by. Keywords with one value only are at the end.",
+                                    "Order (names the new groups)")
+        self.ui.pickerLayout.addWidget(self.picker)
         counts = value_counts(headers)
         ordered = [key for key in counts if counts[key] > 1] + [key for key in counts if counts[key] <= 1]
-        for key in ordered:
-            count = counts[key]
-            item = QtWidgets.QListWidgetItem(f"{key}    {count} value" + ("" if count == 1 else "s"))
-            item.setData(KEY, key)
-            item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(QtCore.Qt.CheckState.Unchecked)
-            self.ui.keys.addItem(item)
-        self.ui.keys.itemChanged.connect(self._ticked)
-        self.ui.search.textChanged.connect(self.filter)
-        self.ui.up.clicked.connect(lambda: self.move_key(-1))
-        self.ui.down.clicked.connect(lambda: self.move_key(1))
+        self.picker.set_keywords({key: f"{counts[key]} value" + ("" if counts[key] == 1 else "s") for key in ordered})
+        self.picker.changed.connect(self._update)
         self.ui.buttons.accepted.connect(self.accept)
         self.ui.buttons.rejected.connect(self.reject)
         self._update()
 
-    def tick(self, *keys: str) -> None:
-        """Tick ``keys`` (as clicking their boxes does)."""
-        for index in range(self.ui.keys.count()):
-            item = self.ui.keys.item(index)
-            if item.data(KEY) in keys:
-                item.setCheckState(QtCore.Qt.CheckState.Checked)
-
     def chosen(self) -> list[str]:
         """Return the ticked keywords in the chosen order."""
-        return [self.ui.order.item(index).text() for index in range(self.ui.order.count())]
-
-    def filter(self, text: str) -> None:
-        """Show only the keywords containing ``text`` (case ignored)."""
-        text = text.strip().upper()
-        for index in range(self.ui.keys.count()):
-            item = self.ui.keys.item(index)
-            item.setHidden(text not in str(item.data(KEY)))
-
-    def move_key(self, step: int) -> None:
-        """Move the selected keyword of the order up (-1) or down (+1)."""
-        row = self.ui.order.currentRow()
-        target = row + step
-        if row < 0 or not 0 <= target < self.ui.order.count():
-            return
-        item = self.ui.order.takeItem(row)
-        self.ui.order.insertItem(target, item)
-        self.ui.order.setCurrentRow(target)
-        self._update()
-
-    def _ticked(self, item: QtWidgets.QListWidgetItem) -> None:
-        key = str(item.data(KEY))
-        present = self.chosen()
-        if item.checkState() == QtCore.Qt.CheckState.Checked and key not in present:
-            self.ui.order.addItem(key)
-        elif item.checkState() != QtCore.Qt.CheckState.Checked and key in present:
-            self.ui.order.takeItem(present.index(key))
-        self._update()
+        return self.picker.chosen()
 
     def _update(self) -> None:
         keys = self.chosen()

@@ -1,0 +1,65 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<ui version="4.0">
+ <class>Header</class>
+ <widget class="QWidget" name="Header">
+  <layout class="QVBoxLayout" name="headerLayout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <widget class="QRadioButton" name="header">
+     <property name="text">
+      <string>Header: keywords, values and comments</string>
+     </property>
+     <property name="toolTip">
+      <string>One row per keyword; COMMENT and HISTORY are left out</string>
+     </property>
+     <property name="checked">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QRadioButton" name="myrafHistory">
+     <property name="text">
+      <string>MYRaf’s history: what MYRaf did to the files</string>
+     </property>
+     <property name="toolTip">
+      <string>The operations MYRaf recorded, oldest first</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QRadioButton" name="allHistory">
+     <property name="text">
+      <string>All history</string>
+     </property>
+     <property name="toolTip">
+      <string>Every HISTORY card, of other programs too</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QRadioButton" name="cards">
+     <property name="text">
+      <string>Cards: every card as text</string>
+     </property>
+     <property name="toolTip">
+      <string>COMMENT and HISTORY too; not those describing the pixel array (BITPIX, NAXIS…)</string>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

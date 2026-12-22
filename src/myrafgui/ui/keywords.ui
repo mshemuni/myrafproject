@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Keywords</class>
+ <widget class="QWidget" name="Keywords">
+  <layout class="QVBoxLayout" name="keywordsLayout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <widget class="QLabel" name="source">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLineEdit" name="search">
+     <property name="placeholderText">
+      <string>Search keywords</string>
+     </property>
+     <property name="clearButtonEnabled">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QListWidget" name="keys">
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="orderLabel">
+     <property name="text">
+      <string>Order</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="orderLayout">
+     <item>
+      <widget class="QListWidget" name="order">
+       <property name="maximumHeight">
+        <number>110</number>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <layout class="QVBoxLayout" name="moveLayout">
+       <item>
+        <widget class="QToolButton" name="up">
+         <property name="toolTip">
+          <string>Move up</string>
+         </property>
+         <property name="arrowType">
+          <enum>Qt::ArrowType::UpArrow</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="down">
+         <property name="toolTip">
+          <string>Move down</string>
+         </property>
+         <property name="arrowType">
+          <enum>Qt::ArrowType::DownArrow</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="moveSpacer">
+         <property name="orientation">
+          <enum>Qt::Orientation::Vertical</enum>
+         </property>
+        </spacer>
+       </item>
+      </layout>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

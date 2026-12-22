@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from myrafgui.forms.header import HeaderForm, HselectForm
 from myrafgui.forms.statistics import StatisticsForm
 
 if TYPE_CHECKING:
@@ -50,9 +51,11 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
         Tool("Astrometry", "Plate solving with astrometry.net"),
     ),
     "Header": (
-        Tool("Header", "Show headers and MYRaf's history"),
+        Tool("Header", "Show headers and MYRaf's history",
+             lambda window: window.open_once(HeaderForm, "Header", 420, 240)),
         Tool("Hedit", "Edit header keywords", lambda window: window.open_hedit(), "Ctrl+E"),
-        Tool("Hselect", "List chosen header keywords"),
+        Tool("Hselect", "List chosen header keywords",
+             lambda window: window.open_once(HselectForm, "Hselect", 420, 560)),
         Tool("Header calculator", "Time shift, JD, HJD, BJD and airmass (hcalc)"),
     ),
     "Tools": (

@@ -302,6 +302,7 @@ src/myrafgui/
   palette.py        the Ctrl+K command palette, over the menu bar's actions
   statusbar.py      running job, segmented progress bar, Cancel, cursor position and value
   viewer.py         image window (ginga): Single and Play modes, Blink, view controls, the picking mode
+  keywords.py       choosing header keywords and their order: Group by and Hselect
   picking.py        what a form picks on the image: marks, or a rectangle; undo, actions, drawing
   positions.py      a form's list of positions, in step with the marks: Pick on image, Detect, Load, Save
   compare.py        Compare: two linked images in one viewer, A − B, Swap
@@ -385,6 +386,10 @@ src/myrafgui/
   - Missing keys are filled from the defaults.
   - The astrometry.net API key keeps its current place in the settings, editable in the GUI's text field.
   - The store lives in `myraflib/config.py` (the same folders as v3's `database_dir()`, created with `parents=True`), so `myraf config` and the GUI read and write the same files.
+- **Header form:** what to show of the chosen files, in a result window: the header table, MYRaf's history, every `HISTORY` card, or every card as text (`COMMENT` and `HISTORY` too). It changes nothing; editing is Hedit's.
+- **Hselect form:** the keywords of the file last clicked, with its values, are ticked from a searchable list and put in order (the list Group by uses); others can be typed. The choice stays when other files are clicked. Run shows `hselect`'s table as it is.
+- **Header values in result windows:** in a column with numbers and text, numbers sort before text, and a condition with a number (`value > 100`) compares with the numbers only.
+- **Changed files:** the main window tells its windows which files MYRaf changed (`files_changed`), so Hedit and Hselect read the header they show again.
 - **Header calculator form:** calls `_timing` through `Fits`/`FitsArray`; the time, HJD/BJD and airmass maths leaves the GUI.
 - **Logging:** `app.main` configures logging once, writing to the log file in the settings folder. `MainWindow` only uses a logger. Settings get a log level (default INFO for the log file), and later per-module levels.
 - **Smoke tests with `pytest-qt`:** start `MainWindow` offscreen, open each form, and run one job on `sample.fits`.
@@ -434,7 +439,7 @@ src/myrafgui/
    - **Before 7a**, in `myraflib`, with tests: the progress reporter and the cancel event (question 78).
    - **7a.** The bare window (narrowed in v0.0.101, to grow one piece at a time): `app.py` (logging, theme, startup cleanup), `main_window.py` with only the MDI area, the file tree and File → Import files…, the modal import with Cancel, the tree's group actions (rename, merge, group by), `settings.py` (window layout), `jobs.py`, `widgets.py`, and the offscreen smoke test.
    - **7b.** Working with files: the tool panel, the rest of the menu bar, Ctrl+K, the status bar's segmented progress and Cancel, `BaseForm`, `viewer.py` (Single, Play, Compare, view controls, picking), `results.py`, and the context menus. In four parts (split in v0.0.104), each with its context menus: the window shell and `BaseForm` (issue #24), the result window with the Statistics form brought forward from 7e (#25), Compare and Blink (#26), picking (#27).
-   - **7c.** Header forms: Header, Hedit, Hselect, Hcalc, history.
+   - **7c.** Header forms: Header, Hedit, Hselect, Hcalc, history. In two parts: Header (with history) and Hselect (issue #32), the header calculator (#33); Hedit was built in 7a.
    - **7d.** Processing forms: Arithmetic, Shift, Rotate, Crop, Bin, Align, Cosmic, CCDProc, Combine.
    - **7e.** Measurement forms: Detection, Photometry (with tracking), WCS, Astrometry.
    - **7f.** Tools: import video and cubes, Analyze storage window and disk notice, Observatories, Settings, About, Log.
@@ -541,10 +546,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.107**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.108**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.108 | 2026-12-23 | Header and Hselect forms described (issue #32); phase 7c in two parts (#32, #33); keyword list shared with Group by (`keywords.py`); mixed header values sort and compare as numbers in result windows; windows showing headers read changed files again. |
 | v0.0.107 | 2026-12-23 | Picking described as built (issue #27): `picking.py` (marks and the rectangle) and `positions.py` (the form's list), first used by the Statistics form's pixel values; the viewer used last is picked on; what counts as a star for "Snap to star"; Detect and Load replace the list and can be undone; the rectangle moves when dragged inside. |
 | v0.0.106 | 2026-12-22 | Compare and Blink described (issue #26): Compare is one viewer with linked images (`compare.py`), A's limits for both unless "per image", A − B beside them; Blink switches between the frame shown and the next at its own speed; changing frames keeps the place and zoom; Ctrl+C copies the cursor's position. |
 | v0.0.105 | 2026-12-22 | Result window and Statistics form described (issue #25): sorting with missing values last, filter by words and conditions, Copy as tab-separated text, Export to ECSV, CSV, FITS or VOTable, plot window (`plot.py`). `BaseForm` opens every table a form returns in a result window. |
