@@ -17,7 +17,9 @@ under its own ``MY-`` key (see :data:`KEYS`).
 from __future__ import annotations
 
 import calendar
+import functools
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +27,7 @@ import numpy as np
 from astropy import units as u
 from astropy.coordinates import AltAz, EarthLocation, SkyCoord
 from astropy.io import fits
+from astropy.table import QTable
 from astropy.time import Time
 
 from myraflib import _astrometry
@@ -171,7 +174,7 @@ def resolve_target(target: Any, header: fits.Header | None = None) -> SkyCoord:
 
     ``target``: a ``SkyCoord``; a header keyword holding a name or position;
     a position string (``"05:41:00 -02:27:00"``); or an object name, looked up
-    online (Sesame). ``None`` reads the header: ``OBJCTRA``/``OBJCTDEC``,
+    online (Sesame) once per process. ``None`` reads the header: ``OBJCTRA``/``OBJCTDEC``,
     ``RA``/``DEC``, ``RA_OBJ``/``DEC_OBJ``, ``CAT-RA``/``CAT-DEC``, then ``OBJECT``.
     """
     header = header if header is not None else fits.Header()
@@ -190,9 +193,15 @@ def resolve_target(target: Any, header: fits.Header | None = None) -> SkyCoord:
     except CoordinateError:
         pass
     try:
-        return SkyCoord.from_name(text).icrs
+        return _look_up(text)
     except Exception as exc:  # astropy raises NameResolveError, or network errors
         raise CoordinateError(f"cannot find the target {text!r}: {exc}") from exc
+
+
+@functools.lru_cache(maxsize=256)
+def _look_up(name: str) -> SkyCoord:
+    """Return the position of the object ``name`` from Sesame; kept, as a batch asks for the same name every time."""
+    return SkyCoord.from_name(name).icrs
 
 
 def location_from_header(header: fits.Header, west_longitude: bool = False) -> EarthLocation | None:
@@ -317,3 +326,13 @@ def timing(moment: Time, target: SkyCoord, location: EarthLocation, exposure: fl
                        "end": end}[airmass])
     return Timing(jd=float(utc.jd), hjd=float(hjd.utc.jd), bjd=float(bjd.tdb.jd), airmass=value,
                   altitude=altitude)
+
+
+def timing_table(labels: Sequence[str], values: Sequence[Timing], iraf_keys: bool = False) -> QTable:
+    """Return ``values`` as a table: ``image``, a column per header key ``set_timing`` writes, and ``altitude``."""
+    keys = IRAF_KEYS if iraf_keys else KEYS
+    table = QTable({"image": list(labels)})
+    for name in ("jd", "hjd", "bjd", "airmass"):
+        table[keys[name]] = [getattr(value, name) for value in values]
+    table["altitude"] = [value.altitude for value in values]  # not written to the header
+    return table

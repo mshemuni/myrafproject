@@ -164,14 +164,6 @@ def run_hcalc(args: argparse.Namespace) -> int:
     if not args.dry_run:
         _common.write_images(args, images, lambda images, save_to: images.set_timing(
             **options, iraf_keys=args.iraf_keys, save_to=save_to))
-    from astropy.table import QTable
+    from myraflib._timing import timing_table
 
-    from myraflib import _timing
-
-    keys = _timing.IRAF_KEYS if args.iraf_keys else _timing.KEYS  # the columns are named as the header keys
-    values = images.timing(**options)
-    table = QTable({"image": images.labels()})
-    for name in ("jd", "hjd", "bjd", "airmass"):
-        table[keys[name]] = [getattr(value, name) for value in values]
-    table["altitude"] = [value.altitude for value in values]  # not written to the header
-    return _common.print_table(args, table)
+    return _common.print_table(args, timing_table(images.labels(), images.timing(**options), args.iraf_keys))
