@@ -231,15 +231,15 @@ def print_table(args: argparse.Namespace, table: Any) -> int:
     A table with pixel positions says where they count from: in a ``#`` line
     above a table or CSV, as ``pixel_origin`` in JSON.
     """
-    from myraflib.utils import POSITION_COLUMNS, Fixer
+    from myraflib.utils import Fixer
 
-    has_positions = any(name in table.colnames for pair in POSITION_COLUMNS for name in pair)
     origin = 1 if getattr(args, "one_based", False) else 0
+    note = Fixer.origin_note(table, origin)
+    has_positions = bool(note)
     if has_positions and origin:
         table = Fixer.moved_positions(table, origin)
     plain = Fixer.plain_table(table)
     fmt = getattr(args, "format", "table")
-    line = f"# pixel positions count from {origin}" + (" (IRAF/DS9)" if origin else " (add 1 for IRAF/DS9)")
     if fmt == "json":
         result: dict[str, Any] = {"rows": _json_rows(table)}
         if has_positions:
@@ -247,7 +247,7 @@ def print_table(args: argparse.Namespace, table: Any) -> int:
         print(json.dumps(result, indent=2))
         return 0
     if has_positions:
-        print(line)
+        print(f"# {note}")
     if fmt == "csv":
         plain.write(sys.stdout, format="ascii.csv")
     elif len(plain):

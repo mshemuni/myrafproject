@@ -10,7 +10,7 @@ import logging
 from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -20,6 +20,7 @@ from myrafgui.hedit import HeditWindow
 from myrafgui.importing import FILE_FILTER, ImportDialog, read_in_background
 from myrafgui.jobs import Job, Jobs
 from myrafgui.palette import CommandPalette, entries
+from myrafgui.results import ResultWindow
 from myrafgui.statusbar import StatusBar
 from myrafgui.tools import GROUPS, NOT_YET, Tool
 from myrafgui.ui.ui_main_window import Ui_MainWindow
@@ -165,6 +166,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def open_hedit(self) -> HeditWindow:
         """Open the one Hedit window, or bring it to the front; it follows the file tree."""
         return self.open_once(HeditWindow, "Hedit")
+
+    def show_table(self, table: Any, title: str) -> ResultWindow:
+        """Show a result table in a new window."""
+        results = ResultWindow(self, table, title)
+        self.add_window(results, title).resize(620, 420)
+        return results
 
     def viewers(self) -> list[Viewer]:
         """Return the open viewers."""

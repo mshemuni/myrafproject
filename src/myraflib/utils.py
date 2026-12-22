@@ -336,6 +336,13 @@ class Fixer:
         return value
 
     @staticmethod
+    def origin_note(table: Any, origin: int = 0) -> str:
+        """Return where the pixel positions of ``table`` count from, in words; ``""`` when it has none."""
+        if not any(name in table.colnames for pair in POSITION_COLUMNS for name in pair):
+            return ""
+        return f"pixel positions count from {origin}" + (" (IRAF/DS9)" if origin else " (add 1 for IRAF/DS9)")
+
+    @staticmethod
     def moved_positions(table: Any, offset: float) -> Any:
         """Return a copy of ``table`` with ``offset`` added to its pixel position columns.
 
