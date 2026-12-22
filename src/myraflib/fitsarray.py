@@ -323,6 +323,19 @@ class FitsArray:
         self._each(method, *args, parallel=True, **kwargs)
         return self
 
+    @staticmethod
+    def _identity(image: Fits) -> Path | int:
+        """Return what two ``Fits`` of the same image share: the file, however its path is written, or the object."""
+        return id(image) if image.path is None else image.path.resolve()
+
+    def _unchanged(self, other: Fits, save_to: str | Path | None) -> Fits:
+        """Return ``other`` for a batch to use, or a copy taken now when it is one of the images changed in place."""
+        if save_to is not None or self._identity(other) not in map(self._identity, self._images):
+            return other
+        snapshot = Fits(ccd=other.ccd())
+        snapshot._label = other.label  # the history names the image, not the copy
+        return snapshot
+
     def _copies_of(self, method: str, save_to: str | Path | None, *args: Any, **kwargs: Any) -> FitsArray:
         """Return the new images ``method`` makes from each image, keeping each one's output name.
 
@@ -471,11 +484,21 @@ class FitsArray:
         """Return ``image <operator> other`` for every image.
 
         ``other`` is a number, an array, a ``Fits``, or a ``FitsArray`` of the
-        same length (images paired one to one).
+        same length (images paired one to one). A ``Fits`` that is one of these
+        images is used as it was before the batch. A ``FitsArray`` holding one
+        of them at another position is refused in place, as it would be read
+        before or after it changed.
         """
         if isinstance(other, FitsArray):
+            mine = [self._identity(image) for image in self._images]
+            theirs = [self._identity(image) for image in other._images]
+            if save_to is None and any(image in mine and mine.index(image) != row for row, image in enumerate(theirs)):
+                raise ValueError("an image cannot be changed in place and be the other image of another one: "
+                                 "write copies with save_to")
             return self._images_of("imarith", save_to, operator=operator, reverse=reverse,
                                    each={"other": other._images})
+        if isinstance(other, Fits):
+            other = self._unchanged(other, save_to)
         return self._images_of("imarith", save_to, other, operator, reverse)
 
     def _operator(self, other: Any, operator: str, reverse: bool = False) -> FitsArray:
@@ -556,31 +579,29 @@ class FitsArray:
         else:
             Checker.index("reference", reference, len(self))
             chosen = self._images[int(reference)]
-        if save_to is None and any(image is chosen or (chosen.path is not None and image.path == chosen.path)
-                                   for image in self._images):
-            snapshot = Fits(ccd=chosen.ccd())
-            snapshot._label = chosen.label  # the history names the reference, not the copy
-            chosen = snapshot
-        return self._images_of("align", save_to, chosen, method, interpolant, boundary, constant, match_iraf)
+        return self._images_of("align", save_to, self._unchanged(chosen, save_to), method, interpolant, boundary,
+                               constant, match_iraf)
 
     # ----- calibration --------------------------------------------------
 
     def zero_correction(self, zero: Fits, force: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image minus the master zero (see ``Fits.zero_correction``)."""
-        return self._images_of("zero_correction", save_to, zero, force)
+        return self._images_of("zero_correction", save_to, self._unchanged(zero, save_to), force)
 
     def dark_correction(self, dark: Fits, exposure: str | None = "auto", force: bool = False,
                         save_to: str | Path | None = None) -> FitsArray:
         """Return every image minus the scaled master dark (see ``Fits.dark_correction``)."""
-        return self._images_of("dark_correction", save_to, dark, exposure, force)
+        return self._images_of("dark_correction", save_to, self._unchanged(dark, save_to), exposure, force)
 
     def flat_correction(self, flat: Fits, force: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image divided by the normalised master flat (see ``Fits.flat_correction``)."""
-        return self._images_of("flat_correction", save_to, flat, force)
+        return self._images_of("flat_correction", save_to, self._unchanged(flat, save_to), force)
 
     def ccdproc(self, zero: Fits | None = None, dark: Fits | None = None, flat: Fits | None = None,
                 exposure: str | None = "auto", force: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image with zero, dark and flat corrections applied (see ``Fits.ccdproc``)."""
+        zero, dark, flat = (None if master is None else self._unchanged(master, save_to)
+                            for master in (zero, dark, flat))
         return self._images_of("ccdproc", save_to, zero, dark, flat, exposure, force)
 
     def cosmic_clean(

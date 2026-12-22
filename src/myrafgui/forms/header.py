@@ -35,6 +35,7 @@ from myrafgui.hedit import Cards, read_cards, show_value
 from myrafgui.keywords import KeywordPicker
 from myrafgui.ui.ui_header import Ui_Header
 from myrafgui.ui.ui_header_calculator import Ui_HeaderCalculator
+from myrafgui.widgets import offer, search_list
 from myraflib._timing import AIRMASS_TYPES, KEYS, timing_table
 from myraflib.config import config
 from myraflib.fitsarray import FitsArray
@@ -188,8 +189,7 @@ class HeaderCalculatorForm(BaseForm):
         self.table: QTable | None = None  # the values of the last run
         self.output_key = ""  # what the last run wrote a moved time to
         for box in (self.form.target, self.form.location, self.form.time, self.form.exposure, self.form.shiftKey):
-            box.completer().setFilterMode(QtCore.Qt.MatchFlag.MatchContains)
-            box.completer().setCompletionMode(QtWidgets.QCompleter.CompletionMode.PopupCompletion)
+            search_list(box)
         for box, default in ((self.form.target, "from the header: RA and DEC, else OBJECT"),
                              (self.form.location, "from the header: OBSGEO or SITELAT"),
                              (self.form.time, "mid-exposure"), (self.form.exposure, EXPOSURE),
@@ -221,15 +221,15 @@ class HeaderCalculatorForm(BaseForm):
         """Offer the keywords of the file last clicked in the lists they fit; what is typed stays."""
         values = {key: value for key, (value, _) in self.header.cards.items()}
         times = [key for key, value in values.items() if isinstance(value, str) and DATE.match(value)]
-        _offer(self.form.time, times)
-        _offer(self.form.shiftKey, times)
-        _offer(self.form.target, [key for key, value in values.items() if isinstance(value, str) and key not in times])
-        _offer(self.form.exposure, [key for key, value in values.items() if isinstance(value, int | float)
-                                    and not isinstance(value, bool) and ("EXP" in key or "TIME" in key)])
+        offer(self.form.time, times)
+        offer(self.form.shiftKey, times)
+        offer(self.form.target, [key for key, value in values.items() if isinstance(value, str) and key not in times])
+        offer(self.form.exposure, [key for key, value in values.items() if isinstance(value, int | float)
+                                   and not isinstance(value, bool) and ("EXP" in key or "TIME" in key)])
         self._update_note()
 
     def _offer_places(self, names: list[str]) -> None:
-        _offer(self.form.location, names)
+        offer(self.form.location, names)
 
     def _update_note(self) -> None:
         """Say when the file last clicked lacks the exposure keyword: the library then takes 0 seconds."""
@@ -275,14 +275,3 @@ class HeaderCalculatorForm(BaseForm):
             super().done(self.table)
         else:
             self.main.show_message(f"{self.title}: {self.output_key} written to {len(result)} file(s)")
-
-
-def _offer(box: QtWidgets.QComboBox, texts: Sequence[str]) -> None:
-    """List ``texts`` in an editable combo box, keeping what is typed in it."""
-    typed = box.currentText()
-    box.blockSignals(True)
-    box.clear()
-    box.addItems(list(texts))
-    box.setCurrentIndex(-1)
-    box.setEditText(typed)
-    box.blockSignals(False)

@@ -347,13 +347,13 @@ def test_every_operation_reaches_the_images(monkeypatch: pytest.MonkeyPatch) -> 
              "solve_field", "rotate", "map_to_sky", "coordinate_picker", "hedit")
     for name in names:
         monkeypatch.setattr(Fits, name, recorder(name))
-    image = _image(1)
+    image, master = _image(1), _image(3)
     images = FitsArray([image, _image(2)])
     images.align(image)
-    images.zero_correction(image, True)
-    images.dark_correction(image, None)
-    images.flat_correction(image)
-    images.ccdproc(flat=image)
+    images.zero_correction(master, True)
+    images.dark_correction(master, None)
+    images.flat_correction(master)
+    images.ccdproc(flat=master)
     images.cosmic_clean(niter=2)
     images.solve_field("key", 30)
     images.rotate(90)
@@ -365,7 +365,10 @@ def test_every_operation_reaches_the_images(monkeypatch: pytest.MonkeyPatch) -> 
                                                 "map_to_sky", "coordinate_picker"]
     snapshot = calls[0][1][0]  # the reference is one of the images changed in place: a copy taken first
     assert isinstance(snapshot, Fits) and snapshot is not image and snapshot.label == image.label
-    assert calls[2][1][0] is image and calls[10][2]["niter"] == 2
+    assert calls[2][1][0] is master and calls[10][2]["niter"] == 2
+    images.ccdproc(flat=image)  # a master among the images is copied first too
+    flat = calls[-1][1][2]
+    assert isinstance(flat, Fits) and flat is not image and flat.label == image.label
 
 
 # ----- Fits.hedit ----------------------------------------------------------------------
@@ -481,6 +484,37 @@ def test_checker_length_unique_and_keywords() -> None:
     Checker.editable_keyword("OBJECT", ("NAXIS",))
     with pytest.raises(ValueError, match="written by save"):
         Checker.editable_keyword("naxis", ("NAXIS",))
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_imarith_with_one_of_the_images(tmp_path: Path, workers: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every image minus the first one: the first is used as it was, though it becomes 0 in the same batch."""
+    paths = [tmp_path / f"{i}.fits" for i in range(4)]
+    for i, path in enumerate(paths):
+        fits.PrimaryHDU(np.full((20, 20), 10 * (i + 1), dtype=np.int16)).writeto(path)
+    monkeypatch.chdir(tmp_path)
+    FitsArray.from_paths(paths, workers=workers).imarith(Fits.from_path("0.fits"), "-")  # the same file, relative
+    assert [int(Fits.from_path(path).data()[0, 0]) for path in paths] == [0, 10, 20, 30]
+    assert "0.fits" in Fits.from_path(paths[1]).history()[-1]
+    memory = FitsArray([_image(5), _image(7)])
+    memory.imarith(memory[0], "-")
+    assert [float(image.data()[0, 0]) for image in memory] == [0.0, 2.0]
+
+
+def test_imarith_refuses_partners_that_change(tmp_path: Path) -> None:
+    """In place, a pair's other image must not be another image of the batch; copies and itself are fine."""
+    paths = [tmp_path / "a.fits", tmp_path / "b.fits"]
+    for value, path in enumerate(paths, 1):
+        fits.PrimaryHDU(np.full((4, 4), value, dtype=np.int16)).writeto(path)
+    before = [path.read_bytes() for path in paths]
+    crossed = FitsArray.from_paths(paths[::-1])
+    with pytest.raises(ValueError, match="cannot be changed in place and be the other image"):
+        FitsArray.from_paths(paths).imarith(crossed, "-")
+    assert [path.read_bytes() for path in paths] == before
+    made = FitsArray.from_paths(paths).imarith(crossed, "-", save_to=tmp_path / "out")
+    assert [float(image.data()[0, 0]) for image in made] == [-1.0, 1.0]
+    FitsArray.from_paths(paths).imarith(FitsArray.from_paths(paths), "+")
+    assert [float(Fits.from_path(path).data()[0, 0]) for path in paths] == [2.0, 4.0]
 
 
 def test_align_reference_by_position_or_image(small_header: fits.Header) -> None:
