@@ -1,4 +1,8 @@
-"""The main window: the file tree on the left, the MDI area (viewers) on the right, and File → Import files…."""
+"""The main window: tool panel and file tree on the left, the MDI area on the right, menu bar and status bar.
+
+The tool panel and the menus Calibrate, Geometry, Measure, Header and Tools
+show the same actions, made from :data:`myrafgui.tools.GROUPS`.
+"""
 
 from __future__ import annotations
 
@@ -6,21 +10,27 @@ import logging
 from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
-from typing import cast
+from typing import TypeVar
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import settings, style
 from myrafgui.filetree import FileTree
 from myrafgui.hedit import HeditWindow
-from myrafgui.importing import FILE_FILTER, ImportDialog
-from myrafgui.jobs import Jobs
+from myrafgui.importing import FILE_FILTER, ImportDialog, read_in_background
+from myrafgui.jobs import Job, Jobs
+from myrafgui.palette import CommandPalette, entries
+from myrafgui.statusbar import StatusBar
+from myrafgui.tools import GROUPS, NOT_YET, Tool
 from myrafgui.ui.ui_main_window import Ui_MainWindow
 from myrafgui.viewer import Viewer
 from myrafgui.widgets import Toaster
 from myraflib import version_string
+from myraflib.config import config
 
 logger = logging.getLogger(__name__)
+
+Window = TypeVar("Window", bound=QtWidgets.QWidget)
 
 
 def icon() -> QtGui.QIcon:
@@ -41,10 +51,77 @@ class MainWindow(QtWidgets.QMainWindow):
         self.jobs = Jobs(self)
         self.files = FileTree(self.ui.fileTree, self)
         self.files.display_requested.connect(self.display)
+        self.status = StatusBar(self.ui.statusbar, self.jobs)
+        self.tools: dict[str, QtGui.QAction] = {}
+        self._fill_menus()
+        self.ui.mdi.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.ui.mdi.customContextMenuRequested.connect(self._mdi_menu)
+        self.ui.mdi.subWindowActivated.connect(lambda window: self.status.show_cursor())
         self.ui.actionImport.triggered.connect(lambda checked=False: self.import_files())
         self.ui.dockFiles.setTitleBarWidget(QtWidgets.QWidget())  # no title bar: the tree starts at the top
         if not settings.restore_window(self):
             self.resize(1280, 800)
+        self.ui.actionFullScreen.setChecked(self.isFullScreen())
+        self.ui.actionTabs.setChecked(bool(config.get("gui.tabs")))
+
+    # ----- menus and the tool panel -------------------------------------------
+
+    def _fill_menus(self) -> None:
+        """Add the tools to their menus and the tool panel, the file tree's actions, and connect the fixed ones."""
+        ui, files = self.ui, self.files
+        menus = {"Calibrate": ui.menuCalibrate, "Geometry": ui.menuGeometry, "Measure": ui.menuMeasure,
+                 "Header": ui.menuHeader, "Tools": ui.menuTools}
+        for group, tools in GROUPS.items():
+            menu = menus[group]
+            menu.setToolTipsVisible(True)
+            for tool in tools:
+                self.tools[tool.name] = self._tool_action(tool)
+                menu.addAction(self.tools[tool.name])
+            button = QtWidgets.QToolButton(ui.toolPanel)
+            button.setText(group)
+            button.setIcon(style.tool_icon(f"{group.lower()}.svg"))
+            button.setToolTip(f"{group}: " + ", ".join(tool.name for tool in tools))
+            button.setMenu(menu)
+            button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+            button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+            ui.toolPanel.addWidget(button)
+        ui.menuEdit.addActions([files.rename_action, files.merge_action, files.group_by_action, files.remove_action])
+        ui.menuView.insertAction(ui.actionFullScreen, files.display_action)
+        ui.menuView.insertAction(ui.actionFullScreen, ui.toolPanel.toggleViewAction())
+        ui.actionQuit.triggered.connect(lambda checked=False: self.close())
+        ui.actionFullScreen.toggled.connect(self._full_screen)
+        ui.actionTile.triggered.connect(lambda checked=False: self.tile())
+        ui.actionCascade.triggered.connect(lambda checked=False: self.cascade())
+        ui.actionTabs.toggled.connect(self.set_tabs)
+        ui.actionCloseWindow.triggered.connect(lambda checked=False: ui.mdi.closeActiveSubWindow())
+        ui.actionCloseAll.triggered.connect(lambda checked=False: ui.mdi.closeAllSubWindows())
+        ui.actionFindTool.triggered.connect(lambda checked=False: self.find_tool())
+        ui.actionAbout.triggered.connect(lambda checked=False: self.about())
+
+    def _tool_action(self, tool: Tool) -> QtGui.QAction:
+        """Return the action that opens ``tool`` (disabled while it has no form)."""
+        action = QtGui.QAction(tool.name, self)
+        action.setToolTip(tool.about if tool.open is not None else f"{tool.about}. {NOT_YET}")
+        action.setEnabled(tool.open is not None)
+        if tool.shortcut:
+            action.setShortcut(QtGui.QKeySequence(tool.shortcut))
+        if (opener := tool.open) is not None:
+            action.triggered.connect(lambda checked=False: opener(self))
+        return action
+
+    def _full_screen(self, on: bool) -> None:
+        full = QtCore.Qt.WindowState.WindowFullScreen
+        self.setWindowState(self.windowState() | full if on else self.windowState() & ~full)
+
+    def find_tool(self) -> CommandPalette:
+        """Open the command palette (Ctrl+K) over the menu bar's actions."""
+        palette = CommandPalette(self, entries(self.ui.menubar, skip=self.ui.actionFindTool))
+        palette.open()
+        return palette
+
+    def about(self) -> None:
+        """Show the version and release name."""
+        QtWidgets.QMessageBox.about(self, "About MYRaf", f"MYRaf {version_string()}")
 
     # ----- the MDI area -----------------------------------------------------
 
@@ -54,6 +131,8 @@ class MainWindow(QtWidgets.QMainWindow):
         window.setWindowTitle(title)
         window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         style.flatten_title(window)
+        for action in window.systemMenu().actions():  # Qt gives each window its own Ctrl+W: it is in our Window menu
+            action.setShortcuts([])
         window.show()
         return window
 
@@ -66,21 +145,61 @@ class MainWindow(QtWidgets.QMainWindow):
             active.setWindowTitle(title)
             return viewer
         viewer = Viewer(paths)
+        viewer.cursor_moved.connect(self.status.show_cursor)
         window = self.add_window(viewer, title)
         window.resize(640, 860)  # tall enough for a square image under the info and buttons
         return viewer
 
-    def open_hedit(self) -> HeditWindow:
-        """Open the one Hedit window, or bring it to the front; it follows the file tree."""
+    def open_once(self, kind: type[Window], title: str, width: int = 620, height: int = 620) -> Window:
+        """Open the one window of ``kind`` (made as ``kind(self)``), or bring it to the front."""
         for window in self.ui.mdi.subWindowList():
-            if isinstance(window.widget(), HeditWindow):
+            widget = window.widget()
+            if isinstance(widget, kind):
                 window.showNormal()
                 self.ui.mdi.setActiveSubWindow(window)
-                return cast(HeditWindow, window.widget())
-        editor = HeditWindow(self)
-        window = self.add_window(editor, "Hedit")
-        window.resize(620, 620)
-        return editor
+                return widget
+        made = kind(self)
+        self.add_window(made, title).resize(width, height)
+        return made
+
+    def open_hedit(self) -> HeditWindow:
+        """Open the one Hedit window, or bring it to the front; it follows the file tree."""
+        return self.open_once(HeditWindow, "Hedit")
+
+    def viewers(self) -> list[Viewer]:
+        """Return the open viewers."""
+        widgets = [window.widget() for window in self.ui.mdi.subWindowList()]
+        return [widget for widget in widgets if isinstance(widget, Viewer)]
+
+    def tile(self) -> None:
+        """Lay the windows out side by side (leaving the tabs)."""
+        self.ui.actionTabs.setChecked(False)
+        self.ui.mdi.tileSubWindows()
+
+    def cascade(self) -> None:
+        """Lay the windows out one over the other (leaving the tabs)."""
+        self.ui.actionTabs.setChecked(False)
+        self.ui.mdi.cascadeSubWindows()
+
+    def set_tabs(self, on: bool) -> None:
+        """Show the windows as tabs, or as windows again; kept in the settings."""
+        mode = QtWidgets.QMdiArea.ViewMode
+        self.ui.mdi.setViewMode(mode.TabbedView if on else mode.SubWindowView)
+        self.ui.mdi.setTabsClosable(True)
+        if config.get("gui.tabs") != on:
+            config.set("gui.tabs", on)
+
+    def _mdi_menu(self, position: QtCore.QPoint) -> None:
+        """Right click on the empty MDI area: Tile, Cascade, Tabs."""
+        if self.ui.mdi.viewport().childAt(position) is not None:
+            return  # on a window
+        menu = QtWidgets.QMenu(self)
+        menu.addActions([self.ui.actionTile, self.ui.actionCascade, self.ui.actionTabs])
+        self.show_menu(menu, self.ui.mdi.viewport().mapToGlobal(position))
+
+    def show_menu(self, menu: QtWidgets.QMenu, position: QtCore.QPoint) -> None:
+        """Open a context menu and wait for the choice (tests replace this)."""
+        menu.exec(position)
 
     # ----- files ------------------------------------------------------------
 
@@ -94,6 +213,18 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog = ImportDialog(self, [Path(path) for path in paths])
         dialog.start()
         return dialog
+
+    def refresh_files(self, paths: Sequence[Path]) -> Job:
+        """The files changed on disk: viewers show them again, and the tree's statistics are read again."""
+        for viewer in self.viewers():
+            viewer.reload(paths)
+        return read_in_background(self, paths, self.files.update_stats)
+
+    def add_files(self, paths: Sequence[Path], name: str) -> Job | None:
+        """Add a group ``name`` of files an operation made, once their statistics are read in the background."""
+        if not paths:
+            return None
+        return read_in_background(self, paths, lambda read: self.files.add_group(read, name))
 
     # ----- messages ---------------------------------------------------------
 

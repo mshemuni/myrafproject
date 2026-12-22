@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -55,6 +55,19 @@ def read_files(paths: Sequence[Path], progress: Reporter, cancel: threading.Even
     finally:
         progress.close()
     return result
+
+
+def read_in_background(window: MainWindow, paths: Sequence[Path], use: Callable[[list[Imported]], object]) -> Job:
+    """Read the statistics of ``paths`` as a job, without a dialog; ``use`` gets the files read."""
+    def done(result: ImportResult) -> None:
+        if result.entries:
+            use(result.entries)
+        if result.failed:
+            window.show_message(f"{len(result.failed)} file(s) could not be read: {result.failed[0][0].name}",
+                                error=True)
+
+    return window.jobs.submit("Read statistics", lambda progress, cancel: read_files(paths, progress, cancel),
+                              on_result=done)
 
 
 class ImportDialog(JobDialog):

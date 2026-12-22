@@ -59,13 +59,11 @@ def _messages(window: MainWindow) -> str:
 # ----- the window ---------------------------------------------------------------------
 
 
-def test_window_has_only_import(window: MainWindow) -> None:
+def test_window(window: MainWindow) -> None:
     assert "MYRaf" in window.windowTitle() and not window.windowIcon().isNull()
-    assert [action.text() for action in window.menuBar().actions()] == ["&File"]
     assert window.ui.fileTree.isHeaderHidden()  # no Name / Value header
     title = window.ui.dockFiles.titleBarWidget()
     assert title is not None and title.sizeHint().height() <= 0  # no "Files" title bar
-    assert [action.text() for action in window.ui.menuFile.actions()] == ["&Import files…"]
     assert window.ui.mdi is window.centralWidget() and window.ui.dockFiles.isVisible()
 
 
@@ -197,8 +195,9 @@ def test_rename_group_keeps_the_count(window: MainWindow, qtbot: Any, frames: li
     editor = window.ui.fileTree.findChild(QtWidgets.QLineEdit)
     assert editor is not None and editor.text() == "Group 1"  # the name only, without "(4)"
     editor.setText("Science")
-    tree = window.ui.fileTree  # commit as Return does (a synthetic key press does not reach it offscreen)
-    tree.itemDelegateForColumn(0).setModelData(editor, tree.model(), tree.indexFromItem(group, 0))
+    qtbot.keyClick(editor, QtCore.Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: group.text(0) == "Science (4)", timeout=5000)
+    assert window.ui.mdi.subWindowList() == []  # Enter ended the renaming; it did not also Display the group
     assert group.text(0) == "Science (4)" and window.files.group("Science") is group
     group.setText(0, "  ")  # an empty name is not kept
     assert window.files.name(group).startswith("Group ") and group.text(0).endswith("(4)")

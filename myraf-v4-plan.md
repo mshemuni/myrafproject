@@ -298,6 +298,9 @@ src/myrafgui/
   __init__.py
   app.py            main(): started by `myraf gui`; logging setup, QApplication, theme, MainWindow
   main_window.py    MainWindow: tool panel, file table, MDI area, menu bar, Ctrl+K palette; menu actions -> open forms
+  tools.py          the one list of tools, by group: feeds the tool panel, the menus and Ctrl+K
+  palette.py        the Ctrl+K command palette, over the menu bar's actions
+  statusbar.py      running job, segmented progress bar, Cancel, cursor position and value
   viewer.py         image window (ginga): Single, Play and Compare modes, view controls, picking
   results.py        result window for any QTable: sort, filter, Copy, Export, Plot
   forms/
@@ -307,12 +310,12 @@ src/myrafgui/
     observatories.py, settings.py, about.py, log.py
   jobs.py           Worker (QRunnable) + signals: progress, result, error; runs library calls off the main thread
   settings.py       thin Qt-side wrapper around myraflib.config (the store itself is shared with the CLI)
-  widgets.py        QToaster, MultiSelectDialog, the file table model, segmented progress bar, table/list helpers
+  widgets.py        QToaster, MultiSelectDialog, table/list helpers
   ui/               .ui files + generated Ui_* modules (pyside6-uic output, committed, never edited by hand; a test checks they match)
   assets/           myraf.png and other icons (package data)
 ```
 - **Main window layout** (agreed in v0.0.96 from mockups; replaces v3's right-click menus):
-  - Left, a narrow tool panel of icons grouped as Calibrate (CCDProc, Combine, Cosmic), Geometry (Align, Shift, Rotate, Crop, Bin), Measure (Statistics, Detection, Photometry, WCS), Header (Header, Hedit, Hselect, Hcalc) and Tools. Clicking a group lists its tools; picking one opens its form.
+  - Left, a narrow tool panel of icons grouped as Calibrate (CCDProc, Combine, Cosmic), Geometry (Align, Shift, Rotate, Crop, Bin), Measure (Statistics, Detection, Photometry, WCS), Header (Header, Hedit, Hselect, Hcalc) and Tools. Clicking a group lists its tools; picking one opens its form. Astrometry is under Measure and Arithmetic under Tools. A tool whose form is not built yet is shown disabled.
   - Left, next to it, the file tree (since v0.0.101; replaces the file table with keyword columns, filter box and "unsaved" group):
     - Each File → Import files… makes a new group of the chosen files. A group can be renamed (F2 or double-click) and groups can be merged (select two or more, Ctrl+M). Group by a header keyword (`group_by`) replaces the group with one group per value, named after it (e.g. "Group 1 · V", "Group 1 · R").
     - Each file is a row; under it, rows with its `imstat` values, as `myraf stat` gives them: `npix`, `mean`, `stddev`, `min`, `max`.
@@ -326,11 +329,11 @@ src/myrafgui/
   - Play: the selected files in order, with a frame slider, play/pause, fps and loop, all on one scale so changes in brightness are real; "Blink 2" switches between two files.
   - Compare: two selected files side by side with pan, zoom, rotation and cursor linked; "Show A − B" shows the difference image; "Swap" exchanges them. More than two images are compared by tiling viewers.
 - **Dependencies go one way:** `myrafcli` and `myrafgui` both use `myraflib`; `myraflib` imports neither of them and never imports Qt (a test checks this). The one `myraf` script points to `myrafcli:main`; `myraf gui` imports `myrafgui` only when run and calls `myrafgui.app:main`. Without the `gui` extra, `myraf gui` prints "install myraf[gui]" instead of an import traceback.
-- **`BaseForm`** holds the shared behaviour: settings load/save, getting files from the tree, drag and drop, running a job, and saving results. Each form only builds its parameters and calls one `Fits`/`FitsArray` method. This removes the 14 copied settings methods and the per-form helpers.
+- **`BaseForm`** holds the shared behaviour: settings load/save, getting files from the tree, running a job, and saving results. After a run in place, the tree's statistics and the open viewers are read again; files saved to a folder become a new group. A form cannot be closed while its job runs. Each form only builds its parameters and calls one `Fits`/`FitsArray` method. This removes the 14 copied settings methods and the per-form helpers.
 - **Background jobs:** every library call runs through `jobs.Worker` on a `QThreadPool`. Progress shows in the status bar and errors in a toast. The window stays responsive. Viewer updates stay on the main thread.
 - **Files in the new model:**
   - The tree still lists files on disk.
-  - Forms load them lazily (`FitsArray.from_paths`) and write results with `FitsArray.save(directory)` or `save_to`. An operation that would rewrite files in place asks for confirmation once ("don't ask again" is a setting).
+  - Forms load them lazily (`FitsArray.from_paths`) and write results with `FitsArray.save(directory)` or `save_to`. An operation that would rewrite files in place asks for confirmation once per form ("don't ask again" is the setting `gui.confirm_in_place`).
   - `import_video` saves the frames to a folder the user picks, which removes the `is_temp` workaround.
   - The display keeps an in-memory `Fits`, so a preview doesn't need a file.
 - **Photometry form:** fields for the IRAF parameters (apertures, annulus, dannulus, zmag, itime, epadu, readnoise, centering and sky algorithms) and for tracking (`track`, `reference`), passed to `photometry(...)`. The readnoise field's tooltip says it is recorded only and does not change the errors. The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
@@ -419,7 +422,7 @@ src/myrafgui/
 7. **GUI.** Build `myrafgui/` fresh in PySide6, following the layout described under "GUI" (v3's GUI is only a reference for features and form contents). Forms are drawn in Qt Designer as `.ui` files in `myrafgui/ui/` (v3's forms in git history are the reference for their contents) and compiled with `pyside6-uic`; generated `Ui_*` modules are never edited by hand. Each form in `forms/` calls one `Fits`/`FitsArray` method, and all work runs through background jobs. Six steps, one commit each (split in v0.0.97), each with its `pytest-qt` tests:
    - **Before 7a**, in `myraflib`, with tests: the progress reporter and the cancel event (question 78).
    - **7a.** The bare window (narrowed in v0.0.101, to grow one piece at a time): `app.py` (logging, theme, startup cleanup), `main_window.py` with only the MDI area, the file tree and File → Import files…, the modal import with Cancel, the tree's group actions (rename, merge, group by), `settings.py` (window layout), `jobs.py`, `widgets.py`, and the offscreen smoke test.
-   - **7b.** Working with files: the tool panel, the rest of the menu bar, Ctrl+K, the status bar's segmented progress and Cancel, `BaseForm`, `viewer.py` (Single, Play, Compare, view controls, picking), `results.py`, and the context menus.
+   - **7b.** Working with files: the tool panel, the rest of the menu bar, Ctrl+K, the status bar's segmented progress and Cancel, `BaseForm`, `viewer.py` (Single, Play, Compare, view controls, picking), `results.py`, and the context menus. In four parts (split in v0.0.104), each with its context menus: the window shell and `BaseForm` (issue #24), the result window with the Statistics form brought forward from 7e (#25), Compare and Blink (#26), picking (#27).
    - **7c.** Header forms: Header, Hedit, Hselect, Hcalc, history.
    - **7d.** Processing forms: Arithmetic, Shift, Rotate, Crop, Bin, Align, Cosmic, CCDProc, Combine.
    - **7e.** Measurement forms: Statistics, Detection, Photometry (with tracking), WCS, Astrometry.
@@ -527,10 +530,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.103**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.104**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.104 | 2026-12-22 | Phase 7b split into four parts (issues #24–#27); the Statistics form moves there from 7e. `tools.py`, `palette.py` and `statusbar.py` added to the GUI layout; tools without a form are shown disabled; Astrometry goes under Measure, Arithmetic under Tools. `BaseForm`: no drag and drop (forms run on the tree's selection), refresh after a run in place, new group after saving to a folder. |
 | v0.0.103 | 2026-12-22 | Speed target for question 44 set (issue #17): under 10 s for any one `match_iraf=True` operation on `sample.fits`, measured at 7.2 s at most after speeding up `lsinc` (same pixels); checked by `tests/test_speed.py`, only on request (`pytest -m speed`). |
 | v0.0.102 | 2026-12-22 | Open question 61 decided (issue #4): IRAF 2.18.1 outputs confirm that `reflect` mirrors about the edge pixel and `blkavg` averages partial edge blocks over their own pixels. First golden files saved in `tests/golden/iraf/`; `imshift` with `sinc`/`lsinc` deliberately differs from IRAF, which has a bug there. |
 | v0.0.101 | 2026-12-10 | File tree replaces the file table: Import files makes a group; groups renamed, merged, and split by Group by (the original goes); each file has its `imstat` rows under it; import is one job behind a modal, cancelable dialog that keeps what was imported. Phase 7a narrowed to the bare window (MDI area, file tree, Import files); the tool panel, other menus, Ctrl+K, status bar progress and `BaseForm` move to 7b. |

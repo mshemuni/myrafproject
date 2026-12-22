@@ -77,6 +77,14 @@ class _GroupNameDelegate(QtWidgets.QStyledItemDelegate):
         else:
             super().setEditorData(editor, index)
 
+    def eventFilter(self, editor: QtCore.QObject, event: QtCore.QEvent) -> bool:  # noqa: N802 (Qt's name)
+        """Keep Enter for the editor: it ends the renaming, and must not also run Display."""
+        if (isinstance(event, QtGui.QKeyEvent) and event.type() == QtCore.QEvent.Type.ShortcutOverride
+                and event.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter)):
+            event.accept()
+            return True
+        return super().eventFilter(editor, event)
+
 
 class FileTree(QtCore.QObject):
     """Runs the tree widget of the main window's Files dock."""
@@ -91,7 +99,9 @@ class FileTree(QtCore.QObject):
         self._next = 1
         tree.setItemDelegateForColumn(0, _GroupNameDelegate(tree))
         self.display_action = self._action("Display", "Return", self.display)
-        self.hedit_action = self._action("Edit header…", "Ctrl+E", self.edit_header)
+        self.hedit_action = QtGui.QAction("Edit header…", self.tree)  # for the context menu, which shows the key;
+        self.hedit_action.setShortcut(QtGui.QKeySequence("Ctrl+E"))  # the key itself belongs to the Header menu
+        self.hedit_action.triggered.connect(lambda checked=False: self.edit_header())
         self.rename_action = self._action("Rename group", "F2", self.rename)
         self.merge_action = self._action("Merge groups", "Ctrl+M", self.merge)
         self.group_by_action = self._action("Group by…", "", self.ask_group_by)
@@ -232,6 +242,17 @@ class FileTree(QtCore.QObject):
         self.tree.blockSignals(True)
         group.setText(0, f"{self.name(group)} ({group.childCount()})")
         self.tree.blockSignals(False)
+
+    def update_stats(self, entries: Sequence[Imported]) -> None:
+        """Show new statistics under every row of the files in ``entries``."""
+        stats = {entry.path: entry.stats for entry in entries}
+        for group in self.groups():
+            for file in children(group):
+                for row in children(file):
+                    value = stats.get(Path(file.data(0, PATH)), {}).get(row.text(0))
+                    if value is not None:
+                        row.setData(1, VALUE, value)
+                        row.setText(1, format_value(value))
 
     def rename(self, group: QtWidgets.QTreeWidgetItem | None = None) -> None:
         """Start editing the name of ``group`` (default: the current group)."""

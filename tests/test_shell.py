@@ -1,0 +1,410 @@
+"""Phase 7b: the tool panel, menus, Ctrl+K, status bar, MDI layouts and BaseForm (with a small form)."""
+
+import threading
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from astropy.io import fits
+
+pytest.importorskip("PySide6")
+from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
+
+from myrafgui import app  # noqa: E402
+from myrafgui.forms.base import BaseForm, Operation, field_value, set_field  # noqa: E402
+from myrafgui.hedit import HeditWindow  # noqa: E402
+from myrafgui.main_window import MainWindow  # noqa: E402
+from myrafgui.palette import plain  # noqa: E402
+from myrafgui.statusbar import SegmentedBar  # noqa: E402
+from myrafgui.tools import GROUPS, NOT_YET  # noqa: E402
+from myrafgui.widgets import Toaster  # noqa: E402
+from myraflib.config import config  # noqa: E402
+from myraflib.errors import Cancelled  # noqa: E402
+
+
+@pytest.fixture
+def window(qtbot: Any) -> MainWindow:
+    main = app.create_window()
+    qtbot.addWidget(main)
+    main.show()
+    return main
+
+
+@pytest.fixture
+def frames(tmp_path: Path) -> list[Path]:
+    paths = []
+    for index in range(3):
+        path = tmp_path / f"frame{index}.fits"
+        fits.PrimaryHDU(np.full((6, 8), index + 1, dtype=np.float32)).writeto(path)
+        paths.append(path)
+    return paths
+
+
+@pytest.fixture
+def loaded(window: MainWindow, qtbot: Any, frames: list[Path]) -> MainWindow:
+    """The window with the frames imported and their group selected."""
+    dialog = window.import_files(frames)
+    assert dialog is not None
+    qtbot.waitUntil(lambda: dialog.result_ is not None, timeout=10000)
+    window.files.tree.setCurrentItem(window.files.groups()[0])
+    return window
+
+
+def _messages(window: MainWindow) -> str:
+    return " | ".join(toast.label.text() for toast in window.ui.mdi.findChildren(Toaster))
+
+
+def _idle(window: MainWindow, qtbot: Any) -> None:
+    qtbot.waitUntil(lambda: not window.jobs.busy(), timeout=10000)
+
+
+class AddForm(BaseForm):
+    """Adds a number to the images."""
+
+    title = "Add"
+    makes_images = True
+    gate: threading.Event | None = None
+    fail: BaseException | None = None
+
+    def build(self) -> None:
+        self.number = QtWidgets.QDoubleSpinBox(self.ui.body)
+
+    def fields(self) -> Mapping[str, QtWidgets.QWidget]:
+        return {"operations.arithmetic.default_value": self.number}
+
+    def operation(self, save_to: Path | None) -> Operation:
+        number, gate, fail = self.number.value(), self.gate, self.fail
+        if number == 0:
+            raise ValueError("nothing to add")
+
+        def add(images: Any) -> Any:
+            if gate is not None:
+                gate.wait(10)
+            if fail is not None:
+                raise fail
+            return images.imarith(number, "+", save_to=save_to)
+
+        return add
+
+
+class MeanForm(BaseForm):
+    """Makes a table, not images."""
+
+    title = "Means"
+    result: Any = None
+
+    def operation(self, save_to: Path | None) -> Operation:
+        assert save_to is None
+        return lambda images: images.imstat()
+
+    def done(self, result: Any) -> None:
+        self.result = result
+
+
+# ----- menus, tool panel, palette -----------------------------------------------------
+
+
+def test_menus_and_tool_panel_show_the_same_tools(window: MainWindow) -> None:
+    menus = {plain(action.text()): action.menu() for action in window.ui.menubar.actions()}
+    assert list(menus) == ["File", "Edit", "View", "Calibrate", "Geometry", "Measure", "Header", "Window", "Tools",
+                           "Help"]
+    buttons = [button for button in window.ui.toolPanel.findChildren(QtWidgets.QToolButton) if button.menu()]
+    assert [button.text() for button in buttons] == list(GROUPS)
+    for button in buttons:
+        tools = GROUPS[button.text()]
+        assert button.menu() is menus[button.text()] and not button.icon().isNull()
+        assert [action.text() for action in button.menu().actions()] == [tool.name for tool in tools]
+        for tool in tools:
+            action = window.tools[tool.name]
+            assert action.isEnabled() == (tool.open is not None) == (NOT_YET not in action.toolTip())
+
+
+def test_shortcuts_are_unique(window: MainWindow) -> None:
+    keys = [action.shortcut().toString() for top in window.ui.menubar.actions() for action in top.menu().actions()
+            if not action.shortcut().isEmpty()]
+    assert len(keys) == len(set(keys)) and {"Ctrl+O", "Ctrl+K", "Ctrl+E", "Ctrl+W"} <= set(keys)
+
+
+def test_keys_reach_the_menu_actions(window: MainWindow, qtbot: Any) -> None:
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow, timeout=5000)
+    window.ui.fileTree.setFocus()  # the tree has Ctrl+E in its context menu too: no ambiguity
+    qtbot.keyClick(window.ui.fileTree, QtCore.Qt.Key.Key_E, QtCore.Qt.KeyboardModifier.ControlModifier)
+    (sub,) = window.ui.mdi.subWindowList()
+    assert isinstance(sub.widget(), HeditWindow)
+    qtbot.keyClick(window.ui.fileTree, QtCore.Qt.Key.Key_W, QtCore.Qt.KeyboardModifier.ControlModifier)
+    qtbot.waitUntil(lambda: window.ui.mdi.subWindowList() == [], timeout=5000)
+
+
+def test_palette_finds_and_runs_a_tool(window: MainWindow, qtbot: Any) -> None:
+    palette = window.find_tool()
+    qtbot.waitUntil(palette.search.hasFocus, timeout=5000)
+    names = [entry.name for entry in palette.entries]
+    assert {"Hedit", "Photometry", "Import files", "Tile"} <= set(names) and "Find a tool" not in names
+    palette.search.setText("zero dark")  # found by what it does
+    assert "CCDProc" in [entry.name for entry in palette.shown]
+    palette.run()  # not available: nothing happens
+    assert palette.isVisible()
+    palette.search.setText("no such tool")
+    assert palette.shown == []
+    palette.move_by(1)
+    palette.search.setText("hed")
+    assert palette.shown[0].name == "Hedit" and palette.list.currentRow() == 0
+    qtbot.keyClick(palette.search, QtCore.Qt.Key.Key_Return)
+    assert isinstance(window.ui.mdi.subWindowList()[0].widget(), HeditWindow)
+
+
+def test_palette_keys_move_among_what_can_run(window: MainWindow, qtbot: Any) -> None:
+    palette = window.find_tool()
+    enabled = sum(entry.action.isEnabled() for entry in palette.shown)
+    assert all(entry.action.isEnabled() for entry in palette.shown[:enabled]) and enabled < len(palette.shown)
+    qtbot.keyClick(palette.search, QtCore.Qt.Key.Key_Down)
+    assert palette.list.currentRow() == 1
+    for _ in range(9):
+        qtbot.keyClick(palette.search, QtCore.Qt.Key.Key_PageDown)
+    assert palette.list.currentRow() == enabled - 1
+    qtbot.keyClick(palette.search, QtCore.Qt.Key.Key_Up)
+    assert palette.list.currentRow() == enabled - 2
+
+
+def test_about_and_quit(window: MainWindow, monkeypatch: pytest.MonkeyPatch) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "about", lambda parent, title, text: shown.append(text))
+    window.ui.actionAbout.trigger()
+    assert "Arf" in shown[0]
+    window.ui.actionQuit.trigger()
+    assert not window.isVisible()
+
+
+# ----- the MDI area -------------------------------------------------------------------
+
+
+def test_tile_cascade_and_tabs(window: MainWindow, qtbot: Any) -> None:
+    subs = [window.add_window(QtWidgets.QLabel(str(index)), str(index)) for index in range(2)]
+    modes = QtWidgets.QMdiArea.ViewMode
+    window.ui.actionTabs.trigger()
+    assert window.ui.mdi.viewMode() == modes.TabbedView and config.get("gui.tabs") is True
+    second = app.create_window()  # kept for the next start
+    qtbot.addWidget(second)
+    assert second.ui.mdi.viewMode() == modes.TabbedView
+    window.ui.actionTile.trigger()
+    assert window.ui.mdi.viewMode() == modes.SubWindowView and config.get("gui.tabs") is False
+    assert not subs[0].geometry().intersects(subs[1].geometry())
+    window.ui.actionCascade.trigger()
+    assert subs[0].geometry().intersects(subs[1].geometry())
+    window.ui.actionCloseAll.trigger()
+    assert window.ui.mdi.subWindowList() == []
+
+
+def test_mdi_context_menu_only_on_empty_space(window: MainWindow, monkeypatch: pytest.MonkeyPatch) -> None:
+    menus: list[list[str]] = []
+    monkeypatch.setattr(window, "show_menu",
+                        lambda menu, position: menus.append([plain(action.text()) for action in menu.actions()]))
+    sub = window.add_window(QtWidgets.QLabel("x"), "x")
+    sub.setGeometry(0, 0, 100, 100)
+    window.ui.mdi.customContextMenuRequested.emit(QtCore.QPoint(50, 50))
+    assert menus == []
+    window.ui.mdi.customContextMenuRequested.emit(QtCore.QPoint(300, 300))
+    assert menus == [["Tile", "Cascade", "Tabs"]]
+
+
+# ----- the status bar -----------------------------------------------------------------
+
+
+def test_segmented_bar(qtbot: Any) -> None:
+    bar = SegmentedBar()
+    qtbot.addWidget(bar)
+    bar.grab()  # nothing to draw yet
+    bar.start([2, 2])
+    for segment in (0, 1, 1, 1, 7):  # one too many, and a segment that does not exist
+        bar.advance(segment)
+    assert bar.done == [1, 2] and bar.toolTip() == "3 of 4"
+    image = bar.grab().toImage()
+    ratio = image.width() / bar.width()
+    colours = [image.pixelColor(int(x * ratio), 5).name() for x in (10, 100, 120, 210)]
+    assert colours[0] == colours[2] == colours[3] != colours[1]
+
+
+def test_status_bar_follows_the_jobs(window: MainWindow, qtbot: Any) -> None:
+    gate = threading.Event()
+
+    def work(progress: Any, cancel: threading.Event) -> None:
+        progress.start("work", [2, 1])
+        progress.advance(1)
+        gate.wait(10)
+        if cancel.is_set():
+            raise Cancelled("stopped")
+
+    status = window.status
+    assert not status.job.isVisible() and not status.cancel.isVisible()
+    window.jobs.submit("First", work)
+    window.jobs.submit("Second", lambda progress, cancel: None)
+    qtbot.waitUntil(lambda: status.progress.done == [0, 1], timeout=10000)
+    assert status.job.text() == "First (1 waiting)" and status.cancel.isVisible()
+    status.cancel.click()
+    assert status.job.text().startswith("Cancelling First") and not status.cancel.isEnabled()
+    gate.set()
+    _idle(window, qtbot)
+    assert not status.job.isVisible() and not status.progress.isVisible()
+
+
+def test_status_bar_shows_the_cursor(window: MainWindow, frames: list[Path]) -> None:
+    viewer = window.display(frames[:1], "frame0")
+    viewer._motion(None, None, 2.0, 3.0)
+    assert window.status.cursor.text() == "x 2.0  y 3.0 (0-based)   1"
+    window.add_window(QtWidgets.QLabel("x"), "x")  # another window: no position
+    assert window.status.cursor.text() == ""
+
+
+# ----- BaseForm -----------------------------------------------------------------------
+
+
+def test_form_opens_once_and_follows_the_tree(window: MainWindow, qtbot: Any, frames: list[Path]) -> None:
+    form = window.open_once(AddForm, "Add")
+    assert window.open_once(AddForm, "Add") is form and len(window.ui.mdi.subWindowList()) == 1
+    assert not form.ui.runButton.isEnabled() and "select files" in form.ui.summary.text()
+    assert form.run() is None and "select files or a group" in _messages(window)
+    dialog = window.import_files(frames)
+    assert dialog is not None
+    qtbot.waitUntil(lambda: dialog.result_ is not None, timeout=10000)
+    group = window.files.groups()[0]
+    window.files.tree.setCurrentItem(group)
+    assert form.ui.runButton.isEnabled() and form.ui.summary.text() == "applies to all 3 file(s) of Group 1"
+    window.files.tree.setCurrentItem(group.child(1))
+    assert form.ui.summary.text() == "applies to 1 file(s)"
+
+
+def test_form_in_place_asks_once_then_refreshes(loaded: MainWindow, qtbot: Any, frames: list[Path],
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    answers, asked = [(False, False), (True, False)], []
+
+    def confirm(form: AddForm, text: str) -> tuple[bool, bool]:
+        asked.append(text)
+        return answers.pop(0)
+
+    monkeypatch.setattr(AddForm, "confirm", confirm)
+    viewer = loaded.display(frames, "all")
+    form = loaded.open_once(AddForm, "Add")
+    assert form.run() is None and "nothing to add" in _messages(loaded) and not asked  # refused before asking
+    form.number.setValue(10)
+    assert form.run() is None and fits.getdata(frames[0])[0, 0] == 1  # said no
+    for expected in (11, 21):
+        assert form.run() is not None
+        assert form.busy() and form.run() is None and not form.ui.runButton.isEnabled()
+        _idle(loaded, qtbot)
+        assert fits.getdata(frames[0])[0, 0] == expected
+        assert loaded.files.stats(loaded.files.groups()[0].child(0))["mean"] == pytest.approx(expected)
+        assert viewer.frame is not None and viewer.frame.data[0, 0] == expected
+    assert len(asked) == 2 and "3 file(s)" in asked[0]  # no, yes, then not asked again
+    assert config.get("operations.arithmetic.default_value") == 10 and form.ui.runButton.isEnabled()
+
+
+def test_form_dont_ask_again(loaded: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def press(box: QtWidgets.QMessageBox) -> int:
+        check = box.checkBox()
+        assert check is not None
+        check.setChecked(True)
+        return int(QtWidgets.QMessageBox.StandardButton.Yes)
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", press)
+    form = loaded.open_once(AddForm, "Add")
+    form.number.setValue(1)
+    form.run()
+    _idle(loaded, qtbot)
+    assert config.get("gui.confirm_in_place") is False
+    form.confirmed = False
+    monkeypatch.setattr(AddForm, "confirm", lambda form, text: pytest.fail("asked again"))
+    form.run()
+    _idle(loaded, qtbot)
+
+
+def test_form_saves_to_a_folder(loaded: MainWindow, qtbot: Any, frames: list[Path], tmp_path: Path,
+                                monkeypatch: pytest.MonkeyPatch) -> None:
+    out = tmp_path / "out"
+    form = loaded.open_once(AddForm, "Add")
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory", lambda *args: str(out))
+    form.ui.browseButton.click()
+    form.number.setValue(5)
+    form.ui.runButton.click()
+    _idle(loaded, qtbot)
+    assert fits.getdata(frames[0])[0, 0] == 1 and fits.getdata(out / "frame0.fits")[0, 0] == 6
+    made = loaded.files.group("Add · out")
+    assert loaded.files.paths(made) == [out / path.name for path in frames]
+    assert loaded.files.stats(made.child(2))["mean"] == pytest.approx(8)
+
+
+def test_form_errors_cancel_and_closing(loaded: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(AddForm, "confirm", lambda form, text: (True, False))
+    form = loaded.open_once(AddForm, "Add")
+    form.number.setValue(1)
+    form.fail = RuntimeError("disk full")
+    form.run()
+    _idle(loaded, qtbot)
+    assert "Add failed: disk full" in _messages(loaded)
+    form.fail, form.gate = None, threading.Event()
+    form.run()
+    loaded.ui.mdi.closeAllSubWindows()  # its result needs the form: it stays
+    assert len(loaded.ui.mdi.subWindowList()) == 1 and "cancel it before closing" in _messages(loaded)
+    qtbot.waitUntil(lambda: loaded.jobs.current is not None, timeout=10000)
+    loaded.status.cancel.click()
+    form.gate.set()
+    _idle(loaded, qtbot)
+    assert "Add: cancelled; the files already finished are kept" in _messages(loaded)
+    loaded.ui.mdi.closeAllSubWindows()
+    assert loaded.ui.mdi.subWindowList() == []
+
+
+def test_form_with_a_table(loaded: MainWindow, qtbot: Any) -> None:
+    form = loaded.open_once(MeanForm, "Means")
+    assert not form.ui.outputRow.isVisible()
+    form.ui.folder.setText("/nowhere")  # hidden, so not used
+    form.run()
+    _idle(loaded, qtbot)
+    assert list(form.result["mean"]) == [1, 2, 3]
+
+
+def test_operation_is_the_forms_own(window: MainWindow) -> None:
+    form = window.open_once(BaseForm, "Base")
+    with pytest.raises(NotImplementedError):
+        form.operation(None)
+
+
+def test_added_files_that_cannot_be_read(window: MainWindow, qtbot: Any, tmp_path: Path) -> None:
+    assert window.add_files([], "none") is None
+    window.add_files([tmp_path / "gone.fits"], "gone")
+    _idle(window, qtbot)
+    assert window.files.groups() == [] and "gone.fits" in _messages(window)
+
+
+def test_fields(qtbot: Any, window: MainWindow) -> None:
+    combo = QtWidgets.QComboBox(window)
+    combo.addItems(["a", "b"])
+    for widget, value in [(combo, 1), (QtWidgets.QCheckBox(window), True), (QtWidgets.QSpinBox(window), 7),
+                          (QtWidgets.QDoubleSpinBox(window), 2.5), (QtWidgets.QLineEdit(window), "text")]:
+        set_field(widget, value)
+        assert field_value(widget) == value
+    with pytest.raises(TypeError):
+        field_value(QtWidgets.QLabel(window))
+    with pytest.raises(TypeError):
+        set_field(QtWidgets.QLabel(window), 1)
+
+
+def test_a_setting_that_does_not_fit_is_ignored(window: MainWindow, monkeypatch: pytest.MonkeyPatch,
+                                                caplog: pytest.LogCaptureFixture) -> None:
+    original = config.get
+    monkeypatch.setattr(type(config), "get", lambda self, key: "many" if key.startswith("operations") else
+                        original(key))
+    with caplog.at_level("WARNING"):
+        form = window.open_once(AddForm, "Add")
+    assert form.number.value() == 0 and "not used" in caplog.text
+
+
+def test_tool_icons_take_the_text_colour(window: MainWindow) -> None:
+    from myrafgui import style
+
+    image = style.tool_icon("geometry.svg").pixmap(24, 24).toImage()
+    lit = [QtGui.QColor(image.pixelColor(x, y)) for x in range(24) for y in range(24)
+           if image.pixelColor(x, y).alpha() > 250]
+    assert lit and all(colour.name() == style.colours().text for colour in lit)
