@@ -13,6 +13,7 @@ from astropy.table import QTable, Table
 from astropy.wcs import WCS
 
 from myraflib import _astrometry as A
+from myraflib import temp
 from myraflib.errors import ApiKeyError, CoordinateError, NotSolvedError, ShapeMismatchError, SolveError
 from myraflib.fits import Fits
 
@@ -232,6 +233,26 @@ def test_solve_uploads_image_when_few_sources(fake_astrometry: Any) -> None:
     blank = Fits.from_data_header(np.random.default_rng(0).normal(100, 1, (64, 64)))
     copy(blank).solve_field(api_key="k")
     assert fake_astrometry.calls[0][0] == "image"
+
+
+def test_solve_survives_another_myraf_starting(plain: Fits, fake_astrometry: Any,
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """A MYRaf process that starts cleans leftovers: never the folders of a solve that is running."""
+    save, upload = A._storage.save, FakeAstrometry.solve_from_image
+
+    def save_then_clean(*args: Any, **options: Any) -> None:
+        save(*args, **options)
+        temp.auto_clean()
+
+    def clean_then_upload(self: FakeAstrometry, path: str, **options: Any) -> Any:
+        temp.auto_clean()
+        return upload(self, path, **options)
+
+    monkeypatch.setattr(A._storage, "save", save_then_clean)
+    monkeypatch.setattr(FakeAstrometry, "solve_from_image", clean_then_upload)
+    copy(plain).solve_field(api_key="k", force_image_upload=True)
+    assert fake_astrometry.calls[0][0] == "image"
+    assert len(temp.analyze()) == 0  # both folders are gone when the solve ends
 
 
 def test_solve_needs_key(plain: Fits) -> None:

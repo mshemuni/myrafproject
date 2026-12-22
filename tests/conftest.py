@@ -1,5 +1,6 @@
 """Shared fixtures."""
 
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -21,6 +22,23 @@ def config_folder(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     """Keep every test away from the user's real settings: config uses a fresh empty folder."""
     folder = tmp_path_factory.mktemp("config") / "MYRaf"
     monkeypatch.setattr("myraflib.config._default_folder", lambda: folder)
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def system_temp(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Give every test its own system temp folder, and no MYRaf session yet.
+
+    The CLI and the GUI delete MYRaf's leftovers when they start, so tests that
+    share a temp folder with another run could delete each other's files.
+    """
+    from myraflib import temp
+
+    folder = tmp_path_factory.mktemp("system_temp")
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    monkeypatch.setenv("TMPDIR", str(folder))  # for the processes a test starts
+    monkeypatch.setattr(temp, "_session", None)
+    monkeypatch.setattr(temp, "_leftovers_checked", False)
     return folder
 
 
