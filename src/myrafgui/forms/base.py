@@ -8,6 +8,7 @@ and Run. A subclass gives:
   (with ``writes()`` when it can also only show something);
 - ``build()``: put the fields in ``self.ui.body``;
 - ``fields()``: which field holds which setting (read when the form opens, stored on Run);
+  with ``has_defaults = True`` a button puts them back to their defaults;
 - ``operation(save_to)``: read the fields and return the function to run on
   the files, or raise ``ValueError`` to refuse;
 - ``done(result)``, only to do more than usual with the result: tables open
@@ -19,7 +20,9 @@ status bar shows progress and Cancel. Without a "Save to" folder the files
 themselves are changed, after asking once per form (the setting
 ``gui.confirm_in_place``); the tree's statistics and the viewers are then
 read again. With one, the new files become a new group in the tree.
-A form cannot be closed while its job runs.
+A form that makes one file from many (``one_file = True``) has "Save as"
+instead: ``save_to`` is that file, and an existing one is replaced only after
+asking. A form cannot be closed while its job runs.
 """
 
 from __future__ import annotations
@@ -45,14 +48,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 Operation = Callable[[FitsArray], Any]
+IMAGES = "FITS images (*.fits *.fit *.fts *.fits.gz *.fits.bz2 *.fits.fz *.fz *.gz *.bz2);;All files (*)"
 
 
 def field_value(widget: QtWidgets.QWidget) -> Any:
-    """Return what ``widget`` holds (a combo box: its index, as the settings store it)."""
+    """Return what ``widget`` holds (a combo box: its index, as the settings store it, or its text if typed in)."""
     if isinstance(widget, QtWidgets.QAbstractButton):
         return widget.isChecked()
     if isinstance(widget, QtWidgets.QComboBox):
-        return widget.currentIndex()
+        return widget.currentText() if widget.isEditable() else widget.currentIndex()
     if isinstance(widget, QtWidgets.QSpinBox | QtWidgets.QDoubleSpinBox):
         return widget.value()
     if isinstance(widget, QtWidgets.QLineEdit):
@@ -64,6 +68,8 @@ def set_field(widget: QtWidgets.QWidget, value: Any) -> None:
     """Show ``value`` in ``widget``; the opposite of :func:`field_value`."""
     if isinstance(widget, QtWidgets.QAbstractButton):
         widget.setChecked(bool(value))
+    elif isinstance(widget, QtWidgets.QComboBox) and widget.isEditable():
+        widget.setEditText(str(value))
     elif isinstance(widget, QtWidgets.QComboBox):
         if not 0 <= int(value) < widget.count():
             raise ValueError(f"no entry {value} in the list")
@@ -93,6 +99,8 @@ class BaseForm(QtWidgets.QWidget):
 
     title: ClassVar[str] = ""
     makes_images: ClassVar[bool] = False
+    one_file: ClassVar[bool] = False
+    has_defaults: ClassVar[bool] = False
 
     def __init__(self, window: MainWindow) -> None:
         super().__init__()
@@ -104,10 +112,15 @@ class BaseForm(QtWidgets.QWidget):
         self.subject = ""  # what the last run worked on, for titles
         self.save_to: Path | None = None  # where the last run wrote; None: the files themselves
         self.ui.outputRow.setVisible(self.makes_images)
+        self.ui.defaultsButton.setVisible(self.has_defaults)
+        if self.one_file:
+            self.ui.folderLabel.setText("Save as")
+            self.ui.folder.setPlaceholderText("e.g. master.fits (next to the images)")
         style.set_role(self.ui.summary, "dim")
         self.build()
         self.load_settings()
         self.ui.browseButton.clicked.connect(self._browse)
+        self.ui.defaultsButton.clicked.connect(lambda checked=False: self.load_settings(config.default))
         self.ui.runButton.clicked.connect(lambda checked=False: self.run())
         window.files.selection_changed.connect(self.update_summary)
         self.update_summary()
@@ -143,11 +156,11 @@ class BaseForm(QtWidgets.QWidget):
 
     # ----- settings -----------------------------------------------------------
 
-    def load_settings(self) -> None:
-        """Fill the fields from the settings; one that does not fit keeps the form's own default."""
+    def load_settings(self, read: Callable[[str], Any] | None = None) -> None:
+        """Fill the fields from the settings, or from what ``read`` gives; one that does not fit is left as it is."""
         for key, widget in self.fields().items():
             try:
-                set_field(widget, config.get(key))
+                set_field(widget, (read or config.get)(key))
             except (TypeError, ValueError) as exc:
                 logger.warning("setting %s not used: %s", key, exc)
 
@@ -168,7 +181,7 @@ class BaseForm(QtWidgets.QWidget):
         return self.job is not None
 
     def folder(self) -> Path | None:
-        """Return the "Save to" folder, or ``None`` when empty or not used."""
+        """Return the "Save to" folder ("Save as" file), or ``None`` when empty or not used."""
         text = self.ui.folder.text().strip()
         return Path(text).expanduser() if self.writes() and text else None
 
@@ -194,6 +207,15 @@ class BaseForm(QtWidgets.QWidget):
         box.setCheckBox(never)
         yes = box.exec() == QtWidgets.QMessageBox.StandardButton.Yes
         return yes, yes and never.isChecked()
+
+    def ask(self, question: str) -> bool:
+        """Ask the user a yes or no question (tests replace this)."""
+        buttons = QtWidgets.QMessageBox.StandardButton
+        return QtWidgets.QMessageBox.question(self, self.title, question) == buttons.Yes
+
+    def _may_replace(self, path: Path) -> bool:
+        """Ask before replacing the file ``path``, every time."""
+        return not path.exists() or self.ask(f"{path.name} exists in {path.parent}. Replace it?")
 
     def _may_change(self, count: int) -> bool:
         """Ask before changing the files themselves, once per form and only while the setting is on."""
@@ -226,6 +248,8 @@ class BaseForm(QtWidgets.QWidget):
         in_place = writes and save_to is None
         if in_place and not self._may_change(len(paths)):
             return None
+        if self.one_file and save_to is not None and not self._may_replace(save_to):
+            return None
         self.save_settings()
         self.save_to = save_to
         self.subject = name if whole else paths[0].name if len(paths) == 1 else f"{len(paths)} files of {name}"
@@ -243,7 +267,7 @@ class BaseForm(QtWidgets.QWidget):
         return self.start(
             self.title,
             lambda progress, cancel: operation(FitsArray.from_paths(paths, progress=progress, cancel=cancel)),
-            result, ended, "; the files already finished are kept" if writes else "")
+            result, ended, "; the files already finished are kept" if writes and not self.one_file else "")
 
     def start(self, name: str, function: JobFunction, result: Callable[[Any], object],
               ended: Callable[[], object] | None = None, kept: str = "") -> Job | None:
@@ -279,6 +303,13 @@ class BaseForm(QtWidgets.QWidget):
         return self.job
 
     def _browse(self) -> None:
+        if self.one_file:  # Run asks before replacing a file, so the dialog does not
+            name, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, "Save as", str(self.folder() or ""), IMAGES,
+                options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite)
+            if name:
+                self.ui.folder.setText(name)
+            return
         folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Save to", self.ui.folder.text())
         if folder:
             self.ui.folder.setText(folder)

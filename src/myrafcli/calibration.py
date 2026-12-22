@@ -82,11 +82,9 @@ def register(subparsers: Any) -> None:
 
 
 def run_clean(args: argparse.Namespace) -> int:
-    psfk = None
-    if args.psfk:
-        import numpy as np
+    from myraflib._calibration import read_kernel
 
-        psfk = np.load(args.psfk) if args.psfk.endswith(".npy") else np.loadtxt(args.psfk)
+    psfk = read_kernel(args.psfk) if args.psfk else None
     images = _common.load(args)
     options = {name: getattr(args, name) for name in (
         "sigclip", "sigfrac", "objlim", "gain", "readnoise", "satlevel", "niter", "sepmed", "cleantype", "fsmode",

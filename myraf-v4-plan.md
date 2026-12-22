@@ -403,7 +403,13 @@ src/myrafgui/
 - **Arithmetic and Align** (issue #38): the forms that need a second image. It is chosen in one shared field, `ImageBox` (`choosing.py`): a file of the tree, listed with its group, or the path of any other file, typed or browsed for. The field follows the tree and keeps the choice when a group is renamed, merged or removed.
   - Arithmetic: each image with a number, with one image, or with the images of a group taken one by one in order; "The other way round" puts the other one first. A line writes out what Run would compute. The operator and the number are kept in v3's settings.
   - Align: onto the first of the files, or any image, by the stars or the WCS, with the options of `ResamplingBox`. One file with no reference is refused.
-  - In place, an image that is the other operand, the reference or a master of the same batch is used as it was before the batch: `FitsArray` takes a copy first. Before, only `align` did; `imarith` could read it after it had changed, giving wrong pixels without an error. A `FitsArray` operand that holds one of the images at another position is refused in place.
+  - In place, an image that is the other operand or the reference of the same batch is used as it was before the batch: `FitsArray` takes a copy first (a master that is one of the images is refused, see below). Before, only `align` did; `imarith` could read it after it had changed, giving wrong pixels without an error. A `FitsArray` operand that holds one of the images at another position is refused in place.
+- **Calibration forms** (issue #39): CCDProc, Combine and Cosmic clean. A "Defaults" button puts the options back to IRAF's (Cosmic clean: ccdproc's).
+  - CCDProc: a master zero, dark and flat, each optional and chosen in an `ImageBox`; the dark is scaled by `auto`, by any keyword, or not at all.
+  - `FitsArray.ccdproc` and the single corrections look at every image's header first: when one has another size, was corrected before or lacks the exposure keyword, no file changes. In place, a master that is itself one of the images is refused, as it would be corrected with itself and lost. The CLI gets both.
+  - Combine makes one file ("Save as"; a name alone goes next to the images; an existing file is replaced only after asking, and one of the images combined never). Each kind (plain, zero, dark, flat) keeps its own options; a line says whether they are IRAF's or which ones are not.
+  - Cosmic clean has every parameter of `cosmic_clean`, a PSF file included. The library refuses a gain that is not above 0 and a PSF with even sides.
+  - The options are kept in v3's settings keys with v3's numbers for its lists (`avsigclip` is new: 3; the scaling is stored as `weight`). Defaults that differed from IRAF's or the library's are now theirs: zero, dark and flat combine by average instead of median, the flat with `avsigclip` and `mode`, the dark scaled by `auto`, cosmic rays filled by `meanmask`. A settings file written by v3 keeps its own values; the forms show them.
 - **Logging:** `app.main` configures logging once, writing to the log file in the settings folder. `MainWindow` only uses a logger. Settings get a log level (default INFO for the log file), and later per-module levels.
 - **Smoke tests with `pytest-qt`:** start `MainWindow` offscreen, open each form, and run one job on `sample.fits`.
 
@@ -559,10 +565,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.111**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.112**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.112 | 2026-12-23 | Calibration forms described (issue #39), the last part of phase 7d: CCDProc, Combine and Cosmic clean. Corrections check every image before changing any and refuse a master that is one of the images in place; default options in the settings are now IRAF's and the library's, v3 files keep their own. |
 | v0.0.111 | 2026-12-23 | Arithmetic and Align forms described (issue #38), with one field for choosing a second image (`choosing.py`). In place, an operand, reference or master that is itself one of the images is copied before the batch; crossed pairs are refused. |
 | v0.0.110 | 2026-12-23 | Phase 7d split into three parts (issues #37–#39). Geometry forms described (#37): shared resampling options, the rectangle of Crop drawn or typed, `FitsArray.crop` refuses before any file has changed; forms say how many files they changed or wrote. |
 | v0.0.109 | 2026-12-23 | Header calculator form described (issue #33): the options of `myraf hcalc`, values computed for all files before any is changed, keyword and observatory lists; a target's name is looked up once per process; forms that can also only show (`BaseForm.writes`). Phase 7c is complete. |

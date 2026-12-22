@@ -1,0 +1,432 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>CosmicClean</class>
+ <widget class="QWidget" name="CosmicClean">
+  <layout class="QVBoxLayout" name="cosmicLayout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <layout class="QHBoxLayout" name="columnsLayout">
+     <item>
+      <layout class="QFormLayout" name="detectionLayout">
+       <item row="0" column="0">
+        <widget class="QLabel" name="sigclipLabel">
+         <property name="text">
+          <string>Sigma limit</string>
+         </property>
+         <property name="buddy">
+          <cstring>sigclip</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QLineEdit" name="sigclip">
+         <property name="toolTip">
+          <string>How many sigma above its surroundings a cosmic ray is (sigclip)</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="sigfracLabel">
+         <property name="text">
+          <string>Neighbours</string>
+         </property>
+         <property name="buddy">
+          <cstring>sigfrac</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="1">
+        <widget class="QLineEdit" name="sigfrac">
+         <property name="toolTip">
+          <string>The limit for pixels next to one, as a fraction of the sigma limit (sigfrac)</string>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="0">
+        <widget class="QLabel" name="objlimLabel">
+         <property name="text">
+          <string>Contrast</string>
+         </property>
+         <property name="buddy">
+          <cstring>objlim</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="1">
+        <widget class="QLineEdit" name="objlim">
+         <property name="toolTip">
+          <string>The least contrast between a cosmic ray and a star; higher spares stars (objlim)</string>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="0">
+        <widget class="QLabel" name="niterLabel">
+         <property name="text">
+          <string>Iterations</string>
+         </property>
+         <property name="buddy">
+          <cstring>niter</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="1">
+        <widget class="QSpinBox" name="niter">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>How many times the image is searched (niter)</string>
+         </property>
+         <property name="keyboardTracking">
+          <bool>false</bool>
+         </property>
+         <property name="minimum">
+          <number>1</number>
+         </property>
+         <property name="maximum">
+          <number>99</number>
+         </property>
+         <property name="value">
+          <number>4</number>
+         </property>
+        </widget>
+       </item>
+       <item row="4" column="0">
+        <widget class="QLabel" name="gainLabel">
+         <property name="text">
+          <string>Gain</string>
+         </property>
+         <property name="buddy">
+          <cstring>gain</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="4" column="1">
+        <widget class="QLineEdit" name="gain">
+         <property name="toolTip">
+          <string>Electrons per ADU</string>
+         </property>
+        </widget>
+       </item>
+       <item row="5" column="0">
+        <widget class="QLabel" name="readnoiseLabel">
+         <property name="text">
+          <string>Read noise</string>
+         </property>
+         <property name="buddy">
+          <cstring>readnoise</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="5" column="1">
+        <widget class="QLineEdit" name="readnoise">
+         <property name="toolTip">
+          <string>In electrons</string>
+         </property>
+        </widget>
+       </item>
+       <item row="6" column="0">
+        <widget class="QLabel" name="satlevelLabel">
+         <property name="text">
+          <string>Saturation</string>
+         </property>
+         <property name="buddy">
+          <cstring>satlevel</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="6" column="1">
+        <widget class="QLineEdit" name="satlevel">
+         <property name="toolTip">
+          <string>Pixels at this level are left alone, in ADU (satlevel)</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+     <item>
+      <spacer name="columnGap">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+       <property name="sizeType">
+        <enum>QSizePolicy::Policy::Fixed</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>8</width>
+         <height>1</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <layout class="QFormLayout" name="cleaningLayout">
+       <item row="0" column="0">
+        <widget class="QLabel" name="cleantypeLabel">
+         <property name="text">
+          <string>Fill with</string>
+         </property>
+         <property name="buddy">
+          <cstring>cleantype</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QComboBox" name="cleantype">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>What replaces a cosmic ray (cleantype)</string>
+         </property>
+         <item>
+          <property name="text">
+           <string>median</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>medmask</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>meanmask</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>idw</string>
+          </property>
+         </item>
+        </widget>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="fsmodeLabel">
+         <property name="text">
+          <string>Fine structure</string>
+         </property>
+         <property name="buddy">
+          <cstring>fsmode</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="1">
+        <widget class="QComboBox" name="fsmode">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>How stars are told from cosmic rays: by a median filter, or by a PSF (fsmode)</string>
+         </property>
+         <item>
+          <property name="text">
+           <string>median</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>convolve</string>
+          </property>
+         </item>
+        </widget>
+       </item>
+       <item row="2" column="0">
+        <widget class="QLabel" name="psfmodelLabel">
+         <property name="text">
+          <string>PSF model</string>
+         </property>
+         <property name="buddy">
+          <cstring>psfmodel</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="1">
+        <widget class="QComboBox" name="psfmodel">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>For the fine structure by convolve</string>
+         </property>
+         <item>
+          <property name="text">
+           <string>gauss</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>moffat</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>gaussx</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>gaussy</string>
+          </property>
+         </item>
+        </widget>
+       </item>
+       <item row="3" column="0">
+        <widget class="QLabel" name="psffwhmLabel">
+         <property name="text">
+          <string>PSF FWHM</string>
+         </property>
+         <property name="buddy">
+          <cstring>psffwhm</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="1">
+        <widget class="QLineEdit" name="psffwhm">
+         <property name="toolTip">
+          <string>In pixels</string>
+         </property>
+        </widget>
+       </item>
+       <item row="4" column="0">
+        <widget class="QLabel" name="psfsizeLabel">
+         <property name="text">
+          <string>PSF size</string>
+         </property>
+         <property name="buddy">
+          <cstring>psfsize</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="4" column="1">
+        <widget class="QSpinBox" name="psfsize">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>The side of the PSF in pixels, an odd number</string>
+         </property>
+         <property name="keyboardTracking">
+          <bool>false</bool>
+         </property>
+         <property name="minimum">
+          <number>3</number>
+         </property>
+         <property name="maximum">
+          <number>999</number>
+         </property>
+         <property name="singleStep">
+          <number>2</number>
+         </property>
+         <property name="value">
+          <number>7</number>
+         </property>
+        </widget>
+       </item>
+       <item row="5" column="0">
+        <widget class="QLabel" name="psfbetaLabel">
+         <property name="text">
+          <string>Moffat beta</string>
+         </property>
+         <property name="buddy">
+          <cstring>psfbeta</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="5" column="1">
+        <widget class="QLineEdit" name="psfbeta">
+         <property name="toolTip">
+          <string>The beta of the Moffat model</string>
+         </property>
+        </widget>
+       </item>
+       <item row="6" column="0">
+        <widget class="QLabel" name="kernelLabel">
+         <property name="text">
+          <string>PSF file</string>
+         </property>
+         <property name="buddy">
+          <cstring>kernel</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="6" column="1">
+        <layout class="QHBoxLayout" name="kernelLayout">
+         <item>
+          <widget class="QLineEdit" name="kernel">
+           <property name="toolTip">
+            <string>A PSF of your own, instead of the model: a .npy file, or a text file of numbers</string>
+           </property>
+           <property name="placeholderText">
+            <string>none</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="kernelButton">
+           <property name="text">
+            <string>Browse…</string>
+           </property>
+           <property name="toolTip">
+            <string>Choose the PSF's file</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+      </layout>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QCheckBox" name="sepmed">
+     <property name="text">
+      <string>Separable median filter (faster)</string>
+     </property>
+     <property name="toolTip">
+      <string>sepmed</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QCheckBox" name="gainApply">
+     <property name="text">
+      <string>Result in electrons: multiplied by the gain</string>
+     </property>
+     <property name="toolTip">
+      <string>gain_apply</string>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

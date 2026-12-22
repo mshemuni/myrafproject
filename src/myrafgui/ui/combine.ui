@@ -1,0 +1,368 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Combine</class>
+ <widget class="QWidget" name="Combine">
+  <layout class="QFormLayout" name="combineLayout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item row="0" column="0">
+    <widget class="QLabel" name="kindLabel">
+     <property name="text">
+      <string>Kind</string>
+     </property>
+     <property name="buddy">
+      <cstring>kind</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="0" column="1">
+    <widget class="QComboBox" name="kind">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="toolTip">
+      <string>Each kind has its own options, IRAF's to begin with</string>
+     </property>
+     <item>
+      <property name="text">
+       <string>plain</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>zero (bias)</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>dark</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>flat</string>
+      </property>
+     </item>
+    </widget>
+   </item>
+   <item row="1" column="0">
+    <widget class="QLabel" name="methodLabel">
+     <property name="text">
+      <string>Method</string>
+     </property>
+     <property name="buddy">
+      <cstring>method</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="1" column="1">
+    <widget class="QComboBox" name="method">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="toolTip">
+      <string>How the values of a pixel become one</string>
+     </property>
+     <item>
+      <property name="text">
+       <string>average</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>median</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>sum</string>
+      </property>
+     </item>
+    </widget>
+   </item>
+   <item row="2" column="0">
+    <widget class="QLabel" name="rejectLabel">
+     <property name="text">
+      <string>Reject</string>
+     </property>
+     <property name="buddy">
+      <cstring>reject</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="2" column="1">
+    <widget class="QComboBox" name="reject">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="toolTip">
+      <string>Which values are left out first; avsigclip is IRAF's, sigclip is ccdproc's</string>
+     </property>
+     <item>
+      <property name="text">
+       <string>none</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>minmax</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>avsigclip</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>sigclip</string>
+      </property>
+     </item>
+    </widget>
+   </item>
+   <item row="3" column="0">
+    <widget class="QLabel" name="limitsLabel">
+     <property name="text">
+      <string>Lowest, highest</string>
+     </property>
+     <property name="buddy">
+      <cstring>nlow</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="3" column="1">
+    <layout class="QHBoxLayout" name="limitsLayout">
+     <item>
+      <widget class="QSpinBox" name="nlow">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>minmax: how many of the lowest values are left out</string>
+       </property>
+       <property name="keyboardTracking">
+        <bool>false</bool>
+       </property>
+       <property name="minimum">
+        <number>0</number>
+       </property>
+       <property name="maximum">
+        <number>9999</number>
+       </property>
+       <property name="value">
+        <number>1</number>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QSpinBox" name="nhigh">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>minmax: how many of the highest values are left out</string>
+       </property>
+       <property name="keyboardTracking">
+        <bool>false</bool>
+       </property>
+       <property name="minimum">
+        <number>0</number>
+       </property>
+       <property name="maximum">
+        <number>9999</number>
+       </property>
+       <property name="value">
+        <number>1</number>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item row="4" column="0">
+    <widget class="QLabel" name="sigmaLabel">
+     <property name="text">
+      <string>Sigma below, above</string>
+     </property>
+     <property name="buddy">
+      <cstring>lsigma</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="4" column="1">
+    <layout class="QHBoxLayout" name="sigmaLayout">
+     <item>
+      <widget class="QLineEdit" name="lsigma">
+       <property name="toolTip">
+        <string>Values this many sigma below are left out</string>
+       </property>
+       <property name="text">
+        <string>3</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="hsigma">
+       <property name="toolTip">
+        <string>Values this many sigma above are left out</string>
+       </property>
+       <property name="text">
+        <string>3</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item row="5" column="0">
+    <widget class="QLabel" name="nkeepLabel">
+     <property name="text">
+      <string>Keep at least</string>
+     </property>
+     <property name="buddy">
+      <cstring>nkeep</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="5" column="1">
+    <widget class="QSpinBox" name="nkeep">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="toolTip">
+      <string>avsigclip: the fewest values kept; below 0, the most left out</string>
+     </property>
+     <property name="keyboardTracking">
+      <bool>false</bool>
+     </property>
+     <property name="minimum">
+      <number>-9999</number>
+     </property>
+     <property name="maximum">
+      <number>9999</number>
+     </property>
+     <property name="value">
+      <number>1</number>
+     </property>
+    </widget>
+   </item>
+   <item row="6" column="0">
+    <widget class="QLabel" name="scaleLabel">
+     <property name="text">
+      <string>Scale by</string>
+     </property>
+     <property name="buddy">
+      <cstring>scale</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="6" column="1">
+    <layout class="QHBoxLayout" name="scaleLayout">
+     <item>
+      <widget class="QComboBox" name="scale">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>What the images are brought to one level by first</string>
+       </property>
+       <item>
+        <property name="text">
+         <string>none</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>mode</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>median</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>mean</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>exposure</string>
+        </property>
+       </item>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="exposure">
+       <property name="toolTip">
+        <string>The keyword of the exposure time</string>
+       </property>
+       <property name="text">
+        <string>EXPTIME</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item row="7" column="0">
+    <widget class="QLabel" name="blankLabel">
+     <property name="text">
+      <string>Blank</string>
+     </property>
+     <property name="buddy">
+      <cstring>blank</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="7" column="1">
+    <widget class="QLineEdit" name="blank">
+     <property name="toolTip">
+      <string>The value of a pixel with nothing left</string>
+     </property>
+     <property name="text">
+      <string>0</string>
+     </property>
+    </widget>
+   </item>
+   <item row="8" column="1">
+    <widget class="QLabel" name="note">
+     <property name="text">
+      <string/>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

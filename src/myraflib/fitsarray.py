@@ -21,7 +21,9 @@ import numpy.typing as npt
 from astropy.table import QTable, vstack
 
 from myraflib import _calibration, _geometry, _header, _photometry, _plotting, _readers, _timing, _worker, temp
-from myraflib.errors import Cancelled, FileFormatError, OverwriteError
+from myraflib.errors import (
+    Cancelled, FileFormatError, HeaderKeyError, OverCorrectionError, OverwriteError, ShapeMismatchError,
+)
 from myraflib.fits import Fits
 from myraflib.protocol import CancelEvent, Progress
 from myraflib.utils import Checker
@@ -584,24 +586,52 @@ class FitsArray:
 
     # ----- calibration --------------------------------------------------
 
+    def _check_masters(self, save_to: str | Path | None, zero: Fits | None = None, dark: Fits | None = None,
+                       flat: Fits | None = None, exposure: str | None = None, force: bool = False) -> None:
+        """Refuse before any image has changed when a correction would fail on one of them.
+
+        In place, a master that is one of the images is refused too: corrected
+        with itself, it would be lost.
+        """
+        masters = {name: master for name, master in (("zero", zero), ("dark", dark), ("flat", flat))
+                   if master is not None}
+        if save_to is None:
+            images = {self._identity(image) for image in self._images}
+            for master in masters.values():
+                if self._identity(master) in images:
+                    raise ValueError(f"{master.label} is one of the images: in place it would be corrected with itself "
+                                     "and lost; leave it out, or write copies with save_to")
+        outlines = {name: (master.pure_header(), master._shape()) for name, master in masters.items()}
+        for image in self._images:
+            try:
+                _calibration.check_masters((image.pure_header(), image._shape()), outlines, exposure, force)
+            except (OverCorrectionError, ShapeMismatchError, HeaderKeyError) as exc:
+                raise type(exc)(f"{image.label}: {exc.args[0]}") from None
+
     def zero_correction(self, zero: Fits, force: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image minus the master zero (see ``Fits.zero_correction``)."""
-        return self._images_of("zero_correction", save_to, self._unchanged(zero, save_to), force)
+        self._check_masters(save_to, zero=zero, force=force)
+        return self._images_of("zero_correction", save_to, zero, force)
 
     def dark_correction(self, dark: Fits, exposure: str | None = "auto", force: bool = False,
                         save_to: str | Path | None = None) -> FitsArray:
         """Return every image minus the scaled master dark (see ``Fits.dark_correction``)."""
-        return self._images_of("dark_correction", save_to, self._unchanged(dark, save_to), exposure, force)
+        self._check_masters(save_to, dark=dark, exposure=exposure, force=force)
+        return self._images_of("dark_correction", save_to, dark, exposure, force)
 
     def flat_correction(self, flat: Fits, force: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Return every image divided by the normalised master flat (see ``Fits.flat_correction``)."""
-        return self._images_of("flat_correction", save_to, self._unchanged(flat, save_to), force)
+        self._check_masters(save_to, flat=flat, force=force)
+        return self._images_of("flat_correction", save_to, flat, force)
 
     def ccdproc(self, zero: Fits | None = None, dark: Fits | None = None, flat: Fits | None = None,
                 exposure: str | None = "auto", force: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image with zero, dark and flat corrections applied (see ``Fits.ccdproc``)."""
-        zero, dark, flat = (None if master is None else self._unchanged(master, save_to)
-                            for master in (zero, dark, flat))
+        """Return every image with zero, dark and flat corrections applied (see ``Fits.ccdproc``).
+
+        Every image is checked first, from its header: when one has another
+        size, was corrected before or lacks the exposure keyword, none changes.
+        """
+        self._check_masters(save_to, zero, dark, flat, exposure, force)
         return self._images_of("ccdproc", save_to, zero, dark, flat, exposure, force)
 
     def cosmic_clean(

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from myrafgui.forms.align import AlignForm
 from myrafgui.forms.arithmetic import ArithmeticForm
+from myrafgui.forms.calibration import CCDProcForm, CombineForm, CosmicCleanForm
 from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
 from myrafgui.forms.header import HeaderCalculatorForm, HeaderForm, HselectForm
 from myrafgui.forms.statistics import StatisticsForm
@@ -34,9 +35,12 @@ class Tool:
 
 GROUPS: dict[str, tuple[Tool, ...]] = {
     "Calibrate": (
-        Tool("CCDProc", "Zero, dark and flat correction"),
-        Tool("Combine", "Combine images; zero, dark and flat combine"),
-        Tool("Cosmic clean", "Remove cosmic rays"),
+        Tool("CCDProc", "Zero, dark and flat correction",
+             lambda window: window.open_once(CCDProcForm, "CCDProc", 500, 330)),
+        Tool("Combine", "Combine images; zero, dark and flat combine",
+             lambda window: window.open_once(CombineForm, "Combine", 460, 460)),
+        Tool("Cosmic clean", "Remove cosmic rays",
+             lambda window: window.open_once(CosmicCleanForm, "Cosmic clean", 640, 440)),
     ),
     "Geometry": (
         Tool("Align", "Align images on their stars or WCS",

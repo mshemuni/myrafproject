@@ -9,17 +9,13 @@ are renamed, merged or removed.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from PySide6 import QtCore, QtWidgets
 
+from myrafgui.forms.base import IMAGES, BaseForm
 from myrafgui.ui.ui_image_box import Ui_ImageBox
 from myrafgui.widgets import offer, search_list
-
-if TYPE_CHECKING:
-    from myrafgui.forms.base import BaseForm
-
-IMAGES = "FITS images (*.fits *.fit *.fts *.fits.gz *.fits.bz2 *.fits.fz *.fz *.gz *.bz2);;All files (*)"
 
 
 def _follow_tree(form: BaseForm, owner: QtCore.QObject) -> QtCore.QTimer:

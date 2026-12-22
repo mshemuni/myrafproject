@@ -145,6 +145,8 @@ def test_palette_finds_and_runs_a_tool(window: MainWindow, qtbot: Any) -> None:
     assert {"Hedit", "Photometry", "Import files", "Tile"} <= set(names) and "Find a tool" not in names
     palette.search.setText("zero dark")  # found by what it does
     assert "CCDProc" in [entry.name for entry in palette.shown]
+    palette.search.setText("photometry")
+    assert not palette.shown[0].action.isEnabled()
     palette.run()  # not available: nothing happens
     assert palette.isVisible()
     palette.search.setText("no such tool")
