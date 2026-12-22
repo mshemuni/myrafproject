@@ -20,7 +20,7 @@ import numpy as np
 import numpy.typing as npt
 from astropy.table import QTable, vstack
 
-from myraflib import _calibration, _header, _photometry, _plotting, _readers, _timing, _worker, temp
+from myraflib import _calibration, _geometry, _header, _photometry, _plotting, _readers, _timing, _worker, temp
 from myraflib.errors import Cancelled, FileFormatError, OverwriteError
 from myraflib.fits import Fits
 from myraflib.protocol import CancelEvent, Progress
@@ -515,7 +515,15 @@ class FitsArray:
     # ----- geometry -----------------------------------------------------
 
     def crop(self, x: int, y: int, width: int, height: int, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image cropped (see ``Fits.crop``)."""
+        """Return every image cropped (see ``Fits.crop``).
+
+        An image the part does not fit on is refused before any image has changed.
+        """
+        for image in self._images:
+            try:
+                _geometry.check_crop(image._shape(), x, y, width, height)
+            except ValueError as exc:
+                raise ValueError(f"{image.label}: {exc}") from None
         return self._images_of("crop", save_to, x, y, width, height)
 
     def bin(self, factor: int | tuple[int, int], method: str = "average",

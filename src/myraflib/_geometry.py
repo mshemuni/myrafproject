@@ -18,7 +18,7 @@ interpolated and the result is float32.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Literal
 
 import numpy as np
@@ -220,13 +220,18 @@ def _new_ccd(ccd: CCDData, data: npt.NDArray[np.generic], wcs: WCS | None,
 # ----- operations --------------------------------------------------------------
 
 
-def crop(ccd: CCDData, x: int, y: int, width: int, height: int) -> CCDData:
-    """Return the ``width`` x ``height`` part of ``ccd`` whose first pixel is ``(x, y)``."""
-    full_height, full_width = ccd.shape
+def check_crop(shape: Sequence[int], x: int, y: int, width: int, height: int) -> None:
+    """Raise ``ValueError`` when the part asked for is empty or not inside an image of ``shape`` (rows, columns)."""
+    full_height, full_width = shape
     if width < 1 or height < 1:
         raise ValueError("width and height must be at least 1")
     if x < 0 or y < 0 or x + width > full_width or y + height > full_height:
         raise ValueError(f"crop ({x}, {y}, {width}, {height}) is outside the image ({full_width} x {full_height})")
+
+
+def crop(ccd: CCDData, x: int, y: int, width: int, height: int) -> CCDData:
+    """Return the ``width`` x ``height`` part of ``ccd`` whose first pixel is ``(x, y)``."""
+    check_crop(ccd.shape, x, y, width, height)
     rows, cols = slice(y, y + height), slice(x, x + width)
     data = np.asarray(ccd.data)[rows, cols].copy()
     mask = np.asarray(ccd.mask)[rows, cols].copy() if ccd.mask is not None else None

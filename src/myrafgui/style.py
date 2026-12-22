@@ -90,6 +90,7 @@ QLineEdit, QSpinBox, QComboBox {{
     padding: 4px 8px; min-height: 18px;
 }}
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border: 1px solid {accent}; }}
+QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled, QCheckBox:disabled, QRadioButton:disabled {{ color: {dim}; }}
 QComboBox QLineEdit {{ background: transparent; border: none; padding: 0; }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
 QComboBox::down-arrow {{ image: url("{down}"); width: 12px; height: 12px; }}

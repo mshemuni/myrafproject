@@ -30,7 +30,7 @@ from astropy.wcs import WCS
 from PySide6 import QtCore, QtWidgets
 
 from myrafgui import style
-from myrafgui.picking import MarkPicker, Point, sky_columns
+from myrafgui.picking import MarkPicker, PickButton, Point, sky_columns
 from myrafgui.results import TableModel, export_table
 from myrafgui.ui.ui_positions import Ui_Positions
 from myrafgui.viewer import celestial_wcs, sky_position
@@ -199,7 +199,6 @@ class PositionsBox(QtWidgets.QWidget):
         self.picker = MarkPicker(form.title, self)
         self.model = PositionsModel(self.picker, self)
         self._syncing = False
-        self._picking = False
         table = self.ui.table
         table.setModel(self.model)
         table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
@@ -211,15 +210,14 @@ class PositionsBox(QtWidgets.QWidget):
                                (self.ui.undoButton, self.picker.undo_action),
                                (self.ui.snapButton, self.picker.snap_action)):
             button.setDefaultAction(action)
-        self.ui.pickButton.toggled.connect(self.pick)
+        self.pick_button = PickButton(self.ui.pickButton, self.picker, form)
         self.ui.detectButton.clicked.connect(lambda checked=False: self.detect())
         self.ui.loadButton.clicked.connect(lambda checked=False: self.load())
         self.ui.saveButton.clicked.connect(lambda checked=False: self.save())
         table.selectionModel().selectionChanged.connect(self._table_selected)
         self.picker.changed.connect(self._show)
         self.picker.selection_changed.connect(self._show)
-        self.picker.image_changed.connect(self._image_changed)
-        form.closed.connect(self._form_closed)
+        self.picker.image_changed.connect(self._show)
         self._show()
 
     def points(self) -> list[Point]:
@@ -261,40 +259,12 @@ class PositionsBox(QtWidgets.QWidget):
         if not self._syncing:
             self.picker.select(self._table_rows())
 
-    def _image_changed(self) -> None:
-        """Picking started or ended, or moved to another image."""
-        picking = self.picker.viewer is not None
-        self.ui.pickButton.blockSignals(True)
-        self.ui.pickButton.setChecked(picking)
-        self.ui.pickButton.blockSignals(False)
-        if self._picking and not picking:
-            self.main.activate(self.form)
-        self._picking = picking
-        self._show()
-
     def pick(self, on: bool = True) -> None:
-        """Start picking on the viewer used last (without one, on the files chosen in the tree), or stop."""
-        if not on:
-            self.picker.finish()
-            return
-        viewer, chosen = self.main.last_viewer(), self.main.files.targets()
-        if viewer is None and chosen is not None:
-            group, paths, whole = chosen
-            viewer = self.main.display(paths, self.main.files.name(group) if whole else paths[0].name)
-        if viewer is None or viewer.frame is None:
-            self.main.show_message(f"{self.form.title}: open an image, or select files, to pick on", error=True)
-            self._image_changed()
-            return
-        self.picker.start(viewer)
-        self.main.activate(viewer)
-        viewer.canvas.get_widget().setFocus()
+        """Start picking on the image, or stop (see :class:`myrafgui.picking.PickButton`)."""
+        self.pick_button.pick(on)
 
     def finish(self) -> None:
         """End the picking."""
-        self.picker.finish()
-
-    def _form_closed(self) -> None:
-        self._picking = False  # nothing to go back to
         self.picker.finish()
 
     # ----- filling the list ---------------------------------------------------------

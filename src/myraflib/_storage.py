@@ -15,6 +15,7 @@ Rules (see the v4 plan, Core design):
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 from collections.abc import Callable
@@ -198,8 +199,8 @@ def rewrite(ccd: CCDData, path: Path, hdu: int | str | None = None) -> None:
     logger.debug("rewrote %s", path)
 
 
-def stored_size(path: Path, hdu: int | str | None = None) -> tuple[int, int]:
-    """Return ``(pixels, bytes per pixel)`` of the image in ``path``, read from its header only.
+def stored_shape(path: Path, hdu: int | str | None = None) -> tuple[tuple[int, ...], int]:
+    """Return ``(shape, bytes per pixel)`` of the image in ``path`` (rows first), read from its header only.
 
     The image is the one :func:`load` would read: ``hdu``, else the first
     extension with an image. Pixel data is not read.
@@ -216,11 +217,17 @@ def stored_size(path: Path, hdu: int | str | None = None) -> tuple[int, int]:
             if naxis < 2 or item.name in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
                 continue
             prefix = "ZNAXIS" if "ZNAXIS" in header else "NAXIS"
-            pixels = int(np.prod([int(header.get(f"{prefix}{axis}", 0)) for axis in range(1, naxis + 1)]))
-            if pixels:
+            shape = tuple(int(header.get(f"{prefix}{axis}", 0)) for axis in range(naxis, 0, -1))
+            if all(shape):
                 bitpix = abs(int(header.get("ZBITPIX", header.get("BITPIX", -32))))
-                return pixels, bitpix // 8
+                return shape, bitpix // 8
     raise FileFormatError(f"{path}: the file has no image data")
+
+
+def stored_size(path: Path, hdu: int | str | None = None) -> tuple[int, int]:
+    """Return ``(pixels, bytes per pixel)`` of the image in ``path`` (see :func:`stored_shape`)."""
+    shape, size = stored_shape(path, hdu)
+    return math.prod(shape), size
 
 
 def _safe_wcs_header(header: fits.Header) -> fits.Header:

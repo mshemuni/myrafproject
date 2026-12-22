@@ -10,6 +10,16 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from myrafgui.jobs import Job, JobFunction, Jobs
 
 
+def align_labels(*layouts: QtWidgets.QFormLayout) -> None:
+    """Give the labels of several form layouts one width, so the fields of all of them line up."""
+    role = QtWidgets.QFormLayout.ItemRole.LabelRole
+    items = [layout.itemAt(row, role) for layout in layouts for row in range(layout.rowCount())]
+    labels = [label for item in items if item is not None and (label := item.widget()) is not None]
+    width = max(label.sizeHint().width() for label in labels)
+    for label in labels:
+        label.setMinimumWidth(width)
+
+
 class Toaster(QtWidgets.QFrame):
     """A short message over the bottom right corner of its parent, gone after a few seconds or a click."""
 

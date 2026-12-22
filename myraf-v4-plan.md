@@ -395,6 +395,11 @@ src/myrafgui/
   - Or a header time is moved by an amount into another keyword (`shift_time`).
   - An empty field means the default it shows in grey. The lists offer fitting keywords of the file last clicked, and observatories (the user's at once; astropy's list, which may be downloaded, is read as a job); anything else can be typed, also an observatory as latitude, longitude and height. A note says when the file last clicked lacks the exposure keyword, as its exposure then counts as 0.
   - An object name is looked up online once per process, not once per file.
+- **Geometry forms** (issue #37): each changes the files, or makes copies with "Save to"; a message says how many files were changed or written.
+  - Shift and Rotate have the options `myraf shift` and `myraf rotate` have. How pixels are resampled (interpolant, IRAF's exact pixels, boundary, constant) is one box, `ResamplingBox`, for Align too; the interpolants that need IRAF's exact pixels are listed only when these are ticked.
+  - Crop: the rectangle is drawn on the image or typed (first x and y from 0, width, height), both in step. After a crop in place the picking ends, as the image is the part now; the numbers stay, for the next group.
+  - `FitsArray.crop` looks at the size of every image first, from the headers, and refuses before any file has changed when the part does not fit on one.
+  - Bin: a factor along x and y, average or sum.
 - **Logging:** `app.main` configures logging once, writing to the log file in the settings folder. `MainWindow` only uses a logger. Settings get a log level (default INFO for the log file), and later per-module levels.
 - **Smoke tests with `pytest-qt`:** start `MainWindow` offscreen, open each form, and run one job on `sample.fits`.
 
@@ -444,7 +449,7 @@ src/myrafgui/
    - **7a.** The bare window (narrowed in v0.0.101, to grow one piece at a time): `app.py` (logging, theme, startup cleanup), `main_window.py` with only the MDI area, the file tree and File → Import files…, the modal import with Cancel, the tree's group actions (rename, merge, group by), `settings.py` (window layout), `jobs.py`, `widgets.py`, and the offscreen smoke test.
    - **7b.** Working with files: the tool panel, the rest of the menu bar, Ctrl+K, the status bar's segmented progress and Cancel, `BaseForm`, `viewer.py` (Single, Play, Compare, view controls, picking), `results.py`, and the context menus. In four parts (split in v0.0.104), each with its context menus: the window shell and `BaseForm` (issue #24), the result window with the Statistics form brought forward from 7e (#25), Compare and Blink (#26), picking (#27).
    - **7c.** Header forms: Header, Hedit, Hselect, Hcalc, history. In two parts: Header (with history) and Hselect (issue #32), the header calculator (#33); Hedit was built in 7a.
-   - **7d.** Processing forms: Arithmetic, Shift, Rotate, Crop, Bin, Align, Cosmic, CCDProc, Combine.
+   - **7d.** Processing forms: Arithmetic, Shift, Rotate, Crop, Bin, Align, Cosmic, CCDProc, Combine. In three parts: Shift, Rotate, Crop and Bin (issue #37); Arithmetic and Align, which need a second image (#38); CCDProc, Combine and Cosmic clean (#39).
    - **7e.** Measurement forms: Detection, Photometry (with tracking), WCS, Astrometry.
    - **7f.** Tools: import video and cubes, Analyze storage window and disk notice, Observatories, Settings, About, Log.
 8. **Docs.**
@@ -550,10 +555,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.109**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.110**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.110 | 2026-12-23 | Phase 7d split into three parts (issues #37–#39). Geometry forms described (#37): shared resampling options, the rectangle of Crop drawn or typed, `FitsArray.crop` refuses before any file has changed; forms say how many files they changed or wrote. |
 | v0.0.109 | 2026-12-23 | Header calculator form described (issue #33): the options of `myraf hcalc`, values computed for all files before any is changed, keyword and observatory lists; a target's name is looked up once per process; forms that can also only show (`BaseForm.writes`). Phase 7c is complete. |
 | v0.0.108 | 2026-12-23 | Header and Hselect forms described (issue #32); phase 7c in two parts (#32, #33); keyword list shared with Group by (`keywords.py`); mixed header values sort and compare as numbers in result windows; windows showing headers read changed files again. |
 | v0.0.107 | 2026-12-23 | Picking described as built (issue #27): `picking.py` (marks and the rectangle) and `positions.py` (the form's list), first used by the Statistics form's pixel values; the viewer used last is picked on; what counts as a star for "Snap to star"; Detect and Load replace the list and can be undone; the rectangle moves when dragged inside. |

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Resampling</class>
+ <widget class="QWidget" name="Resampling">
+  <layout class="QFormLayout" name="resamplingLayout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item row="0" column="0">
+    <widget class="QLabel" name="interpolantLabel">
+     <property name="text">
+      <string>Interpolant</string>
+     </property>
+     <property name="buddy">
+      <cstring>interpolant</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="0" column="1">
+    <widget class="QComboBox" name="interpolant">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="toolTip">
+      <string>How values between pixels are found; poly3, poly5, sinc, lsinc and drizzle need IRAF’s exact pixels</string>
+     </property>
+    </widget>
+   </item>
+   <item row="1" column="1">
+    <widget class="QCheckBox" name="matchIraf">
+     <property name="text">
+      <string>IRAF’s exact pixels</string>
+     </property>
+     <property name="toolTip">
+      <string>Compute the pixels exactly as IRAF does; slower</string>
+     </property>
+    </widget>
+   </item>
+   <item row="2" column="0">
+    <widget class="QLabel" name="boundaryLabel">
+     <property name="text">
+      <string>Boundary</string>
+     </property>
+     <property name="buddy">
+      <cstring>boundary</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="2" column="1">
+    <layout class="QHBoxLayout" name="boundaryLayout">
+     <item>
+      <widget class="QComboBox" name="boundary">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>What pixels from outside the image get: the nearest edge pixel, a constant, the image mirrored, or wrapped around</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="constant">
+       <property name="toolTip">
+        <string>The value for constant</string>
+       </property>
+       <property name="text">
+        <string>0</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

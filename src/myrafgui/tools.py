@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
 from myrafgui.forms.header import HeaderCalculatorForm, HeaderForm, HselectForm
 from myrafgui.forms.statistics import StatisticsForm
 
@@ -37,10 +38,11 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
     ),
     "Geometry": (
         Tool("Align", "Align images on their stars or WCS"),
-        Tool("Shift", "Shift images"),
-        Tool("Rotate", "Rotate images"),
-        Tool("Crop", "Cut a part of the images (trim)"),
-        Tool("Bin", "Average or sum blocks of pixels"),
+        Tool("Shift", "Shift images", lambda window: window.open_once(ShiftForm, "Shift", 440, 320)),
+        Tool("Rotate", "Rotate images", lambda window: window.open_once(RotateForm, "Rotate", 440, 290)),
+        Tool("Crop", "Cut a part of the images (trim)",
+             lambda window: window.open_once(CropForm, "Crop", 420, 320)),
+        Tool("Bin", "Average or sum blocks of pixels", lambda window: window.open_once(BinForm, "Bin", 420, 240)),
     ),
     "Measure": (
         Tool("Statistics", "Image statistics (imstat) and pixel values",

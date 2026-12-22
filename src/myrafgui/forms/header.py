@@ -30,7 +30,7 @@ from astropy.table import QTable
 from PySide6 import QtCore, QtWidgets
 
 from myrafgui import style
-from myrafgui.forms.base import BaseForm, Operation
+from myrafgui.forms.base import BaseForm, Operation, read_number
 from myrafgui.hedit import Cards, read_cards, show_value
 from myrafgui.keywords import KeywordPicker
 from myrafgui.ui.ui_header import Ui_Header
@@ -161,14 +161,6 @@ class HselectForm(BaseForm):
         if not keys:
             raise ValueError("tick the keywords to show, or type one and press Enter")
         return lambda images: images.hselect(keys)
-
-
-def read_number(text: str, name: str) -> float:
-    """Return the number typed in the field ``name``; raise ``ValueError`` when it is none."""
-    try:
-        return float(text)
-    except ValueError:
-        raise ValueError(f"{name}: {text!r} is not a number" if text else f"give the {name}") from None
 
 
 def read_place(text: str) -> str | tuple[float, ...] | None:
