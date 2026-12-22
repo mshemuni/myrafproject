@@ -33,11 +33,7 @@
     </widget>
    </item>
    <item>
-    <widget class="QPlainTextEdit" name="pixels">
-     <property name="placeholderText">
-      <string>One pixel per line: x y, counted from 0</string>
-     </property>
-    </widget>
+    <layout class="QVBoxLayout" name="positionsLayout"/>
    </item>
   </layout>
  </widget>

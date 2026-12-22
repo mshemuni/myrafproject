@@ -159,6 +159,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.add_window(viewer, viewer.windowTitle()).resize(960, 720)
         return viewer
 
+    def last_viewer(self) -> Viewer | None:
+        """Return the viewer used last, or ``None`` when none is open."""
+        order = QtWidgets.QMdiArea.WindowOrder.ActivationHistoryOrder
+        viewers = [window.widget() for window in self.ui.mdi.subWindowList(order)]
+        return next((viewer for viewer in reversed(viewers) if isinstance(viewer, Viewer)), None)
+
+    def activate(self, widget: QtWidgets.QWidget) -> None:
+        """Bring the window of ``widget`` to the front."""
+        for window in self.ui.mdi.subWindowList():
+            if window.widget() is widget:
+                self.ui.mdi.setActiveSubWindow(window)
+
     def open_once(self, kind: type[Window], title: str, width: int = 620, height: int = 620) -> Window:
         """Open the one window of ``kind`` (made as ``kind(self)``), or bring it to the front."""
         for window in self.ui.mdi.subWindowList():

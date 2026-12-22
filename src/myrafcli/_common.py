@@ -181,15 +181,9 @@ def positions(args: argparse.Namespace, required: bool = True) -> Any:
 
 def read_table(path: str) -> Any:
     """Return the table in ``path`` (ECSV, CSV, FITS, VOTable, or any ASCII table astropy reads)."""
-    from astropy.table import QTable
+    from myraflib.utils import Fixer
 
-    file = Path(path).expanduser()
-    if not file.is_file():
-        raise FileNotFoundError(f"no such file: {path}")
-    try:
-        return QTable.read(file)
-    except Exception:  # astropy cannot tell the format from the name: try ASCII
-        return QTable.read(file, format="ascii")
+    return Fixer.read_table(path)
 
 
 # ----- writing ----------------------------------------------------------------------

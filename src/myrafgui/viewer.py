@@ -17,6 +17,9 @@ the second shows its buttons); the image; a colour bar with the limits.
   read ahead in the background; only the last few stay in memory. While
   playing, the panner and magnifier are not redrawn.
 - Blink switches between the frame shown and the next one, at its own speed.
+- While a form picks positions (:mod:`myrafgui.picking`), a bar says so, the
+  region group has the picker's buttons, and the left button and the context
+  menu are the picker's; dragging away from the marks still pans.
 - :class:`myrafgui.compare.CompareViewer` shows two files side by side.
 """
 
@@ -44,6 +47,7 @@ from ginga.qtw.ImageViewQt import CanvasView
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
+from myrafgui.picking import REACH, Overlay, Picker
 from myrafgui.ui.ui_viewer import Ui_Viewer
 from myraflib.config import config
 from myraflib.fits import Fits
@@ -54,6 +58,8 @@ KEEP = 12  # frames kept in memory
 READ_AHEAD = 3  # frames read ahead while playing or stepping
 
 BLINK_RATE = 2  # switches per second when Blink first starts
+DRAG = 3  # screen pixels the mouse moves before a press on a mark is a drag
+REGION_GROUP = 4  # the picker's buttons' place in Viewer.groups
 
 PANEL_ZOOM = 4  # the magnifier's zoom over the image's
 COLOR_BUTTONS = {"grey": "gray", "a": "ds9_a", "b": "ds9_b", "bb": "ds9_bb", "he": "ds9_he", "i8": "ds9_i8",
@@ -230,6 +236,11 @@ class Viewer(QtWidgets.QWidget):
         self._pair = (0, 0)  # the frames Blink switches between
         self.pointer: tuple[float, float] | None = None  # where the mouse last was, in pixels
         self._pressed: QtCore.QPoint | None = None  # where the right button went down
+        self.picker: Picker | None = None  # what a form picks here, if any
+        self._overlays: list[tuple[CanvasView, Overlay]] = []
+        self._down: QtCore.QPointF | None = None  # where the left button went down, while picking
+        self._taken = self._dragging = False  # the press is the picker's; it has moved
+        self._group_before = 0  # the button group shown before picking
         self.canvases: list[CanvasView] = []
         self.canvas, square = self._make_canvas()
         self.ui.canvasHostLayout.addWidget(square)
@@ -348,11 +359,13 @@ class Viewer(QtWidgets.QWidget):
         for name in ("file", "object", "value", "wcs", "image", "view"):
             style.set_role(getattr(ui, f"{name}ValueLabel"), "dim")
             style.set_role(getattr(ui, f"{name}Value"), "value")
-        for note in (ui.regionNote, ui.analysisNote, ui.scaleSeparator):
+        for note in (ui.analysisNote, ui.scaleSeparator):
             style.set_role(note, "dim")
-        for button, when in ((ui.groupRegion, "coordinate picking"), (ui.groupAnalysis, "photometry")):
-            button.setEnabled(False)  # nothing there yet
-            button.setToolTip(f"Comes with {when}")
+        ui.groupAnalysis.setEnabled(False)  # nothing there yet
+        ui.groupAnalysis.setToolTip("Comes with photometry")
+        style.set_role(ui.pickBar, "banner")
+        ui.pickBar.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground)
+        self._show_picking()
 
     def _show_groups(self, compare: bool) -> None:
         """Show the frame group, or the compare group in its place."""
@@ -451,6 +464,8 @@ class Viewer(QtWidgets.QWidget):
         self.ui.fileValue.setToolTip(str(path))
         self.ui.objectValue.setText(frame.object)
         self._show_view()
+        if self.picker is not None:
+            self.picker.look_at(frame)
         self.cache.read_ahead(self.paths[index + 1:index + 1 + READ_AHEAD])
         self.frame_changed.emit(index)
 
@@ -591,12 +606,12 @@ class Viewer(QtWidgets.QWidget):
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:  # noqa: N802 (Qt's name)
         """The panner: a press or drag with the left button pans the main view there; a resize refits it.
 
-        An image: a right click that does not drag opens the menu.
+        An image: a right click that does not drag opens the menu; a picker gets the left button.
         """
         view = next((view for view in self.canvases if watched is view.get_widget()), None)
         if view is not None:
             self._right_click(view, event)
-            return False
+            return self._pick(view, event)
         if watched is self.panner.get_widget() and event.type() == QtCore.QEvent.Type.Resize:
             QtCore.QTimer.singleShot(0, self._fit_panner)
         elif watched is self.panner.get_widget() and event.type() in (
@@ -630,8 +645,12 @@ class Viewer(QtWidgets.QWidget):
         """Open the image's menu at ``position`` of the view's widget; Copy position copies that place."""
         widget = view.get_widget()
         ratio = widget.devicePixelRatioF()
-        x, y = view.get_data_xy(position.x() * ratio, position.y() * ratio)[:2]
+        x, y = (float(value) for value in view.get_data_xy(position.x() * ratio, position.y() * ratio)[:2])
         menu = QtWidgets.QMenu(self)
+        if self.picker is not None:
+            menu.addActions(self.picker.menu(x, y))
+            self.show_menu(menu, widget.mapToGlobal(position))
+            return
         for text, keys, slot in (("Fit", "Home", self.fit), ("Reset view", "", self.reset_view),
                                  ("Copy position", "Ctrl+C", lambda: self.copy_position(x, y))):
             action = menu.addAction(text)
@@ -642,6 +661,119 @@ class Viewer(QtWidgets.QWidget):
     def show_menu(self, menu: QtWidgets.QMenu, position: QtCore.QPoint) -> None:
         """Open a context menu and wait for the choice (tests replace this)."""
         menu.exec(position)
+
+    # ----- picking ----------------------------------------------------------
+
+    def set_picker(self, picker: Picker | None) -> None:
+        """Let ``picker`` pick here, in place of the one before; ``None`` ends the picking (:meth:`Picker.start`)."""
+        old = self.picker
+        if old is picker:
+            return
+        if old is not None:
+            for view, overlay in self._overlays:
+                view.get_canvas().delete_object(overlay)
+            self._overlays.clear()
+            for action in old.actions():
+                self.removeAction(action)
+            self.ui.pickDone.removeAction(old.finish_action)  # with two, the button would show a menu
+            old.changed.disconnect(self._picks_changed)
+            old.selection_changed.disconnect(self._picks_changed)
+        self.picker = picker
+        self._down = None
+        if picker is not None:
+            self.set_playing(False)
+            self.addActions(picker.actions())
+            for view in self.canvases:
+                overlay = Overlay(picker)
+                view.get_canvas().add(overlay)
+                self._overlays.append((view, overlay))
+            picker.changed.connect(self._picks_changed)
+            picker.selection_changed.connect(self._picks_changed)
+        self._show_picking()
+        if old is not None:
+            old.bind(None)
+        if picker is not None:
+            picker.bind(self)
+
+    def _show_picking(self) -> None:
+        """Show the bar and the picker's buttons, or hide them."""
+        ui, picker = self.ui, self.picker
+        while (item := ui.regionButtons.takeAt(0)) is not None:
+            if (button := item.widget()) is not None:
+                button.hide()
+                button.deleteLater()
+        ui.pickBar.setVisible(picker is not None)
+        ui.groupRegion.setEnabled(picker is not None)
+        if picker is None:
+            ui.groupRegion.setToolTip("For forms that pick on the image: press their Pick on image")
+            if ui.buttons.currentIndex() == REGION_GROUP:
+                self.show_group(self._group_before)
+            return
+        ui.groupRegion.setToolTip("Show the buttons for picking")
+        for action in picker.actions():
+            if action is not picker.finish_action:  # it is in the bar
+                made = QtWidgets.QToolButton()
+                made.setDefaultAction(action)
+                ui.regionButtons.addWidget(made)
+        ui.pickDone.setDefaultAction(picker.finish_action)
+        if ui.buttons.currentIndex() != REGION_GROUP:
+            self._group_before = ui.buttons.currentIndex()
+        self.show_group(REGION_GROUP)
+        self._picks_changed()
+
+    def _picks_changed(self) -> None:
+        """Draw what is picked again, and say what it is in the bar."""
+        if self.picker is None:
+            return
+        for view, _ in self._overlays:
+            view.redraw(whence=3)
+        text = f"{self.picker.title} · {self.picker.summary()} · {self.picker.message or self.picker.hint}"
+        self.ui.pickLabel.setText(text)
+        self.ui.pickLabel.setToolTip(text)
+
+    def _pick(self, view: CanvasView, event: QtCore.QEvent) -> bool:
+        """Give the left button to the picker; return whether it took the event (else the image pans)."""
+        types = QtCore.QEvent.Type
+        kind, left = event.type(), QtCore.Qt.MouseButton.LeftButton
+        if kind not in (types.MouseButtonPress, types.MouseButtonDblClick, types.MouseMove, types.MouseButtonRelease):
+            return False
+        mouse = typing.cast(QtGui.QMouseEvent, event)
+        if not (mouse.buttons() & left if kind == types.MouseMove else mouse.button() == left):
+            return False
+        position, picker = mouse.position(), self.picker
+        if kind == types.MouseButtonRelease:
+            start, self._down = self._down, None
+            taken, self._taken = self._taken, False
+        else:
+            start, taken = self._down, self._taken
+        if picker is None:  # it may have ended while the button was down
+            return taken
+        ratio = view.get_widget().devicePixelRatioF()
+        x, y = (float(value) for value in view.get_data_xy(position.x() * ratio, position.y() * ratio)[:2])
+        reach = REACH * ratio / view.get_scale()
+        if kind == types.MouseButtonPress:
+            self._down, self._dragging = position, False
+            self._taken = picker.press(x, y, reach)
+            return self._taken
+        if kind == types.MouseButtonDblClick:  # comes in place of the second press
+            self._taken = True
+            picker.double_click(x, y, reach)
+            return True
+        if start is None:
+            return taken
+        far = (position - start).manhattanLength() >= (
+            DRAG if taken else QtWidgets.QApplication.startDragDistance())
+        self._dragging = self._dragging or far
+        if kind == types.MouseMove:
+            if taken and self._dragging:
+                picker.drag(x, y)
+            if taken:
+                self._motion(view, None, x, y)  # the view does not see this move
+        elif not self._dragging:
+            picker.click(x, y, reach)
+        elif taken:
+            picker.drop()
+        return taken
 
     def _magnify(self, x: float, y: float) -> None:
         if self.timer.isActive() or self.image is None:
@@ -737,6 +869,7 @@ class Viewer(QtWidgets.QWidget):
         return False
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802 (Qt's name)
+        self.set_picker(None)
         self.set_playing(False)
         self.cache.close()
         super().closeEvent(event)

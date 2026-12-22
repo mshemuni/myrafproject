@@ -15,7 +15,7 @@ pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtWidgets  # noqa: E402
 
 from myrafgui import app, plot  # noqa: E402
-from myrafgui.forms.statistics import StatisticsForm, parse_pixels  # noqa: E402
+from myrafgui.forms.statistics import StatisticsForm  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.results import ResultWindow, TableModel, show_value  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
@@ -312,7 +312,7 @@ def _run(form: StatisticsForm, qtbot: Any) -> ResultWindow:
 
 def test_statistics_open_in_a_result_window(window: MainWindow, qtbot: Any, tmp_path: Path) -> None:
     form = _form(window, qtbot, tmp_path)
-    assert not form.ui.outputRow.isVisible() and not form.form.pixels.isEnabled()
+    assert not form.ui.outputRow.isVisible() and not form.positions.isEnabled()
     results = _run(form, qtbot)
     assert results.title == "Statistics · Group 1"
     assert results.model.names == ["image", "npix", "mean", "stddev", "min", "max"]
@@ -328,21 +328,14 @@ def test_statistics_open_in_a_result_window(window: MainWindow, qtbot: Any, tmp_
 def test_pixel_values(window: MainWindow, qtbot: Any, tmp_path: Path) -> None:
     form = _form(window, qtbot, tmp_path)
     form.form.values.setChecked(True)
-    assert form.form.pixels.isEnabled()
+    assert form.positions.isEnabled()
     form.ui.runButton.click()
-    assert "type the pixels to read" in _messages(window) and not window.jobs.busy()
-    form.form.pixels.setPlainText("3 2\n\n7, 5\n")
+    assert "give the positions to read" in _messages(window) and not window.jobs.busy()
+    form.positions.picker.replace([(3.4, 1.6), (7, 5)])  # each is in one pixel
     results = _run(form, qtbot)
     assert _shown(results.model, "value") == ["19", "47", "119", "147", "219", "247"]
     assert results.ui.summary.text() == "6 rows · positions count from 0"
-    form.form.pixels.setPlainText("8 0")
+    form.positions.picker.replace([(8, 0)])
     form.ui.runButton.click()
     qtbot.waitUntil(lambda: not window.jobs.busy(), timeout=10000)
     assert "pixel outside the image (8 x 6)" in _messages(window)
-
-
-def test_parse_pixels() -> None:
-    assert parse_pixels(" 1 2\n3,4\n5 ; 6\n7\t8") == ([1, 3, 5, 7], [2, 4, 6, 8])
-    for text in ("1", "1.5 2", "-1 2", "1 2 3", "a b", "12"):
-        with pytest.raises(ValueError, match="line 2"):
-            parse_pixels(f"\n{text}")

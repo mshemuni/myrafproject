@@ -15,8 +15,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QPlainTextEdit, QRadioButton, QSizePolicy,
-    QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QRadioButton, QSizePolicy, QVBoxLayout,
+    QWidget)
 
 class Ui_Statistics(object):
     def setupUi(self, Statistics):
@@ -36,10 +36,10 @@ class Ui_Statistics(object):
 
         self.statisticsLayout.addWidget(self.values)
 
-        self.pixels = QPlainTextEdit(Statistics)
-        self.pixels.setObjectName(u"pixels")
+        self.positionsLayout = QVBoxLayout()
+        self.positionsLayout.setObjectName(u"positionsLayout")
 
-        self.statisticsLayout.addWidget(self.pixels)
+        self.statisticsLayout.addLayout(self.positionsLayout)
 
 
         self.retranslateUi(Statistics)
@@ -50,7 +50,6 @@ class Ui_Statistics(object):
     def retranslateUi(self, Statistics):
         self.statistics.setText(QCoreApplication.translate("Statistics", u"Image statistics: npix, mean, stddev, min, max", None))
         self.values.setText(QCoreApplication.translate("Statistics", u"Pixel values at these positions:", None))
-        self.pixels.setPlaceholderText(QCoreApplication.translate("Statistics", u"One pixel per line: x y, counted from 0", None))
         pass
     # retranslateUi
 
