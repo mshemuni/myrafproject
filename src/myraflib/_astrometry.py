@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import bz2
 import logging
-import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -30,7 +29,7 @@ from astropy.nddata import CCDData
 from astropy.table import QTable
 from astropy.wcs import WCS
 
-from myraflib import _detection, _storage
+from myraflib import _detection, _storage, temp
 from myraflib.errors import CoordinateError, SolveError
 from myraflib.utils import Checker
 
@@ -197,7 +196,7 @@ def solve_field(ccd: CCDData, api_key: str | None, timeout: int = 120,
         else:
             uploaded = "image"
             logger.info("uploading the image (bzip2): %s", "forced" if force_image_upload else "too few sources")
-            with tempfile.TemporaryDirectory(prefix="myraf-solve-") as folder:
+            with temp.working_folder("solve") as folder:
                 path = Path(folder) / "image.fits.bz2"
                 path.write_bytes(_compressed_fits(ccd))
                 wcs_header = client.solve_from_image(str(path), force_image_upload=True,
@@ -213,7 +212,7 @@ def solve_field(ccd: CCDData, api_key: str | None, timeout: int = 120,
 
 def _compressed_fits(ccd: CCDData) -> bytes:
     """Return the image as a bzip2-compressed FITS file (lossless)."""
-    with tempfile.TemporaryDirectory(prefix="myraf-solve-") as folder:
+    with temp.working_folder("solve") as folder:
         path = Path(folder) / "image.fits"
         _storage.save(CCDData(np.asarray(ccd.data), unit=ccd.unit, meta=_storage.full_header(ccd)), path)
         return bz2.compress(path.read_bytes(), compresslevel=9)

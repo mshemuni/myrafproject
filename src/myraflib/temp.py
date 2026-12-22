@@ -9,6 +9,10 @@
   system temp folder (or ``temp.folder``), with a ``manifest.json`` recording,
   for every spilled batch, the operation, the original images, which frames
   finished, and the date.
+- **Working folders** (:func:`working_folder`): short-lived folders for one step,
+  such as a plate solve, ``myraf-<pid>-<purpose>-<random>``, next to the session
+  folders. They have no manifest; the process number in the name tells whether
+  they are in use.
 - **Clean-up.** A spilled frame is deleted when its ``Fits`` is no longer used
   (``weakref.finalize``); the session folder is deleted when Python exits.
 - **Leftovers** (after a crash or kill): with ``temp.auto_clean`` (default) the
@@ -93,8 +97,27 @@ def _size(count: float) -> str:
     return f"{count:.1f} TB"  # pragma: no cover
 
 
+def working_folder(purpose: str) -> tempfile.TemporaryDirectory[str]:
+    """Return a new temporary folder for one step of this process (``purpose``, e.g. ``"solve"``); use it in ``with``.
+
+    Its name holds the process number, so other MYRaf processes keep it while
+    this one runs, and clean it as a leftover if this one was killed.
+    """
+    base = folder()
+    base.mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix=f"{PREFIX}{os.getpid()}-{purpose}-", dir=base)
+
+
 def _folder_size(path: Path) -> int:
-    return sum(file.stat().st_size for file in path.rglob("*") if file.is_file())
+    """Return the bytes used by the files in a folder; a file deleted meanwhile (its process still runs) counts as 0."""
+    total = 0
+    for file in path.rglob("*"):
+        try:
+            if file.is_file():
+                total += file.stat().st_size
+        except FileNotFoundError:
+            continue
+    return total
 
 
 def _read_manifest(path: Path) -> dict[str, Any]:
@@ -106,7 +129,11 @@ def _read_manifest(path: Path) -> dict[str, Any]:
 
 
 def _alive(manifest: dict[str, Any], name: str) -> bool:
-    """Return True if the process that made a session folder is still running (the same process, not a reused pid)."""
+    """Return True if the process that made a session folder is still running (the same process, not a reused pid).
+
+    Without a manifest (a working folder) only the pid in the name is known, so
+    a reused pid counts as running: the folder is kept until that process ends.
+    """
     try:
         pid = int(manifest.get("pid") or name.split("-")[1])
     except (IndexError, ValueError):

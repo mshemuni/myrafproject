@@ -4,6 +4,7 @@ import gc
 import json
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -246,6 +247,57 @@ def test_analyze_with_nothing(temp_folder: Path) -> None:
     temp_folder.mkdir(parents=True, exist_ok=True)
     (temp_folder / "myraf-broken").mkdir()  # no manifest, no pid
     assert temp.analyze()["status"].tolist() == ["leftover"]
+
+
+# ----- working folders ------------------------------------------------------------------
+
+
+def test_working_folder_of_a_live_process_is_kept(temp_folder: Path) -> None:
+    with temp.working_folder("solve") as name:
+        path = Path(name)
+        assert path.parent == temp_folder and path.name.startswith(f"{temp.PREFIX}{os.getpid()}-solve-")
+        (path / "image.fits.bz2").write_bytes(b"12345")
+        assert temp.auto_clean() == 0 and temp.clean("all") == 0
+        assert (path / "image.fits.bz2").is_file()
+        table = temp.analyze()
+        assert table["session"].tolist() == [path.name] and table["status"].tolist() == ["running"]
+        assert (table["size"][0], table["batches"][0], table["frames"][0], table["date"][0]) == (5, 0, 0, "")
+        with pytest.raises(ValueError, match="belongs to a running MYRaf"):
+            temp.clean(path.name)
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("clean", [temp.auto_clean, lambda: temp.clean("all")], ids=["auto_clean", "clean all"])
+def test_working_folder_of_a_dead_process_is_cleaned(temp_folder: Path, monkeypatch: pytest.MonkeyPatch,
+                                                     clean: Callable[[], int]) -> None:
+    dead = _dead_pid()
+    with monkeypatch.context() as patch:
+        patch.setattr(temp.os, "getpid", lambda: dead)
+        working = temp.working_folder("solve")
+    with working as name:
+        path = Path(name)
+        (path / "image.fits.bz2").write_bytes(b"12345")
+        assert path.name.startswith(f"{temp.PREFIX}{dead}-solve-")
+        assert temp.analyze()["status"].tolist() == ["leftover"]
+        with pytest.raises(ValueError, match="has no batches"):
+            FitsArray.restore(path.name)
+        assert clean() == 5
+        assert not path.exists()
+
+
+def test_folder_size_skips_files_deleted_meanwhile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "kept").write_bytes(b"123")
+    (tmp_path / "gone").write_bytes(b"12345")
+    is_file = Path.is_file
+
+    def is_file_then_delete(path: Path) -> bool:
+        found = is_file(path)
+        if path.name == "gone":
+            path.unlink()
+        return found
+
+    monkeypatch.setattr(Path, "is_file", is_file_then_delete)
+    assert temp._folder_size(tmp_path) == 3
 
 
 # ----- the disk check -------------------------------------------------------------------
