@@ -7,6 +7,8 @@ the second shows its buttons); the image; a colour bar with the limits.
 
 - Mouse: the wheel zooms at the cursor; left or wheel-press drag pans;
   Shift+wheel rotates; right drag sets contrast. These change only the view.
+  A right click without dragging opens the menu: Fit, Reset view, Copy
+  position (Ctrl+C copies the cursor's).
 - Info: 0-based ``x``, ``y``, the pixel value, and α/δ when the image has
   a celestial WCS. Dragging in the panner pans.
 - Several files make frames: play/pause, step, slider, fps and loop. Every
@@ -14,6 +16,8 @@ the second shows its buttons); the image; a colour bar with the limits.
   limits" is ticked. Frames are read when first shown and the next few are
   read ahead in the background; only the last few stay in memory. While
   playing, the panner and magnifier are not redrawn.
+- Blink switches between the frame shown and the next one, at its own speed.
+- :class:`myrafgui.compare.CompareViewer` shows two files side by side.
 """
 
 from __future__ import annotations
@@ -48,6 +52,8 @@ logger = logging.getLogger(__name__)
 
 KEEP = 12  # frames kept in memory
 READ_AHEAD = 3  # frames read ahead while playing or stepping
+
+BLINK_RATE = 2  # switches per second when Blink first starts
 
 PANEL_ZOOM = 4  # the magnifier's zoom over the image's
 COLOR_BUTTONS = {"grey": "gray", "a": "ds9_a", "b": "ds9_b", "bb": "ds9_bb", "he": "ds9_he", "i8": "ds9_i8",
@@ -145,12 +151,33 @@ class FrameCache:
             self._pending.clear()
 
 
+def sky_position(wcs: WCS, x: float, y: float) -> tuple[str, str]:
+    """Return the sky position of the 0-based pixel ``(x, y)`` as ``hh:mm:ss.ss`` and ``±dd:mm:ss.s``."""
+    sky = wcs.pixel_to_world(x, y)
+    return (sky.ra.to_string(unit=u.hourangle, sep=":", precision=2, pad=True),
+            sky.dec.to_string(unit=u.deg, sep=":", precision=1, pad=True, alwayssign=True))
+
+
 def format_sky(wcs: WCS, x: float, y: float) -> str:
     """Return ``α hh:mm:ss.ss  δ ±dd:mm:ss.s`` for the 0-based pixel ``(x, y)``."""
-    sky = wcs.pixel_to_world(x, y)
-    ra = sky.ra.to_string(unit=u.hourangle, sep=":", precision=2, pad=True)
-    dec = sky.dec.to_string(unit=u.deg, sep=":", precision=1, pad=True, alwayssign=True)
+    ra, dec = sky_position(wcs, x, y)
     return f"α {ra}  δ {dec}"
+
+
+def pixel_value(data: npt.NDArray[Any] | None, x: float, y: float) -> float | None:
+    """Return the value of the pixel nearest to the 0-based ``(x, y)``, or ``None`` outside the image."""
+    if data is None:
+        return None
+    column, row = int(round(x)), int(round(y))
+    height, width = data.shape[-2:]
+    return float(data[row, column]) if 0 <= column < width and 0 <= row < height else None
+
+
+def ginga_image(data: npt.NDArray[Any]) -> AstroImage:
+    """Return pixels as ginga shows them."""
+    image = AstroImage(logger=_quiet_logger())
+    image.set_data(data)
+    return image
 
 
 def _quiet_logger() -> logging.Logger:
@@ -198,13 +225,22 @@ class Viewer(QtWidgets.QWidget):
         self.timer.timeout.connect(self._tick)
         self.auto_fit = True  # fit the image until the user zooms
         self._fitting = False
-        self.canvas = self._make_canvas()
+        self.running = ""  # "play" or "blink" while the timer runs
+        self.rates = {"play": 1, "blink": BLINK_RATE}  # frames per second
+        self._pair = (0, 0)  # the frames Blink switches between
+        self.pointer: tuple[float, float] | None = None  # where the mouse last was, in pixels
+        self._pressed: QtCore.QPoint | None = None  # where the right button went down
+        self.canvases: list[CanvasView] = []
+        self.canvas, square = self._make_canvas()
+        self.ui.canvasHostLayout.addWidget(square)
+        self.canvas.add_callback("redraw", self._redrawn)
+        self.canvas.get_settings().get_setting("scale").add_callback("set", self._scale_set)
         self.panner = self._make_panel(self.ui.pannerHostLayout)
         self.magnifier = self._make_panel(self.ui.magnifierHostLayout)
         self.colorbar = self._make_colorbar()
         self._pan_box: Any = None
         self.groups = [self.ui.groupFrame, self.ui.groupZoom, self.ui.groupScale, self.ui.groupColor,
-                       self.ui.groupRegion, self.ui.groupAnalysis]
+                       self.ui.groupRegion, self.ui.groupAnalysis, self.ui.groupCompare]
         self.scale_buttons = self._buttons(self.ui.scaleButtons, ColorDist.get_dist_names(), self.set_scale,
                                            "Scale: {}")
         self.limit_buttons = self._buttons(self.ui.limitButtons, list(LIMITS), self.set_limits, "Limits: {}")
@@ -217,10 +253,11 @@ class Viewer(QtWidgets.QWidget):
 
     # ----- building ---------------------------------------------------------
 
-    def _make_canvas(self) -> CanvasView:
+    def _make_canvas(self) -> tuple[CanvasView, SquareBox]:
+        """An image view with the viewer's mouse actions, in a square box; it joins ``canvases``."""
         view = CanvasView(logger=_quiet_logger(), render="widget")
         view.enable_autozoom("off")  # fitted by _fit (ginga's "once" runs before the window has a size)
-        view.enable_autocenter("on")
+        view.enable_autocenter("off")  # ginga would centre every new frame, losing the user's view
         view.enable_autocuts("off")
         view.set_bg(0.1, 0.1, 0.1)
         bindings = view.get_bindings()
@@ -234,14 +271,13 @@ class Viewer(QtWidgets.QWidget):
         bindmap.map_event(None, ("shift",), "sc_scroll", "myraf_rotate")
         view.set_callback("myraf_rotate-scroll", self._scroll_rotate)
         view.add_callback("motion", self._motion)
-        view.add_callback("redraw", self._redrawn)
         widget = view.get_widget()
         widget.setMinimumSize(150, 150)
-        self.square = SquareBox(widget)
-        self.square.resized.connect(self._square_resized)
-        self.ui.canvasHostLayout.addWidget(self.square)
-        view.get_settings().get_setting("scale").add_callback("set", self._scale_set)
-        return view
+        self.canvases.append(view)
+        widget.installEventFilter(self)
+        square = SquareBox(widget)
+        square.resized.connect(self._square_resized)
+        return view, square
 
     def _make_panel(self, layout: QtWidgets.QLayout) -> CanvasView:
         """A small view sharing the main view's colours, limits, rotation and flips; the mouse does nothing."""
@@ -287,7 +323,8 @@ class Viewer(QtWidgets.QWidget):
         names = cmap.get_names()
         ui.colorMap.addItems(["gray", *[name for name in names if name != "gray"]])
         interval = max(1, int(config.get("display.interval")))
-        ui.fps.setValue(max(1, min(60, round(1000 / interval))))
+        self.rates["play"] = max(1, min(60, round(1000 / interval)))
+        ui.fps.setValue(self.rates["play"])
         group = QtWidgets.QButtonGroup(self)
         for button in self.groups:
             group.addButton(button)
@@ -300,7 +337,7 @@ class Viewer(QtWidgets.QWidget):
         ui = self.ui
         for button in self.groups:
             style.set_role(button, "switcher")
-        style.link(self.groups, ui.groupLayout)
+        self._show_groups(compare=False)
         style.link([ui.first, ui.previous, ui.next, ui.last], ui.frameNav)
         style.link([ui.fit, ui.oneToOne, ui.zoomIn, ui.zoomOut], ui.zoomNav)
         style.link([ui.rotate90, ui.flipX, ui.flipY], ui.turnNav)
@@ -316,6 +353,14 @@ class Viewer(QtWidgets.QWidget):
         for button, when in ((ui.groupRegion, "coordinate picking"), (ui.groupAnalysis, "photometry")):
             button.setEnabled(False)  # nothing there yet
             button.setToolTip(f"Comes with {when}")
+
+    def _show_groups(self, compare: bool) -> None:
+        """Show the frame group, or the compare group in its place."""
+        first, hidden = (self.ui.groupCompare, self.ui.groupFrame) if compare else (
+            self.ui.groupFrame, self.ui.groupCompare)
+        hidden.hide()
+        first.show()
+        style.link([first, *(group for group in self.groups if group not in (first, hidden))], self.ui.groupLayout)
 
     def _connect(self) -> None:
         ui = self.ui
@@ -337,11 +382,13 @@ class Viewer(QtWidgets.QWidget):
         ui.next.clicked.connect(lambda: self.step(1))
         ui.last.clicked.connect(lambda: self.show_frame(len(self.paths) - 1))
         ui.play.toggled.connect(self.set_playing)
+        ui.blink.toggled.connect(self.set_blinking)
         ui.frame.valueChanged.connect(self.show_frame)
         ui.fps.valueChanged.connect(self._fps_changed)
         self.panner.get_widget().installEventFilter(self)
         shortcuts = {"Home": self.fit, "Left": lambda: self.step(-1), "Right": lambda: self.step(1),
-                     "Space": self.ui.play.toggle, "Ctrl+Left": lambda: self.show_frame(0),
+                     "Space": self.ui.play.toggle, "B": self.ui.blink.toggle,
+                     "Ctrl+C": self.copy_position, "Ctrl+Left": lambda: self.show_frame(0),
                      "Ctrl+Right": lambda: self.show_frame(len(self.paths) - 1)}
         for key, slot in shortcuts.items():
             shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), self)
@@ -349,7 +396,7 @@ class Viewer(QtWidgets.QWidget):
             shortcut.activated.connect(slot)
 
     def show_group(self, index: int) -> None:
-        """Show the buttons of group ``index``: frame, zoom, scale, color, region, analysis."""
+        """Show the buttons of group ``index``: frame, zoom, scale, color, region, analysis, compare."""
         self.groups[index].setChecked(True)
         self.ui.buttons.setCurrentIndex(index)
 
@@ -370,6 +417,8 @@ class Viewer(QtWidgets.QWidget):
         self.index = -1
         self._levels_set = False
         self.show_frame(index)
+        if self.image is not None and not self.auto_fit:
+            self.canvas.center_image()  # other files: the place the user looked at means nothing there
 
     def show_frame(self, index: int) -> None:
         """Show frame ``index`` (0-based), keeping the view, colours and (unless per-frame) the limits."""
@@ -385,8 +434,7 @@ class Viewer(QtWidgets.QWidget):
             self.index = index
             return
         self.index, self.frame = index, frame
-        self.image = AstroImage(logger=_quiet_logger())
-        self.image.set_data(frame.data)
+        self.image = ginga_image(frame.data)
         self.canvas.set_image(self.image)
         if self.auto_fit:
             self._fit()
@@ -424,25 +472,47 @@ class Viewer(QtWidgets.QWidget):
 
     def set_playing(self, playing: bool) -> None:
         """Start or stop the animation (the panner and magnifier catch up when it stops)."""
+        self._run("play" if playing else "")
+
+    def set_blinking(self, blinking: bool) -> None:
+        """Start or stop switching between the frame shown and the next one (the last: the first)."""
+        self._run("blink" if blinking else "")
+
+    def _run(self, what: str) -> None:
+        """Run ``"play"`` or ``"blink"``, each at its own speed, or stop (``""``)."""
         was = self.timer.isActive()
-        if playing and len(self.paths) > 1:
-            self.timer.start(round(1000 / self.ui.fps.value()))
+        self.running = what if len(self.paths) > 1 else ""
+        self.ui.fps.blockSignals(True)
+        self.ui.fps.setValue(self.rates[self.running or "play"])
+        self.ui.fps.blockSignals(False)
+        if self.running:
+            self._pair = (self.index, (self.index + 1) % len(self.paths))
+            self.timer.start(round(1000 / self.rates[self.running]))
         else:
             self.timer.stop()
             if was:
                 self._update_panels()
-        self.ui.play.blockSignals(True)
-        self.ui.play.setChecked(self.timer.isActive())
-        self.ui.play.setText("⏸" if self.timer.isActive() else "▶")
-        self.ui.play.blockSignals(False)
+        for button, name in ((self.ui.play, "play"), (self.ui.blink, "blink")):
+            button.blockSignals(True)
+            button.setChecked(self.running == name)
+            button.blockSignals(False)
+        self.ui.play.setText("⏸" if self.running == "play" else "▶")
 
     def _tick(self) -> None:
+        if self.running == "blink":
+            first, second = self._pair
+            if self.index not in self._pair:  # the user went to another frame
+                self.set_blinking(False)
+            else:
+                self.show_frame(second if self.index == first else first)
+            return
         if self.index >= len(self.paths) - 1 and not self.ui.loop.isChecked():
             self.set_playing(False)
             return
         self.step(1)
 
     def _fps_changed(self, fps: int) -> None:
+        self.rates[self.running or "play"] = fps
         if self.timer.isActive():
             self.timer.setInterval(round(1000 / fps))
 
@@ -519,7 +589,14 @@ class Viewer(QtWidgets.QWidget):
         self.canvas.set_pan(x, y)
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:  # noqa: N802 (Qt's name)
-        """A press or drag with the left button in the panner pans the main view there; a resize refits it."""
+        """The panner: a press or drag with the left button pans the main view there; a resize refits it.
+
+        An image: a right click that does not drag opens the menu.
+        """
+        view = next((view for view in self.canvases if watched is view.get_widget()), None)
+        if view is not None:
+            self._right_click(view, event)
+            return False
         if watched is self.panner.get_widget() and event.type() == QtCore.QEvent.Type.Resize:
             QtCore.QTimer.singleShot(0, self._fit_panner)
         elif watched is self.panner.get_widget() and event.type() in (
@@ -531,6 +608,40 @@ class Viewer(QtWidgets.QWidget):
                 self.pan_from_panner(x, y)
                 return True
         return super().eventFilter(watched, event)
+
+    def _right_click(self, view: CanvasView, event: QtCore.QEvent) -> None:
+        """Open the menu when the right button comes up where it went down (a drag sets the contrast)."""
+        kinds = (QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseButtonRelease)
+        if event.type() not in kinds:
+            return
+        mouse = typing.cast(QtGui.QMouseEvent, event)
+        if mouse.button() != QtCore.Qt.MouseButton.RightButton:
+            return
+        position = mouse.position().toPoint()
+        if event.type() == kinds[0]:
+            self._pressed = position
+            return
+        pressed, self._pressed = self._pressed, None
+        if pressed is None or (position - pressed).manhattanLength() >= QtWidgets.QApplication.startDragDistance():
+            return
+        QtCore.QTimer.singleShot(0, lambda: self.open_menu(view, position))  # once ginga has seen the release
+
+    def open_menu(self, view: CanvasView, position: QtCore.QPoint) -> None:
+        """Open the image's menu at ``position`` of the view's widget; Copy position copies that place."""
+        widget = view.get_widget()
+        ratio = widget.devicePixelRatioF()
+        x, y = view.get_data_xy(position.x() * ratio, position.y() * ratio)[:2]
+        menu = QtWidgets.QMenu(self)
+        for text, keys, slot in (("Fit", "Home", self.fit), ("Reset view", "", self.reset_view),
+                                 ("Copy position", "Ctrl+C", lambda: self.copy_position(x, y))):
+            action = menu.addAction(text)
+            action.setShortcut(QtGui.QKeySequence(keys))  # shown only: the key itself is the viewer's
+            action.triggered.connect(lambda checked=False, slot=slot: slot())
+        self.show_menu(menu, widget.mapToGlobal(position))
+
+    def show_menu(self, menu: QtWidgets.QMenu, position: QtCore.QPoint) -> None:
+        """Open a context menu and wait for the choice (tests replace this)."""
+        menu.exec(position)
 
     def _magnify(self, x: float, y: float) -> None:
         if self.timer.isActive() or self.image is None:
@@ -559,9 +670,13 @@ class Viewer(QtWidgets.QWidget):
             return
         self._fitting = True
         try:
-            self.canvas.zoom_fit()
+            self._fit_view().zoom_fit()
         finally:
             self._fitting = False
+
+    def _fit_view(self) -> CanvasView:
+        """Return the view whose image is fitted."""
+        return self.canvas
 
     def _scale_set(self, setting: Any, value: Any) -> None:
         """A zoom not made by fitting (wheel, buttons) stops the automatic fit."""
@@ -593,15 +708,26 @@ class Viewer(QtWidgets.QWidget):
         info = {"image": f"x {x:.1f}  y {y:.1f} (0-based)", "value": "", "wcs": ""}
         if self.frame is None:
             return info
-        column, row = int(round(x)), int(round(y))
-        height, width = self.frame.data.shape[-2:]
-        if 0 <= column < width and 0 <= row < height:
-            info["value"] = f"{self.frame.data[row, column]:.6g}"
+        value = pixel_value(self.frame.data, x, y)
+        if value is not None:
+            info["value"] = f"{value:.6g}"
             if self.frame.wcs is not None:
                 info["wcs"] = format_sky(self.frame.wcs, x, y)
         return info
 
+    def copy_position(self, x: float | None = None, y: float | None = None) -> None:
+        """Copy a position (default: the cursor's last) as ``x y``, with ``ra dec`` when the image has a WCS."""
+        if x is None or y is None:
+            if self.pointer is None:
+                return
+            x, y = self.pointer
+        parts = [f"{x:.2f}", f"{y:.2f}"]
+        if self.frame is not None and self.frame.wcs is not None:
+            parts += sky_position(self.frame.wcs, x, y)
+        QtWidgets.QApplication.clipboard().setText(" ".join(parts))
+
     def _motion(self, view: Any, button: Any, data_x: float, data_y: float) -> bool:
+        self.pointer = (data_x, data_y)
         info = self.info(data_x, data_y)
         self.ui.imageValue.setText(info["image"])
         self.ui.valueValue.setText(info["value"])

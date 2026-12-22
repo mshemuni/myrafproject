@@ -206,6 +206,19 @@
       <number>0</number>
      </property>
      <item>
+      <widget class="QToolButton" name="groupCompare">
+       <property name="text">
+        <string>compare</string>
+       </property>
+       <property name="toolTip">
+        <string>Show the compare buttons</string>
+       </property>
+       <property name="checkable">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QToolButton" name="groupFrame">
        <property name="text">
         <string>frame</string>
@@ -371,6 +384,19 @@
          </property>
          <property name="toolTip">
           <string>Play or pause (Space)</string>
+         </property>
+         <property name="checkable">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="blink">
+         <property name="text">
+          <string>blink</string>
+         </property>
+         <property name="toolTip">
+          <string>Switch between this frame and the next (B)</string>
          </property>
          <property name="checkable">
           <bool>true</bool>
@@ -731,6 +757,58 @@
           <string>Analysis comes with photometry.</string>
          </property>
         </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="comparePage">
+      <layout class="QHBoxLayout" name="comparePageLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QToolButton" name="swap">
+         <property name="text">
+          <string>swap</string>
+         </property>
+         <property name="toolTip">
+          <string>Exchange A and B</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="difference">
+         <property name="text">
+          <string>A − B</string>
+         </property>
+         <property name="toolTip">
+          <string>Show A − B beside them</string>
+         </property>
+         <property name="checkable">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="compareSpacer">
+         <property name="orientation">
+          <enum>Qt::Orientation::Horizontal</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>0</width>
+           <height>0</height>
+          </size>
+         </property>
+        </spacer>
        </item>
       </layout>
      </widget>

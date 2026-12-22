@@ -10,7 +10,8 @@
   actions, on a file the file actions, on a statistic nothing.
 - Display (Enter, or the context menu) opens a viewer of the selected files
   (several become frames) or of a group's files; double-click on a file
-  shows it in the active viewer (Shift+double-click: a new one).
+  shows it in the active viewer (Shift+double-click: a new one). Compare
+  shows two selected files side by side.
 - Under each file are the values ``myraf stat`` gives (``imstat``): ``npix``,
   ``mean``, ``stddev``, ``min``, ``max``, read once, when the file is imported.
 """
@@ -29,6 +30,7 @@ from myrafgui.groupby import GroupByDialog, Headers, read_header, read_headers, 
 from myrafgui.widgets import JobDialog
 
 if TYPE_CHECKING:
+    from myrafgui.compare import CompareViewer
     from myrafgui.hedit import HeditWindow
     from myrafgui.main_window import MainWindow
 
@@ -99,6 +101,11 @@ class FileTree(QtCore.QObject):
         self._next = 1
         tree.setItemDelegateForColumn(0, _GroupNameDelegate(tree))
         self.display_action = self._action("Display", "Return", self.display)
+        self.compare_action = QtGui.QAction("Compare", self.tree)
+        self.compare_action.setToolTip("Show the two selected files side by side")
+        self.compare_action.setEnabled(False)
+        self.compare_action.triggered.connect(lambda checked=False: self.compare())
+        self.selection_changed.connect(lambda: self.compare_action.setEnabled(len(self.selected_files()) == 2))
         self.hedit_action = QtGui.QAction("Edit header…", self.tree)  # for the context menu, which shows the key;
         self.hedit_action.setShortcut(QtGui.QKeySequence("Ctrl+E"))  # the key itself belongs to the Header menu
         self.hedit_action.triggered.connect(lambda checked=False: self.edit_header())
@@ -310,6 +317,11 @@ class FileTree(QtCore.QObject):
         self.display_requested.emit(paths, title, True)
         return True
 
+    def compare(self) -> CompareViewer | None:
+        """Show the two selected files side by side; ``None`` unless exactly two are selected."""
+        files = [Path(file.data(0, PATH)) for file in self.selected_files()]
+        return self.window.compare(*files) if len(files) == 2 else None
+
     def targets(self) -> tuple[QtWidgets.QTreeWidgetItem, list[Path], bool] | None:
         """Return the chosen files: ``(group, paths, whole)``, or ``None`` when nothing is selected.
 
@@ -434,7 +446,7 @@ class FileTree(QtCore.QObject):
             actions = [self.rename_action, self.merge_action, self.group_by_action, self.remove_group_action,
                        None, self.display_action, self.hedit_action]
         else:
-            actions = [self.display_action, self.hedit_action, self.remove_files_action]
+            actions = [self.display_action, self.compare_action, self.hedit_action, self.remove_files_action]
         for action in actions:
             if action is None:
                 menu.addSeparator()

@@ -254,6 +254,92 @@ def test_frame_cache(frames: list[Path]) -> None:
     cache.close()
 
 
+def test_frames_keep_the_place_and_zoom(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames)
+    shown.ui.zoomIn.click()
+    shown.canvas.set_pan(5, 6)
+    scale = shown.canvas.get_scale()
+    shown.step(1)
+    assert shown.canvas.get_pan() == pytest.approx((5, 6)) and shown.canvas.get_scale() == scale
+    shown.set_frames(frames[2:])  # other files: centred
+    assert shown.canvas.get_pan() != pytest.approx((5, 6)) and shown.canvas.get_scale() == scale
+
+
+def test_blink_two_frames(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames)
+    shown.ui.fps.setValue(20)
+    shown.show_frame(3)
+    shown.ui.blink.click()
+    assert shown.running == "blink" and shown.ui.fps.value() == viewer.BLINK_RATE and shown.timer.interval() == 500
+    shown.ui.fps.setValue(50)
+    seen = []
+    shown.frame_changed.connect(seen.append)
+    qtbot.waitUntil(lambda: len(seen) >= 4, timeout=5000)
+    assert seen[:4] == [0, 3, 0, 3]  # the last frame and, wrapping, the first
+    shown.ui.play.click()  # one or the other
+    assert shown.running == "play" and not shown.ui.blink.isChecked() and shown.ui.fps.value() == 20
+    shown.ui.blink.click()
+    assert shown.running == "blink" and not shown.ui.play.isChecked() and shown.ui.play.text() == "▶"
+    assert shown.ui.fps.value() == 50  # each keeps its own speed
+    shown.ui.blink.click()
+    assert not shown.timer.isActive() and shown.ui.fps.value() == 20
+    shown.show_frame(0)
+    shown.set_blinking(True)
+    shown.show_frame(2)  # the user goes elsewhere
+    qtbot.waitUntil(lambda: not shown.timer.isActive(), timeout=5000)
+    assert shown.index == 2 and not shown.ui.blink.isChecked()
+    one = _viewer(qtbot, frames[:1])
+    one.set_blinking(True)
+    assert not one.timer.isActive() and not one.ui.blink.isChecked()
+
+
+# ----- the menu -------------------------------------------------------------------------
+
+
+def test_right_click_opens_the_menu_but_a_drag_does_not(qtbot: Any, solved: Path,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    shown = _viewer(qtbot, [solved])
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() < 1, timeout=5000)
+    menus: list[Any] = []
+    monkeypatch.setattr(shown, "show_menu", lambda menu, position: menus.append(menu.actions()))
+    widget = shown.canvas.get_widget()
+    centre, right = widget.rect().center(), QtCore.Qt.MouseButton.RightButton
+    settings = shown.canvas.get_settings()
+    QTest.mouseClick(widget, right, pos=centre)
+    qtbot.waitUntil(lambda: len(menus) == 1, timeout=5000)
+    assert [action.text() for action in menus[0]] == ["Fit", "Reset view", "Copy position"]
+    assert (settings.get("contrast"), settings.get("brightness")) == (0.5, 0.5)
+    menus[0][2].trigger()
+    x, y, ra, dec = QtWidgets.QApplication.clipboard().text().split()
+    expected = shown.canvas.get_data_xy(centre.x() * widget.devicePixelRatioF(),
+                                        centre.y() * widget.devicePixelRatioF())
+    assert (float(x), float(y)) == pytest.approx(expected[:2], abs=0.01) and ra.count(":") == dec.count(":") == 2
+    shown.ui.rotate90.click()
+    menus[0][1].trigger()
+    assert shown.canvas.get_rotation() == 0
+    QTest.mousePress(widget, right, pos=centre)
+    QTest.mouseMove(widget, centre + QtCore.QPoint(60, 0))
+    QTest.mouseRelease(widget, right, pos=centre + QtCore.QPoint(60, 0))
+    QTest.mouseRelease(widget, right, pos=centre)  # a release without its press
+    QTest.mouseClick(widget, QtCore.Qt.MouseButton.LeftButton, pos=centre)
+    qtbot.wait(100)
+    assert len(menus) == 1
+
+
+def test_copy_the_cursors_position(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames[:1])
+    clipboard = QtWidgets.QApplication.clipboard()
+    clipboard.setText("before")
+    shown.copy_position()  # the mouse was never on the image
+    assert clipboard.text() == "before"
+    shown._motion(None, None, 3.25, 4.0)
+    shown.activateWindow()
+    shown.canvas.get_widget().setFocus()
+    qtbot.waitUntil(shown.canvas.get_widget().hasFocus, timeout=5000)
+    qtbot.keyClick(shown.canvas.get_widget(), QtCore.Qt.Key.Key_C, QtCore.Qt.KeyboardModifier.ControlModifier)
+    assert clipboard.text() == "3.25 4.00"  # no WCS: the pixel only
+
+
 def test_closing_stops_playing(qtbot: Any, frames: list[Path]) -> None:
     shown = _viewer(qtbot, frames)
     shown.set_playing(True)
