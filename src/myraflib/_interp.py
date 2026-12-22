@@ -357,8 +357,9 @@ def _linear(surface: Surface, x: Array, y: Array) -> Array:
     ty = _ONE - sy
     index = _base_index(surface, nx, ny)
     width = surface.coeff.shape[1]
-    return (((tx * ty) * _take(surface, index) + (sx * ty) * _take(surface, index + 1))
-            + (sy * tx) * _take(surface, index + width)) + (sx * sy) * _take(surface, index + width + 1)
+    # Already float32: _f32 only tells mypy so (numpy's stubs lose the precision).
+    return _f32((((tx * ty) * _take(surface, index) + (sx * ty) * _take(surface, index + 1))
+                 + (sy * tx) * _take(surface, index + width)) + (sx * sy) * _take(surface, index + width + 1))
 
 
 def _second_differences(surface: Surface, index: Index) -> tuple[Array, Array, Array, Array]:
@@ -415,7 +416,8 @@ def _poly5(surface: Surface, x: Array, y: Array) -> Array:
         c_m1, c_2 = _take(surface, index - 1), _take(surface, index + 2)
         cd40 = _fourth(c_m2, c_m1, c_0, c_1, c_2)
         cd41 = _fourth(c_m1, c_0, c_1, c_2, c_3)
-        ztemp.append(sx * (c_1 + sx2m1 * (cd21 + sx2m4 * cd41)) + tx * (c_0 + tx2m1 * (cd20 + tx2m4 * cd40)))
+        # Already float32: _f32 only tells mypy so, as in _linear.
+        ztemp.append(_f32(sx * (c_1 + sx2m1 * (cd21 + sx2m4 * cd41)) + tx * (c_0 + tx2m1 * (cd20 + tx2m4 * cd40))))
     cd20y = _SIXTH * ((ztemp[3] - _TWO * ztemp[2]) + ztemp[1])
     cd21y = _SIXTH * ((ztemp[4] - _TWO * ztemp[3]) + ztemp[2])
     cd40y = _fourth(ztemp[0], ztemp[1], ztemp[2], ztemp[3], ztemp[4])
