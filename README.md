@@ -35,6 +35,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[test,docs,gui]"
 tox                         # tests with coverage, flake8 and mypy
+pytest -m speed             # timing checks (not part of tox)
 ```
 
 ## License

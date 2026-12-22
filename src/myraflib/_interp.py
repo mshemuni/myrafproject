@@ -77,7 +77,7 @@ _HALFPI = F32(1.5707963267948966)  # IRAF's HALFPI is a single-precision constan
 _A2, _A4 = F32(-0.49670), F32(0.03705)  # sinc taper coefficients
 _ONE, _TWO, _THREE, _HALF = F32(1.0), F32(2.0), F32(3.0), F32(0.5)
 _SIXTH, _ONE_120TH = F32(1.0) / F32(6.0), F32(1.0) / F32(120.0)
-_CHUNK = 65536  # positions evaluated at once
+_CHUNK = 4096  # positions evaluated at once (small enough for the CPU cache: the sinc kernels are faster)
 
 # Per interpolant: offset of the first data point in the coefficient array (rows and
 # columns), extra coefficient rows/columns, and the fewest data points per axis.
@@ -462,18 +462,22 @@ def _sinc_window(surface: Surface, nx: Index, ny: Index) -> tuple[list[Index], l
 
 
 def _sinc_sum(surface: Surface, nx: Index, ny: Index, col_weights: list[Array],
-              row_weights: list[Array] | None) -> Array:
-    """``sum_j w_j sum_k w_k coeff[j, k]`` in IRAF's order (no row factor if ``row_weights`` is None)."""
+              row_weights: list[Array], table: bool = False) -> Array:
+    """``sum_j w_j sum_k w_k coeff[j, k]`` in IRAF's order.
+
+    With ``table=True`` each pixel is multiplied by ``w_k w_j``, as IRAF does
+    with its 2-D look-up table; the float32 rounding differs.
+    """
     col_numbers, row_numbers = _sinc_window(surface, nx, ny)
     width = surface.coeff.shape[1]
     zfit = np.zeros(len(nx), dtype=np.float32)
-    for j, row in enumerate(row_numbers):
+    for row_weight, row in zip(row_weights, row_numbers):
         start = surface.first_point + (row - 1) * width - 1
         total = np.zeros(len(nx), dtype=np.float32)
-        for k, col in enumerate(col_numbers):
-            weight = col_weights[k] if row_weights is not None else col_weights[j * len(col_numbers) + k]
+        for col_weight, col in zip(col_weights, col_numbers):
+            weight = col_weight * row_weight if table else col_weight
             total = total + weight * _take(surface, start + col)
-        zfit = zfit + (row_weights[j] * total if row_weights is not None else total)
+        zfit = zfit + (total if table else row_weight * total)
     return zfit
 
 
@@ -529,10 +533,9 @@ def _lsinc(surface: Surface, x: Array, y: Array) -> Array:
     lutx = np.zeros(len(x), np.int64) if nxincr == 1 else _nint((-dx + _HALF) * F32(nxincr - 1))
     luty = np.zeros(len(x), np.int64) if nyincr == 1 else _nint((-dy + _HALF) * F32(nyincr - 1))
     # IRAF's 2-D table holds fx[k] * fy[j]; multiplying here gives the same float32 values.
-    fx, fy = surface.xtable[lutx], surface.ytable[luty]
-    nconv = fx.shape[1]
-    weights = [fx[:, k] * fy[:, j] for j in range(nconv) for k in range(nconv)]
-    zfit = _sinc_sum(surface, xc, yc, weights, None)
+    fx = [surface.xtable[lutx, k] for k in range(surface.xtable.shape[1])]
+    fy = [surface.ytable[luty, j] for j in range(surface.ytable.shape[1])]
+    zfit = _sinc_sum(surface, xc, yc, fx, fy, table=True)
     return np.where(inside, zfit, F32(0.0)).astype(np.float32)
 
 
