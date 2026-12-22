@@ -878,8 +878,10 @@ def imshift(data: npt.ArrayLike, x_shift: float, y_shift: float, interpolant: st
     Output lines are made in blocks of 16; each block's input lines and
     columns, with a margin and the boundary extension, are fitted and then
     evaluated on the shifted grid. ``sinc`` and ``lsinc`` use a one-entry
-    sinc table for the shift's fraction. Whole-pixel shifts (see
-    :func:`whole_shift`) are copies and do not come here. Returns float32.
+    sinc table for the shift's fraction; IRAF 2.18.1 makes that table for a
+    wrong fraction (a double passed as a real), which is not copied here.
+    Whole-pixel shifts (see :func:`whole_shift`) are copies and do not come
+    here. Returns float32.
     """
     image = np.asarray(data)
     nlines, ncols = image.shape
