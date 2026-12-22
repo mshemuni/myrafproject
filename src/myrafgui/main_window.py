@@ -15,6 +15,7 @@ from typing import Any, TypeVar
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import settings, style
+from myrafgui.compare import CompareViewer
 from myrafgui.filetree import FileTree
 from myrafgui.hedit import HeditWindow
 from myrafgui.importing import FILE_FILTER, ImportDialog, read_in_background
@@ -87,7 +88,7 @@ class MainWindow(QtWidgets.QMainWindow):
             button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
             ui.toolPanel.addWidget(button)
         ui.menuEdit.addActions([files.rename_action, files.merge_action, files.group_by_action, files.remove_action])
-        ui.menuView.insertAction(ui.actionFullScreen, files.display_action)
+        ui.menuView.insertActions(ui.actionFullScreen, [files.display_action, files.compare_action])
         ui.menuView.insertAction(ui.actionFullScreen, ui.toolPanel.toggleViewAction())
         ui.actionQuit.triggered.connect(lambda checked=False: self.close())
         ui.actionFullScreen.toggled.connect(self._full_screen)
@@ -140,8 +141,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def display(self, paths: Sequence[str | Path], title: str, new: bool = True) -> Viewer:
         """Show ``paths`` in a viewer: a new one, or the active one when ``new`` is false and there is one."""
         active = self.ui.mdi.activeSubWindow()
-        if not new and active is not None and isinstance(active.widget(), Viewer):
-            viewer = active.widget()
+        viewer = active.widget() if active is not None else None
+        if not new and active is not None and isinstance(viewer, Viewer) and not isinstance(viewer, CompareViewer):
             viewer.set_frames(paths)
             active.setWindowTitle(title)
             return viewer
@@ -149,6 +150,13 @@ class MainWindow(QtWidgets.QMainWindow):
         viewer.cursor_moved.connect(self.status.show_cursor)
         window = self.add_window(viewer, title)
         window.resize(640, 860)  # tall enough for a square image under the info and buttons
+        return viewer
+
+    def compare(self, first: str | Path, second: str | Path) -> CompareViewer:
+        """Show two files side by side in a new window."""
+        viewer = CompareViewer(first, second)
+        viewer.cursor_moved.connect(self.status.show_cursor)
+        self.add_window(viewer, viewer.windowTitle()).resize(960, 720)
         return viewer
 
     def open_once(self, kind: type[Window], title: str, width: int = 620, height: int = 620) -> Window:

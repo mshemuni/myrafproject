@@ -1,0 +1,240 @@
+"""Phase 7b: Compare: two linked images in one viewer, A − B, Swap, and the file tree's Compare."""
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from astropy.io import fits
+
+pytest.importorskip("PySide6")
+from PySide6 import QtCore, QtWidgets  # noqa: E402
+
+from myrafgui import app  # noqa: E402
+from myrafgui.compare import CompareViewer  # noqa: E402
+from myrafgui.main_window import MainWindow  # noqa: E402
+from myrafgui.viewer import Viewer  # noqa: E402
+from myraflib.fits import Fits  # noqa: E402
+
+
+def _write(path: Path, data: Any, **header: Any) -> Path:
+    fits.PrimaryHDU(np.asarray(data), fits.Header(header)).writeto(path, overwrite=True)
+    return path
+
+
+@pytest.fixture
+def pair(tmp_path: Path) -> list[Path]:
+    """Two 20 x 30 images of whole numbers; B is A's double plus 1."""
+    data = np.arange(600, dtype=np.uint16).reshape(20, 30)
+    return [_write(tmp_path / "a.fits", data, OBJECT="M42"), _write(tmp_path / "b.fits", 2 * data + 1, OBJECT="M42")]
+
+
+def _compare(qtbot: Any, paths: list[Path]) -> CompareViewer:
+    shown = CompareViewer(*paths)
+    qtbot.addWidget(shown)
+    shown.resize(960, 720)
+    shown.show()
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() > 1, timeout=5000)  # fitted: small images are enlarged
+    return shown
+
+
+def _captions(shown: CompareViewer) -> list[str]:
+    return [caption.text() for caption in shown.captions if caption.isVisible()]
+
+
+def _pixels(view: Any) -> Any:
+    return view.get_image().get_data()
+
+
+# ----- what is shown ------------------------------------------------------------------
+
+
+def test_two_images_side_by_side(qtbot: Any, pair: list[Path]) -> None:
+    shown = _compare(qtbot, pair)
+    assert _captions(shown) == ["A · a.fits", "B · b.fits"] and shown.windowTitle() == "Compare · a.fits | b.fits"
+    assert shown.ui.fileValue.text() == "a.fits | b.fits" and shown.ui.objectValue.text() == "M42"
+    assert _pixels(shown.canvas)[0, 5] == 5 and _pixels(shown.second)[0, 5] == 11
+    assert not shown.ui.groupFrame.isVisible() and shown.ui.groupCompare.isVisible()
+    assert shown.ui.buttons.currentWidget() is shown.ui.comparePage
+    left, right = (view.get_widget() for view in (shown.canvas, shown.second))
+    assert left.size() == right.size() and left.mapToGlobal(left.pos()).x() < right.mapToGlobal(right.pos()).x()
+    single = Viewer(pair[:1])
+    qtbot.addWidget(single)
+    single.show()
+    assert single.ui.groupFrame.isVisible() and not single.ui.groupCompare.isVisible()
+
+
+def test_the_views_move_together(qtbot: Any, pair: list[Path]) -> None:
+    shown = _compare(qtbot, pair)
+    shown.ui.difference.click()
+    views = shown.canvases
+    assert len(views) == 3
+    for moved in views:  # whichever image the mouse is on
+        moved.set_pan(3 + views.index(moved), 4)
+        moved.scale_to(7 + views.index(moved), 7 + views.index(moved))
+        moved.rotate(10 + views.index(moved))
+        for view in views:
+            assert view.get_pan() == moved.get_pan() and view.get_scale() == moved.get_scale()
+            assert view.get_rotation() == moved.get_rotation()
+    assert not shown.auto_fit  # zooming any of them ends the automatic fit
+    shown.ui.flipX.click()
+    shown.scale_buttons["log"].click()
+    shown.set_color_map("heat")
+    for view in views:
+        assert view.get_transforms() == (True, False, False)
+        assert view.get_settings().get("color_algorithm") == "log" and view.get_rgbmap().get_cmap().name == "heat"
+    shown.reset_view()
+    assert shown.auto_fit and shown.second.get_rotation() == 0 and shown.second.get_scale() == shown.canvas.get_scale()
+
+
+def test_the_cursor_shows_on_the_other_images(qtbot: Any, pair: list[Path]) -> None:
+    shown = _compare(qtbot, pair)
+    told: list[tuple[str, str]] = []
+    shown.cursor_moved.connect(lambda position, value: told.append((position, value)))
+    shown._motion(shown.second, None, 5.0, 1.0)
+    assert shown.ui.valueValue.text() == "A 35  B 71  A − B -36"  # uint16: the difference does not wrap
+    assert told == [("x 5.0  y 1.0 (0-based)", "A 35  B 71  A − B -36")]
+    assert list(shown._crosses) == [0]  # on A only: A − B is not shown
+    assert shown._crosses[0] in shown.canvas.get_canvas().get_objects()
+    shown.ui.difference.click()
+    shown._motion(shown.canvas, None, 6.0, 1.0)
+    assert list(shown._crosses) == [1, 2]
+    crosses = dict(shown._crosses)
+    shown.canvas.make_callback("leave")
+    assert shown._crosses == {}
+    assert all(cross not in shown.canvases[place].get_canvas().get_objects() for place, cross in crosses.items())
+    assert shown.info(-3, 0)["value"] == ""
+
+
+# ----- A − B, swap and limits -----------------------------------------------------------
+
+
+def test_difference_and_swap(qtbot: Any, pair: list[Path]) -> None:
+    shown = _compare(qtbot, pair)
+    shown.ui.difference.click()
+    assert _captions(shown)[-1] == "A − B"
+    expected = (Fits.from_path(pair[0]) - Fits.from_path(pair[1])).data()
+    np.testing.assert_array_equal(shown.difference_data, expected)
+    assert _pixels(shown.difference)[0, 5] == -6
+    shown.canvas.scale_to(4, 4)
+    shown.canvas.set_pan(5, 6)
+    limits = shown.levels()
+    shown.ui.swap.click()
+    assert _captions(shown) == ["A · b.fits", "B · a.fits", "A − B"]
+    assert shown.windowTitle() == "Compare · b.fits | a.fits"
+    assert _pixels(shown.canvas)[0, 5] == 11 and _pixels(shown.second)[0, 5] == 5
+    np.testing.assert_array_equal(shown.difference_data, -expected)
+    assert shown.canvas.get_pan() == pytest.approx((5, 6)) and shown.canvas.get_scale() == 4  # the same place
+    assert shown.levels() == limits
+    shown.ui.difference.click()
+    assert len(_captions(shown)) == 2 and shown.difference_data is None
+
+
+def test_limits_are_shared_unless_per_image(qtbot: Any, pair: list[Path]) -> None:
+    shown = _compare(qtbot, pair)
+
+    def levels(view: Any) -> tuple[float, float]:
+        low, high = view.get_cut_levels()
+        return float(low), float(high)
+
+    shown.ui.difference.click()
+    shown.set_limits("minmax")
+    assert levels(shown.canvas) == levels(shown.second) == (0, 599)  # B looks as bright as it is
+    assert levels(shown.difference) == (-600, -1)
+    shown.canvas.cut_levels(10, 20)
+    assert levels(shown.second) == (10, 20)
+    shown.ui.perFrame.setChecked(True)
+    assert levels(shown.canvas) == (0, 599) and levels(shown.second) == (1, 1199)
+    shown.ui.perFrame.setChecked(False)
+    assert levels(shown.second) == levels(shown.canvas)
+
+
+def test_images_of_different_sizes(qtbot: Any, pair: list[Path], tmp_path: Path) -> None:
+    large = _write(tmp_path / "large.fits", np.ones((60, 90), dtype=np.float32))
+    shown = _compare(qtbot, [pair[0], large])
+    assert not shown.ui.difference.isEnabled()
+    assert "30 x 20 and 90 x 60" in shown.ui.difference.toolTip()
+    window = shown.second.get_widget().width() * shown.second.get_widget().devicePixelRatioF()
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() == pytest.approx(window / 90, rel=0.02), timeout=5000)
+    assert shown.info(50, 40)["value"] == "B 1" and shown.info(5, 0)["value"] == "A 5  B 1  A − B 4"
+    shown._motion(shown.second, None, 50.0, 40.0)
+    assert list(shown._crosses) == [0]
+
+
+def test_an_image_that_cannot_be_read(qtbot: Any, pair: list[Path], tmp_path: Path) -> None:
+    shown = _compare(qtbot, [pair[0], tmp_path / "gone.fits"])
+    assert _captions(shown) == ["A · a.fits", "B · gone.fits (cannot be read)"]
+    assert not shown.ui.difference.isEnabled() and shown.info(5, 0)["value"] == "A 5"
+    shown.set_limits("minmax")
+    shown._motion(shown.canvas, None, 5.0, 0.0)
+    assert shown._crosses == {}  # nothing to show it on
+    shown.ui.swap.click()
+    assert _captions(shown) == ["A · gone.fits (cannot be read)", "B · a.fits"] and shown.info(5, 0)["value"] == "B 5"
+
+
+def test_changed_files_are_read_again(qtbot: Any, pair: list[Path], tmp_path: Path) -> None:
+    shown = _compare(qtbot, pair)
+    shown.ui.difference.click()
+    _write(pair[1], np.full((20, 30), 7, dtype=np.uint16))
+    shown.reload([tmp_path / "other.fits"])
+    assert _pixels(shown.second)[0, 5] == 11  # not among the changed files
+    shown.reload([pair[1]])
+    assert _pixels(shown.second)[0, 5] == 7 and _pixels(shown.difference)[0, 5] == -2
+    _write(pair[0], np.full((20, 30), 9, dtype=np.uint16))
+    shown.reload([pair[0]])
+    assert _pixels(shown.canvas)[0, 5] == 9 and _pixels(shown.difference)[0, 5] == 2
+    _write(pair[1], np.ones((5, 5), dtype=np.uint16))  # no longer the same size
+    shown.reload([pair[1]])
+    assert not shown.ui.difference.isChecked() and not shown.ui.difference.isEnabled() and len(_captions(shown)) == 2
+
+
+# ----- from the file tree -----------------------------------------------------------------
+
+
+def test_compare_from_the_file_tree(qtbot: Any, pair: list[Path], tmp_path: Path) -> None:
+    window: MainWindow = app.create_window()
+    qtbot.addWidget(window)
+    window.show()
+    third = _write(tmp_path / "c.fits", np.ones((20, 30), dtype=np.float32))
+    dialog = window.import_files([*pair, third])
+    assert dialog is not None
+    qtbot.waitUntil(lambda: dialog.result_ is not None, timeout=10000)
+    group, action = window.files.groups()[0], window.files.compare_action
+    assert action in window.ui.menuView.actions() and not action.isEnabled()
+    window.files.tree.setCurrentItem(group)
+    assert not action.isEnabled() and window.files.compare() is None
+    window.files.tree.setCurrentItem(group.child(0))
+    group.child(1).setSelected(True)
+    assert action.isEnabled()
+    action.trigger()
+    (sub,) = window.ui.mdi.subWindowList()
+    shown = sub.widget()
+    assert isinstance(shown, CompareViewer) and sub.windowTitle() == "Compare · a.fits | b.fits"
+    shown.swap()
+    assert sub.windowTitle() == "Compare · b.fits | a.fits"
+    shown._motion(shown.canvas, None, 5.0, 0.0)
+    assert "B 5" in window.status.cursor.text()
+    group.child(2).setSelected(True)
+    assert not action.isEnabled()  # three
+    window.ui.mdi.setActiveSubWindow(sub)
+    window.files.tree.itemDoubleClicked.emit(group.child(2), 0)  # not into the comparison: a viewer of its own
+    assert len(window.ui.mdi.subWindowList()) == 2 and len(window.viewers()) == 2
+    _write(pair[0], np.full((20, 30), 3, dtype=np.uint16))
+    window.refresh_files([pair[0]])
+    assert shown.info(5, 0)["value"] == "A 11  B 3  A − B 8"
+    qtbot.waitUntil(lambda: not window.jobs.busy(), timeout=10000)
+
+
+def test_right_click_menu_on_either_image(qtbot: Any, pair: list[Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    shown = _compare(qtbot, pair)
+    menus: list[list[str]] = []
+    monkeypatch.setattr(shown, "show_menu",
+                        lambda menu, position: menus.append([action.text() for action in menu.actions()]))
+    for view in (shown.canvas, shown.second):
+        widget = view.get_widget()
+        qtbot.mouseClick(widget, QtCore.Qt.MouseButton.RightButton, pos=widget.rect().center())
+    qtbot.waitUntil(lambda: len(menus) == 2, timeout=5000)
+    assert menus == [["Fit", "Reset view", "Copy position"]] * 2
+    shown.pointer = (1.0, 2.0)
+    shown.copy_position()
+    assert QtWidgets.QApplication.clipboard().text() == "1.00 2.00"

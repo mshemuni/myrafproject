@@ -301,7 +301,8 @@ src/myrafgui/
   tools.py          the one list of tools, by group: feeds the tool panel, the menus and Ctrl+K
   palette.py        the Ctrl+K command palette, over the menu bar's actions
   statusbar.py      running job, segmented progress bar, Cancel, cursor position and value
-  viewer.py         image window (ginga): Single, Play and Compare modes, view controls, picking
+  viewer.py         image window (ginga): Single and Play modes, Blink, view controls, picking
+  compare.py        Compare: two linked images in one viewer, A − B, Swap
   results.py        result window for any QTable: sort, filter, Copy, Export, Plot
   plot.py           plot window for a result table's columns (matplotlib)
   forms/
@@ -334,8 +335,8 @@ src/myrafgui/
 - **Statistics form:** `imstat` of the chosen files, or `value` at pixels typed one per line.
 - **Viewer modes:**
   - Single: one image. Double-click a file, or select it and press Space.
-  - Play: the selected files in order, with a frame slider, play/pause, fps and loop, all on one scale so changes in brightness are real; "Blink 2" switches between two files.
-  - Compare: two selected files side by side with pan, zoom, rotation and cursor linked; "Show A − B" shows the difference image; "Swap" exchanges them. More than two images are compared by tiling viewers.
+  - Play: the selected files in order, with a frame slider, play/pause, fps and loop, all on one scale so changes in brightness are real; "Blink" (B) switches between the frame shown and the next one, at its own speed (2 per second to start with). Changing frames keeps the place and the zoom.
+  - Compare: two selected files side by side with pan, zoom, rotation and cursor linked; "A − B" adds the difference image beside them (same size only; for display, nothing is saved); "Swap" exchanges them. One window with one set of buttons: zoom, pan, rotation, flips, colours and scale are shared, matched pixel by pixel, not by WCS. The cursor shows as a cross on the other images, and the Value line gives A, B and A − B. Both use A's limits unless "per image" is ticked. Opened from the file tree or the View menu with exactly two files selected; a double-click in the tree never replaces a comparison. More than two images are compared by tiling viewers.
 - **Dependencies go one way:** `myrafcli` and `myrafgui` both use `myraflib`; `myraflib` imports neither of them and never imports Qt (a test checks this). The one `myraf` script points to `myrafcli:main`; `myraf gui` imports `myrafgui` only when run and calls `myrafgui.app:main`. Without the `gui` extra, `myraf gui` prints "install myraf[gui]" instead of an import traceback.
 - **`BaseForm`** holds the shared behaviour: settings load/save, getting files from the tree, running a job, and saving results. After a run in place, the tree's statistics and the open viewers are read again; files saved to a folder become a new group. A form cannot be closed while its job runs. Each form only builds its parameters and calls one `Fits`/`FitsArray` method. This removes the 14 copied settings methods and the per-form helpers.
 - **Background jobs:** every library call runs through `jobs.Worker` on a `QThreadPool`. Progress shows in the status bar and errors in a toast. The window stays responsive. Viewer updates stay on the main thread.
@@ -373,7 +374,7 @@ src/myrafgui/
     | Where | Items |
     |---|---|
     | Viewer, while picking | Select all (Ctrl+A), Deselect all (Esc), Remove selected (Delete), Remove all (asks when there are many), Snap to star, Add mark here, Undo (Ctrl+Z), Finish picking |
-    | Viewer, otherwise | Fit (Home), Reset view, Copy position (x, y, and RA/Dec with a WCS) |
+    | Viewer, otherwise | Fit (Home), Reset view, Copy position (x, y, and RA/Dec with a WCS; Ctrl+C copies the cursor's) |
     | File tree | Rename group (F2), Merge groups (Ctrl+M), Group by…, Show, Show in new viewer, Play, Compare (two selected), Remove from list (Delete), Show in folder, Save as… |
     | Result table | Copy, Export…, Plot… |
     | Empty MDI area | Tile, Cascade, Tabs |
@@ -538,10 +539,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.105**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.106**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.106 | 2026-12-22 | Compare and Blink described (issue #26): Compare is one viewer with linked images (`compare.py`), A's limits for both unless "per image", A − B beside them; Blink switches between the frame shown and the next at its own speed; changing frames keeps the place and zoom; Ctrl+C copies the cursor's position. |
 | v0.0.105 | 2026-12-22 | Result window and Statistics form described (issue #25): sorting with missing values last, filter by words and conditions, Copy as tab-separated text, Export to ECSV, CSV, FITS or VOTable, plot window (`plot.py`). `BaseForm` opens every table a form returns in a result window. |
 | v0.0.104 | 2026-12-22 | Phase 7b split into four parts (issues #24–#27); the Statistics form moves there from 7e. `tools.py`, `palette.py` and `statusbar.py` added to the GUI layout; tools without a form are shown disabled; Astrometry goes under Measure, Arithmetic under Tools. `BaseForm`: no drag and drop (forms run on the tree's selection), refresh after a run in place, new group after saving to a folder. |
 | v0.0.103 | 2026-12-22 | Speed target for question 44 set (issue #17): under 10 s for any one `match_iraf=True` operation on `sample.fits`, measured at 7.2 s at most after speeding up `lsinc` (same pixels); checked by `tests/test_speed.py`, only on request (`pytest -m speed`). |

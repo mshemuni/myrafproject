@@ -133,6 +133,12 @@ class Ui_Viewer(object):
         self.groupLayout = QHBoxLayout()
         self.groupLayout.setObjectName(u"groupLayout")
         self.groupLayout.setContentsMargins(0, 0, 0, 0)
+        self.groupCompare = QToolButton(Viewer)
+        self.groupCompare.setObjectName(u"groupCompare")
+        self.groupCompare.setCheckable(True)
+
+        self.groupLayout.addWidget(self.groupCompare)
+
         self.groupFrame = QToolButton(Viewer)
         self.groupFrame.setObjectName(u"groupFrame")
         self.groupFrame.setCheckable(True)
@@ -214,6 +220,12 @@ class Ui_Viewer(object):
         self.play.setCheckable(True)
 
         self.framePageLayout.addWidget(self.play)
+
+        self.blink = QToolButton(self.framePage)
+        self.blink.setObjectName(u"blink")
+        self.blink.setCheckable(True)
+
+        self.framePageLayout.addWidget(self.blink)
 
         self.frame = QSlider(self.framePage)
         self.frame.setObjectName(u"frame")
@@ -384,6 +396,27 @@ class Ui_Viewer(object):
         self.analysisPageLayout.addWidget(self.analysisNote)
 
         self.buttons.addWidget(self.analysisPage)
+        self.comparePage = QWidget()
+        self.comparePage.setObjectName(u"comparePage")
+        self.comparePageLayout = QHBoxLayout(self.comparePage)
+        self.comparePageLayout.setObjectName(u"comparePageLayout")
+        self.comparePageLayout.setContentsMargins(0, 0, 0, 0)
+        self.swap = QToolButton(self.comparePage)
+        self.swap.setObjectName(u"swap")
+
+        self.comparePageLayout.addWidget(self.swap)
+
+        self.difference = QToolButton(self.comparePage)
+        self.difference.setObjectName(u"difference")
+        self.difference.setCheckable(True)
+
+        self.comparePageLayout.addWidget(self.difference)
+
+        self.compareSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.comparePageLayout.addItem(self.compareSpacer)
+
+        self.buttons.addWidget(self.comparePage)
 
         self.layout.addWidget(self.buttons)
 
@@ -424,6 +457,10 @@ class Ui_Viewer(object):
         self.wcsValueLabel.setText(QCoreApplication.translate("Viewer", u"WCS", None))
         self.imageValueLabel.setText(QCoreApplication.translate("Viewer", u"Image", None))
         self.viewValueLabel.setText(QCoreApplication.translate("Viewer", u"View", None))
+        self.groupCompare.setText(QCoreApplication.translate("Viewer", u"compare", None))
+#if QT_CONFIG(tooltip)
+        self.groupCompare.setToolTip(QCoreApplication.translate("Viewer", u"Show the compare buttons", None))
+#endif // QT_CONFIG(tooltip)
         self.groupFrame.setText(QCoreApplication.translate("Viewer", u"frame", None))
 #if QT_CONFIG(tooltip)
         self.groupFrame.setToolTip(QCoreApplication.translate("Viewer", u"Show the frame buttons", None))
@@ -467,6 +504,10 @@ class Ui_Viewer(object):
         self.play.setText(QCoreApplication.translate("Viewer", u"\u25b6", None))
 #if QT_CONFIG(tooltip)
         self.play.setToolTip(QCoreApplication.translate("Viewer", u"Play or pause (Space)", None))
+#endif // QT_CONFIG(tooltip)
+        self.blink.setText(QCoreApplication.translate("Viewer", u"blink", None))
+#if QT_CONFIG(tooltip)
+        self.blink.setToolTip(QCoreApplication.translate("Viewer", u"Switch between this frame and the next (B)", None))
 #endif // QT_CONFIG(tooltip)
         self.frameLabel.setText(QCoreApplication.translate("Viewer", u"1 / 1", None))
         self.fps.setSuffix(QCoreApplication.translate("Viewer", u" fps", None))
@@ -520,5 +561,13 @@ class Ui_Viewer(object):
 #endif // QT_CONFIG(tooltip)
         self.regionNote.setText(QCoreApplication.translate("Viewer", u"Regions come with coordinate picking.", None))
         self.analysisNote.setText(QCoreApplication.translate("Viewer", u"Analysis comes with photometry.", None))
+        self.swap.setText(QCoreApplication.translate("Viewer", u"swap", None))
+#if QT_CONFIG(tooltip)
+        self.swap.setToolTip(QCoreApplication.translate("Viewer", u"Exchange A and B", None))
+#endif // QT_CONFIG(tooltip)
+        self.difference.setText(QCoreApplication.translate("Viewer", u"A \u2212 B", None))
+#if QT_CONFIG(tooltip)
+        self.difference.setToolTip(QCoreApplication.translate("Viewer", u"Show A \u2212 B beside them", None))
+#endif // QT_CONFIG(tooltip)
     # retranslateUi
 

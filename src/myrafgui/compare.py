@@ -1,0 +1,226 @@
+"""Compare: two images side by side in one viewer, and A − B on request.
+
+- One set of buttons works on both images: zoom, pan, rotation, flips,
+  colours and scale are the same settings, so moving one moves the other.
+  The images are matched pixel by pixel, not by their WCS.
+- The cursor is shown on the other images too, and the Value line has both
+  values and their difference.
+- Limits: both images use A's, so differences in brightness are real; "per
+  image" gives each its own. A − B always has its own.
+- Swap exchanges the two. A − B needs images of the same size; it is made
+  as ``Fits`` subtracts, and only for display.
+- The panner, the magnifier and the colour bar are A's.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy.typing as npt
+from ginga.canvas.CanvasObject import get_canvas_types
+from ginga.qtw.ImageViewQt import CanvasView
+from PySide6 import QtCore, QtWidgets
+
+from myrafgui import style
+from myrafgui.viewer import LIMITS, Frame, Viewer, ginga_image, pixel_value
+from myraflib.fits import Fits
+
+logger = logging.getLogger(__name__)
+
+LINKED = ["pan", "zoom", "transforms", "rotation", "rgbmap"]
+CURSOR_SIZE = 10  # half the size of the cursor's cross on the other images, in screen pixels
+COMPARE_GROUP = 6  # the compare buttons' place in Viewer.groups
+
+
+class CompareViewer(Viewer):
+    """Two linked images, A and B; see the module's description."""
+
+    second_frame: Frame | None = None  # a default here: the viewer shows and fits A before there is a B
+
+    def __init__(self, first: str | Path, second: str | Path, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__([first], parent)
+        self.second_path = Path(second)
+        self.difference_data: npt.NDArray[Any] | None = None
+        self.captions: list[QtWidgets.QLabel] = []
+        self._crosses: dict[int, Any] = {}  # by place in canvases
+        box = self.ui.canvasHostLayout.takeAt(0)
+        self.row = QtWidgets.QHBoxLayout()
+        self.ui.canvasHostLayout.addLayout(self.row)
+        assert box is not None and box.widget() is not None
+        self._add_column(box.widget())
+        self.second = self._add_linked()
+        self.difference = self._add_linked()
+        self.canvas.add_callback("leave", self._left)
+        self.canvas.get_settings().get_setting("cuts").add_callback("set", self._follow_limits)
+        self.ui.perFrame.setText("per image")
+        self.ui.perFrame.setToolTip("Compute the limits on each image; off: B uses A's limits")
+        self.ui.swap.clicked.connect(self.swap)
+        self.ui.difference.toggled.connect(self.show_difference)
+        self._show_groups(compare=True)
+        self.show_group(COMPARE_GROUP)
+        self.show_difference(False)
+        self._show_second()
+
+    # ----- building ---------------------------------------------------------
+
+    def _add_column(self, square: QtWidgets.QWidget) -> None:
+        """Add an image's box to the row, under a caption."""
+        caption = QtWidgets.QLabel()
+        caption.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        caption.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+        style.set_role(caption, "dim")
+        column = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(column)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(caption)
+        layout.addWidget(square, 1)
+        self.row.addWidget(column, 1)
+        self.captions.append(caption)
+
+    def _add_linked(self) -> CanvasView:
+        """Add an image view that shares the view and colours of A."""
+        view, square = self._make_canvas()
+        self._fitting = True  # sharing announces the zoom as if the user had changed it
+        self.canvas.copy_attributes(view, LINKED, share=True)
+        self._fitting = False
+        view.add_callback("leave", self._left)
+        self._add_column(square)
+        return view
+
+    # ----- the two images -----------------------------------------------------
+
+    def _show_second(self) -> None:
+        """Show B, and what depends on both images."""
+        try:
+            self.second_frame = self.cache.get(self.second_path)
+        except Exception as exc:
+            logger.warning("cannot display %s: %s", self.second_path, exc)
+            self.second_frame = None
+        else:
+            self.second.set_image(ginga_image(self.second_frame.data))
+        if self.auto_fit:
+            self._fit()
+        self._follow_limits()
+        self._describe()
+        same = self._sizes()
+        self.ui.difference.setEnabled(same == "")
+        self.ui.difference.setToolTip(same or "Show A − B beside them")
+        if self.ui.difference.isChecked():
+            if same:
+                self.ui.difference.setChecked(False)
+            else:
+                self.show_difference(True)
+
+    def _sizes(self) -> str:
+        """Return why A − B cannot be made, or ``""``."""
+        if self.frame is None or self.second_frame is None:
+            return "A − B needs two readable images"
+        sizes = [f"{frame.data.shape[-1]} x {frame.data.shape[-2]}" for frame in (self.frame, self.second_frame)]
+        return "" if sizes[0] == sizes[1] else f"A − B needs images of the same size, not {sizes[0]} and {sizes[1]}"
+
+    def _describe(self) -> None:
+        """Write the names over the images, in the File line and in the window's title."""
+        paths = (self.paths[0], self.second_path)
+        frames = (self.frame, self.second_frame)
+        for letter, caption, path, frame in zip("AB", self.captions, paths, frames, strict=False):
+            caption.setText(f"{letter} · {path.name}" + ("" if frame is not None else " (cannot be read)"))
+            caption.setToolTip(str(path))
+        self.captions[2].setText("A − B")
+        names = " | ".join(path.name for path in paths)
+        self.ui.fileValue.setText(names)
+        self.ui.fileValue.setToolTip("\n".join(map(str, paths)))
+        objects = [frame.object for frame in frames if frame is not None and frame.object]
+        self.ui.objectValue.setText(" | ".join(dict.fromkeys(objects)))
+        self.setWindowTitle(f"Compare · {names}")
+
+    def swap(self) -> None:
+        """Exchange A and B, keeping the view and the limits."""
+        self.paths[0], self.second_path = self.second_path, self.paths[0]
+        self.frame = None
+        self.show_frame(0)
+        self._show_second()
+
+    def reload(self, paths: Sequence[str | Path]) -> None:
+        """Read A or B again when they are among ``paths`` (their files changed)."""
+        super().reload(paths)
+        if {self.paths[0], self.second_path} & {Path(path) for path in paths}:
+            self._show_second()
+
+    def show_difference(self, on: bool) -> None:
+        """Show or hide A − B, with limits of its own."""
+        self.difference_data = None
+        if on and self.frame is not None and self.second_frame is not None:
+            first, second = (Fits.from_data_header(frame.data) for frame in (self.frame, self.second_frame))
+            self.difference_data = (first - second).data()
+            self.difference.set_image(ginga_image(self.difference_data))
+            self.difference.auto_levels()
+        column = self.captions[2].parentWidget()
+        if column is not None:
+            column.setVisible(on)
+
+    # ----- limits and view ----------------------------------------------------
+
+    def _follow_limits(self, setting: Any = None, value: Any = None) -> None:
+        """Give B the limits of A, or its own with "per image"."""
+        if self.second_frame is None:
+            return
+        if self.ui.perFrame.isChecked():
+            self.second.auto_levels()
+        else:
+            self.second.cut_levels(*self.levels())
+
+    def set_limits(self, name: str) -> None:
+        """Set the display limits by ``name`` (zscale, minmax, ...) on every image shown."""
+        method, params = LIMITS[name]
+        for view in (self.second, self.difference):
+            view.set_autocut_params(method, **params)
+        super().set_limits(name)
+        self._follow_limits()
+        if self.difference_data is not None:
+            self.difference.auto_levels()
+
+    def _per_frame(self, on: bool) -> None:
+        super()._per_frame(on)
+        self._follow_limits()
+
+    def _fit_view(self) -> CanvasView:
+        """Fit the larger image, so that both are seen whole."""
+        sizes = [frame.data.size if frame is not None else 0 for frame in (self.frame, self.second_frame)]
+        return self.canvas if sizes[0] >= sizes[1] else self.second
+
+    # ----- the cursor -----------------------------------------------------------
+
+    def info(self, x: float, y: float) -> dict[str, str]:
+        """Return the info panel's lines, with both values and their difference."""
+        info = super().info(x, y)
+        first = pixel_value(self.frame.data if self.frame is not None else None, x, y)
+        second = pixel_value(self.second_frame.data if self.second_frame is not None else None, x, y)
+        values = [f"{letter} {value:.6g}" for letter, value in (("A", first), ("B", second)) if value is not None]
+        if first is not None and second is not None:
+            values.append(f"A − B {first - second:.6g}")
+        info["value"] = "  ".join(values)
+        return info
+
+    def _motion(self, view: Any, button: Any, data_x: float, data_y: float) -> bool:
+        super()._motion(view, button, data_x, data_y)
+        radius = CURSOR_SIZE / self.canvas.get_scale()
+        self._clear_crosses()
+        for place, other in enumerate(self.canvases):
+            if other is not view and other.get_image() is not None:
+                self._crosses[place] = get_canvas_types().Point(data_x, data_y, radius, style="cross",
+                                                                color="lightgreen", linewidth=1)
+                other.get_canvas().add(self._crosses[place])
+        return False
+
+    def _left(self, view: Any, *args: Any) -> bool:
+        """The mouse left an image: no cursor on the others."""
+        self._clear_crosses()
+        return False
+
+    def _clear_crosses(self) -> None:
+        for place, cross in self._crosses.items():
+            self.canvases[place].get_canvas().delete_object(cross)
+        self._crosses.clear()
