@@ -44,6 +44,8 @@ def icon() -> QtGui.QIcon:
 class MainWindow(QtWidgets.QMainWindow):
     """MYRaf's window. Library calls run through :attr:`jobs`, one at a time, off the main thread."""
 
+    files_changed = QtCore.Signal(list)  # paths MYRaf changed: windows showing their headers read them again
+
     def __init__(self) -> None:
         super().__init__()
         self.ui = Ui_MainWindow()
@@ -245,6 +247,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """The files changed on disk: viewers show them again, and the tree's statistics are read again."""
         for viewer in self.viewers():
             viewer.reload(paths)
+        self.files_changed.emit(list(paths))
         return read_in_background(self, paths, self.files.update_stats)
 
     def add_files(self, paths: Sequence[Path], name: str) -> Job | None:

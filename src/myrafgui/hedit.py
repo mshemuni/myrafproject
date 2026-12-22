@@ -109,8 +109,6 @@ def show_value(value: Any) -> str:
 class HeditWindow(QtWidgets.QWidget):
     """Edit the headers of the files chosen in the tree; see the module's description."""
 
-    edited = QtCore.Signal()
-
     def __init__(self, window: MainWindow) -> None:
         super().__init__()
         self.ui = Ui_Hedit()
@@ -139,6 +137,7 @@ class HeditWindow(QtWidgets.QWidget):
         shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
         shortcut.activated.connect(self.delete)
         window.files.selection_changed.connect(self._tree_changed)
+        window.files_changed.connect(self._files_changed)
         self.refresh()
         self.ui.table.setColumnWidth(1, 160)
 
@@ -153,6 +152,11 @@ class HeditWindow(QtWidgets.QWidget):
     def _refresh_pending(self) -> None:
         self._pending = False
         self.refresh()
+
+    def _files_changed(self, paths: Sequence[Path]) -> None:
+        """A form or an edit here changed files: read the header shown again if it is one of theirs."""
+        if self.shown in paths:
+            self.refresh(force=True)
 
     def refresh(self, force: bool = False) -> None:
         """Show the header of the tree's last clicked file (re-read when it changed, or with ``force``)."""
@@ -316,12 +320,13 @@ class HeditWindow(QtWidgets.QWidget):
         self._update_buttons()
         dialog.run("Edit headers",
                    lambda progress, cancel: edit_files(paths, keys, value, comment, delete, progress, cancel, copy),
-                   on_result=lambda result: self._done(action, keys, delete, result),
+                   on_result=lambda result: self._done(action, paths, keys, delete, result),
                    on_error=lambda exc: self._failed(action, exc))
         return dialog
 
-    def _done(self, action: str, keys: list[str], delete: bool, result: EditResult) -> None:
-        self.refresh(force=True)
+    def _done(self, action: str, paths: list[Path], keys: list[str], delete: bool, result: EditResult) -> None:
+        self._update_buttons()
+        self.main.files_changed.emit(paths)
         if not delete:
             self.select(*keys)
         if result.cancelled:
@@ -331,7 +336,6 @@ class HeditWindow(QtWidgets.QWidget):
             more = f" and {len(result.failed) - 3} more" if len(result.failed) > 3 else ""
             self.main.show_message(f"{action}: {len(result.failed)} file(s) failed: {names}{more}", error=True)
         # success says nothing: the refreshed table shows the result
-        self.edited.emit()
 
     def _failed(self, action: str, exc: BaseException) -> None:
         self._update_buttons()

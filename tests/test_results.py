@@ -278,6 +278,24 @@ def test_plot_the_current_column_as_line_and_histogram(results: ResultWindow) ->
     made.grab()
 
 
+def test_header_values_compare_as_numbers(window: MainWindow) -> None:
+    """A column with numbers and text (header values): numbers come first, and compare with numbers only."""
+    values = MaskedColumn(length=7, dtype=object, name="value", mask=True)
+    for row, value in enumerate([100, "R", 15.5, True, "9", 2]):
+        values[row] = value
+        values.mask[row] = False
+    model = window.show_table(QTable({"key": list("ABCDEFG"), "value": values}), "Header").model
+    model.sort(1)
+    assert _shown(model, "value") == ["2", "15.5", "100", "9", "R", "True", ""]
+    model.sort(1, DESCENDING)
+    assert _shown(model, "value") == ["True", "R", "9", "100", "15.5", "2", ""]
+    model.sort(-1)
+    for text, keys in (("value > 9", "AC"), ("value = 100", "A"), ("value != 2", "ABCDE"), ("value = r", "B"),
+                       ("value >= nan", "BD"), ("value < 50 c", "C")):
+        model.filter(text)
+        assert "".join(_shown(model, "key")) == keys, text
+
+
 def test_plot_leaves_out_what_cannot_be_drawn(window: MainWindow) -> None:
     made = window.show_table(QTable({"cells": [[1, 2], [3, 4]], "name": ["a", "b"], "n": [1, 2]}), "Odd").plot()
     assert list(made.values) == ["row", "n"] and made.ui.y.currentText() == "n"

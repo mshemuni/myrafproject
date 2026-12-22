@@ -249,9 +249,9 @@ def test_group_by_dialog_reads_headers_then_asks(window: MainWindow, qtbot: Any,
     seen = []
 
     def answer(dialog: groupby.GroupByDialog) -> int:
-        texts = [dialog.ui.keys.item(index).text() for index in range(dialog.ui.keys.count())]
+        texts = [dialog.picker.ui.keys.item(index).text() for index in range(dialog.picker.ui.keys.count())]
         seen.append(texts)
-        dialog.tick("FILTER", "EXPTIME")
+        dialog.picker.tick("FILTER", "EXPTIME")
         return QtWidgets.QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(groupby.GroupByDialog, "exec", answer)
@@ -271,20 +271,20 @@ def test_group_by_dialog(qtbot: Any, frames: list[Path]) -> None:
     qtbot.addWidget(parent)
     dialog = groupby.GroupByDialog(parent, headers)
     assert not dialog.ok.isEnabled() and "Tick" in dialog.ui.summary.text()
-    dialog.tick("FILTER")
+    dialog.picker.tick("FILTER")
     assert dialog.chosen() == ["FILTER"] and dialog.ui.summary.text() == "Makes 2 groups"
-    dialog.tick("EXPTIME")
+    dialog.picker.tick("EXPTIME")
     assert dialog.chosen() == ["FILTER", "EXPTIME"] and dialog.ui.summary.text() == "Makes 4 groups"
-    dialog.ui.order.setCurrentRow(1)
-    dialog.ui.up.click()
+    dialog.picker.ui.order.setCurrentRow(1)
+    dialog.picker.ui.up.click()
     assert dialog.chosen() == ["EXPTIME", "FILTER"]
-    dialog.ui.up.click()  # already first: nothing moves
-    dialog.ui.down.click()
+    dialog.picker.ui.up.click()  # already first: nothing moves
+    dialog.picker.ui.down.click()
     assert dialog.chosen() == ["FILTER", "EXPTIME"]
-    dialog.ui.keys.item(0).setCheckState(QtCore.Qt.CheckState.Unchecked)
+    dialog.picker.ui.keys.item(0).setCheckState(QtCore.Qt.CheckState.Unchecked)
     assert len(dialog.chosen()) == 1
-    dialog.ui.search.setText("filt")
-    hidden = [dialog.ui.keys.item(index).isHidden() for index in range(dialog.ui.keys.count())]
+    dialog.picker.ui.search.setText("filt")
+    hidden = [dialog.picker.ui.keys.item(index).isHidden() for index in range(dialog.picker.ui.keys.count())]
     assert hidden.count(False) == 1
     assert dialog.ok.text() == "Group" and dialog.ok.isEnabled()
 

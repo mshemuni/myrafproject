@@ -101,9 +101,10 @@ QComboBox QAbstractItemView {{ background: {view}; border: 1px solid {border}; b
     selection-background-color: {accent}; selection-color: {accent_text}; }}
 
 QCheckBox {{ spacing: 6px; }}
-QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px; background: {button};
+QCheckBox::indicator, QListView::indicator {{ width: 16px; height: 16px; border-radius: 4px; background: {button};
     border: 1px solid {border}; }}
-QCheckBox::indicator:checked {{ background: {accent}; border: 1px solid {accent}; image: url("{check}"); }}
+QCheckBox::indicator:checked, QListView::indicator:checked {{
+    background: {accent}; border: 1px solid {accent}; image: url("{check}"); }}
 
 QRadioButton {{ spacing: 6px; }}
 QRadioButton::indicator {{ width: 14px; height: 14px; border-radius: 8px; background: {button};

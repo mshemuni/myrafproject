@@ -6,7 +6,8 @@
   the table's own order. Missing values (and NaN) always come last.
 - Filter: every word must appear in the row (``v2 fits``), and conditions
   compare a column (``mean > 100``, ``flag = ok``, ``datetime < 2026-01-01``).
-  Missing values and NaN meet no condition.
+  Missing values and NaN meet no condition. In a column with numbers and
+  text (header values), a number is compared with the numbers only.
 - Copy (Ctrl+C) puts the selected cells on the clipboard with their column
   titles, ready for a spreadsheet; without a selection, the whole table.
 - Copy, Export and Plot work on what is shown: the filtered rows, as sorted.
@@ -58,6 +59,13 @@ def show_value(value: Any, full: bool = False) -> str:
     return f"{value:.12g}" if isinstance(value, float) and not full else str(value)
 
 
+def _is_number(text: str) -> bool:
+    try:
+        return not np.isnan(float(text))
+    except ValueError:
+        return False
+
+
 class TableModel(QtCore.QAbstractTableModel):
     """A table for Qt: sorted and filtered as an index of rows, so large tables stay fast."""
 
@@ -69,6 +77,7 @@ class TableModel(QtCore.QAbstractTableModel):
         self.values: list[npt.NDArray[Any]] = []
         self.missing: list[npt.NDArray[np.bool_]] = []  # masked cells, shown empty
         self.absent: list[npt.NDArray[np.bool_]] = []  # masked or NaN: sorted last, meet no condition
+        self.numbers: dict[int, npt.NDArray[np.float64]] = {}  # columns with numbers and text: NaN where not a number
         for name in self.names:
             column = self.plain[name]
             values = np.ma.getdata(np.asarray(column))
@@ -79,6 +88,11 @@ class TableModel(QtCore.QAbstractTableModel):
             self.values.append(values)
             self.missing.append(missing)
             self.absent.append(missing | np.isnan(values) if values.dtype.kind == "f" else missing)
+            if values.dtype.kind == "U" and name in table.colnames and (
+                    getattr(table[name], "dtype", None) == object):  # header values
+                self.numbers[len(self.values) - 1] = np.array(
+                    [float(cell) if isinstance(cell, int | float) and not isinstance(cell, bool) else np.nan
+                     for cell in np.ma.getdata(np.asarray(table[name])).tolist()], dtype=np.float64)
         self.rows = np.arange(len(self.plain))  # the table's rows shown, in order
         self._keep = np.ones(len(self.plain), dtype=bool)
         self._sort = (-1, False)
@@ -166,6 +180,8 @@ class TableModel(QtCore.QAbstractTableModel):
                 wanted = float(value)
             except ValueError:
                 raise ValueError(f"{name}: {value} is not a number") from None
+        elif column in self.numbers and _is_number(value):
+            cells, wanted = self.numbers[column], float(value)  # a text is neither less, equal nor greater
         else:
             cells = np.char.lower(cells.astype(str))
         compare = {"<": np.less, "<=": np.less_equal, ">": np.greater, ">=": np.greater_equal,
@@ -194,6 +210,9 @@ class TableModel(QtCore.QAbstractTableModel):
             absent = self.absent[column][rows]
             present = rows[~absent]
             _, rank = np.unique(self.values[column][present], return_inverse=True)
+            if column in self.numbers:  # the numbers in their order, then the texts
+                numbers = self.numbers[column][present]
+                rank = np.where(np.isnan(numbers), len(present) + rank, np.unique(numbers, return_inverse=True)[1])
             order = np.argsort(-rank if descending else rank, kind="stable")
             rows = np.concatenate([present[order], rows[absent]])
         self.beginResetModel()
