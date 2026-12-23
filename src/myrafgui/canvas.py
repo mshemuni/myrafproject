@@ -132,6 +132,7 @@ class CanvasView(ImageViewQt.CanvasView):
         self.imgwin = _Widget()  # in place of ginga's own, in the way ginga's class does it with its parent's
         self.imgwin.viewer = self
         ImageViewQt.QtEventMixin.__init__(self)
+        self.imgwin.setAcceptDrops(False)  # ginga takes what is dropped here, and nothing would come of it
         self.enable_callback("rescaled")
         self.get_settings().set(color_hashsize=STEPS)
 
