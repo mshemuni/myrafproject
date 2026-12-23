@@ -180,7 +180,7 @@ def test_turning_and_flipping_can_be_seen(qtbot: Any, frames: list[Path]) -> Non
         assert line() == text
     for button, flips in ((shown.ui.flipX, "x"), (shown.ui.flipY, "xy"), (shown.ui.flipX, "y")):
         button.click()
-        assert line() == f"Angle 0°  flip {flips}"
+        assert line() == f"Angle 0° flip {flips}"
         assert shown.canvas.get_transforms() == ("x" in flips, "y" in flips, False)
     assert shown.ui.flipY.isChecked() and not shown.ui.flipX.isChecked()
     shown.ui.rotate90.click()
@@ -1136,12 +1136,15 @@ def wide_font(qapp: QtWidgets.QApplication, monkeypatch: pytest.MonkeyPatch) -> 
     """DejaVu Sans, from matplotlib: wider than most, and the same on every system (a CI machine may have no fonts).
 
     The values get DejaVu Sans Mono by its name: "monospace" is another font on some systems, and none on others.
+    With full hinting, each letter is as wide as on Windows: a whole number of pixels.
     """
     usual, folder = qapp.font(), Path(matplotlib.get_data_path()) / "fonts" / "ttf"
     added = [QtGui.QFontDatabase.addApplicationFont(str(folder / name))
              for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf")]
     assert -1 not in added
-    qapp.setFont(QtGui.QFont("DejaVu Sans"))
+    font = QtGui.QFont("DejaVu Sans")
+    font.setHintingPreference(QtGui.QFont.HintingPreference.PreferFullHinting)
+    qapp.setFont(font)
     monkeypatch.setattr(style, "STYLE_SHEET", style.STYLE_SHEET.replace("monospace", "DejaVu Sans Mono"))
     yield
     qapp.setFont(usual)
@@ -1278,7 +1281,7 @@ def test_every_value_can_be_read_at_the_normal_size(wide_font: None, normal: tup
 
     def zoomed() -> bool:
         shown.canvas.scale_to(0.0536, 0.0536)  # once more, if the new window was fitted since
-        return shown.ui.viewValue.text() == "Zoom 0.0536  Angle -175°  flip xy"
+        return shown.ui.viewValue.text() == "Zoom 0.0536  Angle -175° flip xy"
 
     qtbot.waitUntil(zoomed, timeout=5000)
     shown._motion(None, None, 3.0, 4.0)
