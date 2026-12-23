@@ -290,6 +290,7 @@ def _sinctable(nconv: int, nincr: int, shift: float | None) -> Array:
     for row, dx in enumerate(offsets):
         x = (F32(-nsinc) - dx) if shift is not None else (F32(-nsinc) + dx)
         sign, total = fsign, F32(0.0)
+        f: np.float32 | Array  # always one number; numpy 2.6 types the last case as an array
         for j in range(1, nconv + 1):
             if shift is not None:
                 is_one, is_zero = x == 0, dx == 0
@@ -748,6 +749,8 @@ def _drizzle_x(values: Array, lo: Array, hi: Array, pixfrac: np.float32, badval:
         return values[:, np.clip(k, 1, values.shape[1]) - 1]
 
     same = neara == nearb
+    accum: Array
+    waccum: Array
     if pixfrac >= _ONE:
         deltaxa = xa - neara.astype(np.float32)
         deltaxb = xb - nearb.astype(np.float32)
@@ -910,6 +913,8 @@ def imshift(data: npt.ArrayLike, x_shift: float, y_shift: float, interpolant: st
     deltay += margin
     columns = np.arange(1, ncols + 1, dtype=np.float64)
     lines = np.arange(1, _NYOUT + 1, dtype=np.float64)
+    x: Array
+    y: Array
     if kind == "drizzle":
         x = np.stack([columns + deltax - 0.5, columns + deltax + 0.5], axis=1).astype(np.float32)
         y = np.stack([lines + deltay - 0.5, lines + deltay + 0.5], axis=1).astype(np.float32)
