@@ -47,7 +47,10 @@ def setup_logging() -> logging.Handler:
 
 
 def create_window() -> MainWindow:
-    """Start Qt (if needed), apply the theme, clean leftovers, and return the main window (not shown)."""
+    """Start Qt (if needed), apply the theme, clean leftovers, and return the main window (not shown).
+
+    When leftovers are kept and fill the disk, the window says so (``temp.disk_check``).
+    """
     from PySide6 import QtWidgets
 
     from myrafgui import settings
@@ -60,7 +63,9 @@ def create_window() -> MainWindow:
         app.setWindowIcon(icon())
     settings.apply_theme()
     temp.auto_clean()
-    return MainWindow()
+    window = MainWindow()
+    temp.disk_check()  # its message goes to the window
+    return window
 
 
 def main() -> int:

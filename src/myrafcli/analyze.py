@@ -16,6 +16,7 @@ def register(subparsers: Any) -> None:
         "List MYRaf's temporary sessions left on disk; save the finished frames of one, or delete them.",
         covers=("restore",))
     action = parser.add_mutually_exclusive_group()
+    attach(action.add_argument("--batches", metavar="SESSION", help="list the batches of this session"), sessions)
     attach(action.add_argument("--restore", metavar="SESSION",
                                help="write the finished frames of this session to --output-dir"), sessions)
     attach(action.add_argument("--delete", metavar="SESSION", help="delete this leftover session"), sessions)
@@ -35,13 +36,12 @@ def run_analyze(args: argparse.Namespace) -> int:
             raise _common.UsageError("--restore needs --output-dir")
         from myraflib.fitsarray import FitsArray
 
-        frames = FitsArray.restore(args.restore, batch=args.batch, progress=_common.progress(args),
-                                   workers=args.workers)
-        saved = frames.save(args.output_dir, overwrite=args.overwrite)
+        saved = FitsArray.restore(args.restore, batch=args.batch, progress=_common.progress(args),
+                                  workers=args.workers, save_to=args.output_dir, overwrite=args.overwrite)
         _common.note(args, f"wrote {len(saved)} finished frame(s) to {args.output_dir}")
         return 0
     if args.delete or args.all:
         freed = temp.clean("all" if args.all else args.delete)
         _common.note(args, f"freed {freed} bytes")
         return 0
-    return _common.print_table(args, temp.analyze())
+    return _common.print_table(args, temp.batches(args.batches) if args.batches else temp.analyze())

@@ -576,6 +576,18 @@ def test_toaster(window: MainWindow, qtbot: Any) -> None:
     assert not toast.isVisible()
 
 
+def test_messages_stand_above_each_other(window: MainWindow, qtbot: Any) -> None:
+    first, second, third = (window.show_message(text) for text in ("one", "two\nlines", "three"))
+    assert first.y() > second.geometry().bottom() and second.y() > third.geometry().bottom()
+    place = first.geometry().bottom()
+    qtbot.mouseClick(first, QtCore.Qt.MouseButton.LeftButton)
+    assert second.geometry().bottom() == place and second.y() > third.geometry().bottom()  # they move down
+    height = window.ui.mdi.height()
+    window.resize(window.width(), window.height() + 60)
+    qtbot.waitUntil(lambda: window.ui.mdi.height() == height + 60, timeout=5000)
+    assert second.geometry().bottom() == place + 60 and second.y() > third.geometry().bottom()
+
+
 def test_icon_loads(qtbot: Any) -> None:
     assert not icon().isNull()
 

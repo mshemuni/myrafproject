@@ -18,11 +18,13 @@
 - **Leftovers** (after a crash or kill): with ``temp.auto_clean`` (default) the
   first spill of the next MYRaf process (or :func:`auto_clean`, which the CLI
   and GUI call at start) deletes session folders whose process is gone and
-  logs what it freed. Otherwise :func:`analyze` lists them, ``FitsArray.restore``
-  reopens their finished frames, and :func:`clean` deletes them.
+  logs what it freed. Otherwise :func:`analyze` lists them (:func:`batches`
+  what one holds), ``FitsArray.restore`` reopens their finished frames, and
+  :func:`clean` deletes them.
 - **Disk check** (:func:`disk_check`, before spilling and at GUI start): a
   message only when the disk is nearly full (``temp.low_free``) **and**
-  MYRaf's leftovers use a real share of it (``temp.min_share``).
+  MYRaf's leftovers use a real share of it (``temp.min_share``). It is logged,
+  and given to :data:`on_disk_notice` when a program (the GUI) sets that.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ import shutil
 import tempfile
 import threading
 import weakref
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -55,6 +58,8 @@ MANIFEST = "manifest.json"
 _lock = threading.Lock()
 _session: Session | None = None
 _leftovers_checked = False
+
+on_disk_notice: Callable[[str], object] | None = None  # given the disk check's message, on the thread that found it
 
 
 # ----- the memory budget ----------------------------------------------------------------
@@ -307,7 +312,9 @@ def auto_clean() -> int:
 def analyze() -> QTable:
     """Return the session folders on disk: ``session, date, size, batches, frames, finished, status``.
 
-    ``status`` is ``running`` (its process is alive, e.g. this one) or ``leftover``.
+    ``finished`` counts the frames that can be restored: written, and not
+    deleted since (a frame no longer used is). ``status`` is ``running`` (its
+    process is alive, e.g. this one) or ``leftover``.
     """
     rows = []
     for path in _sessions():
@@ -320,12 +327,27 @@ def analyze() -> QTable:
             "size": _folder_size(path),
             "batches": len(batches),
             "frames": len(frames),
-            "finished": sum(1 for frame in frames if frame.get("finished")),
+            "finished": sum(len(_finished_files(path, batch)) for batch in batches),
             "status": "running" if _alive(manifest, path.name) else "leftover",
         })
     names = ("session", "date", "size", "batches", "frames", "finished", "status")
     if not rows:
         return QTable(names=names, dtype=(str, str, int, int, int, int, str))
+    return QTable(rows=rows, names=names)
+
+
+def batches(which: str) -> QTable:
+    """Return the batches of session ``which``: ``batch, operation, date, frames, finished`` (see :func:`analyze`).
+
+    A folder without a manifest (of a plate solve, say) has none.
+    """
+    path = _session_path(which)
+    rows = [{"batch": number, "operation": str(batch.get("operation", "")), "date": str(batch.get("date", "")),
+             "frames": len(batch.get("frames", [])), "finished": len(_finished_files(path, batch))}
+            for number, batch in enumerate(_read_manifest(path).get("batches", []), start=1)]
+    names = ("batch", "operation", "date", "frames", "finished")
+    if not rows:
+        return QTable(names=names, dtype=(int, str, str, int, int))
     return QTable(rows=rows, names=names)
 
 
@@ -342,22 +364,34 @@ def clean(which: str) -> int:
             raise ValueError(f"session {which!r} belongs to a running MYRaf; it cannot be deleted")
         targets = [path]
     freed = sum(_remove(path) for path in targets)
-    logger.info("deleted %d MYRaf temporary session(s), freeing %s", len(targets), size_text(freed))
+    kept = [path.name for path in targets if path.exists()]
+    logger.info("deleted %d MYRaf temporary session(s), freeing %s", len(targets) - len(kept), size_text(freed))
+    if kept:
+        logger.warning("could not delete all of %s in %s", ", ".join(kept), folder())
     return freed
+
+
+def _finished_files(path: Path, batch: dict[str, Any]) -> list[Path]:
+    """Return the files of a manifest's ``batch`` that were finished and are still in the session folder ``path``."""
+    return [path / frame["file"] for frame in batch.get("frames", [])
+            if frame.get("finished") and frame.get("file") and (path / frame["file"]).is_file()]
 
 
 def finished_frames(which: str, batch: int | None = None) -> list[Path]:
     """Return the files of the finished frames of session ``which`` (its last batch, or ``batch``)."""
     path = _session_path(which)
-    batches = _read_manifest(path).get("batches", [])
-    if not batches:
+    held = _read_manifest(path).get("batches", [])
+    if not held:
         raise ValueError(f"session {which!r} has no batches")
-    number = len(batches) if batch is None else batch
-    if not 1 <= number <= len(batches):
-        raise ValueError(f"session {which!r} has batches 1 to {len(batches)}, not {number}")
-    frames = batches[number - 1].get("frames", [])
-    return [path / frame["file"] for frame in frames
-            if frame.get("finished") and frame.get("file") and (path / frame["file"]).is_file()]
+    number = len(held) if batch is None else batch
+    if not 1 <= number <= len(held):
+        raise ValueError(f"session {which!r} has batches 1 to {len(held)}, not {number}")
+    return _finished_files(path, held[number - 1])
+
+
+def output_name(file: Path) -> str:
+    """Return the name a spilled frame had as a result: its temporary file's, without the number in front."""
+    return file.name.split("_", 1)[1] if "_" in file.name else file.name
 
 
 # ----- the disk check -------------------------------------------------------------------
@@ -367,7 +401,8 @@ def disk_check() -> str | None:
     """Return (and log) a warning when the temp disk is nearly full and MYRaf's leftovers are a real part of it.
 
     Thresholds: ``temp.low_free`` (free share below which to warn) and
-    ``temp.min_share`` (share of the disk the leftovers must use). Otherwise ``None``.
+    ``temp.min_share`` (share of the disk the leftovers must use). Otherwise
+    ``None``. The warning also goes to :data:`on_disk_notice`, if set.
     """
     from myraflib.config import config
 
@@ -378,11 +413,15 @@ def disk_check() -> str | None:
     if not usage.total:
         return None
     free = usage.free / usage.total
+    if free >= float(config.get("temp.low_free")):
+        return None
     used = sum(_folder_size(path) for path in _leftovers())
     share = used / usage.total
-    if free >= float(config.get("temp.low_free")) or share < float(config.get("temp.min_share")):
+    if share < float(config.get("temp.min_share")):
         return None
     message = (f"Disk {1 - free:.0%} full. MYRaf leftovers use {share:.0%} ({size_text(used)}). "
                f"Cleaning would bring free space from {free:.0%} to {free + share:.0%}.")
     logger.warning(message)
+    if on_disk_notice is not None:
+        on_disk_notice(message)
     return message

@@ -102,16 +102,24 @@ class FitsArray:
 
     @classmethod
     def restore(cls, session: str, batch: int | None = None, progress: bool | Progress = False,
-                workers: int | None = None, cancel: CancelEvent | None = None) -> FitsArray:
+                workers: int | None = None, cancel: CancelEvent | None = None, save_to: str | Path | None = None,
+                overwrite: bool = False) -> FitsArray:
         """Return the finished frames of a leftover temporary ``session`` (a name from ``temp.analyze()``).
 
         Only frames that finished are reopened; unfinished ones are not rerun.
-        The last batch is used unless ``batch`` says otherwise. The frames stay
-        in the session folder: save them (``save(directory)``) before
-        ``temp.clean`` deletes it.
+        The last batch is used unless ``batch`` says otherwise
+        (``temp.batches`` lists them). With ``save_to`` (a folder) the frames
+        are written there. Without it they stay in the session folder: save
+        them (``save(directory)``) before ``temp.clean`` deletes it.
         """
         files = temp.finished_frames(session, batch)
-        names = [file.name.split("_", 1)[1] if "_" in file.name else file.name for file in files]
+        if not files:
+            raise ValueError(f"session {session!r} has no finished frames in "
+                             + ("its last batch" if batch is None else f"batch {batch}"))
+        names = [temp.output_name(file) for file in files]
+        if save_to is not None:
+            return cls._read_images((Fits.from_path(file) for file in files), names, 0, "restore", progress, workers,
+                                    cancel, save_to, overwrite)
         return cls([Fits.from_path(file) for file in files], progress=progress, names=names, workers=workers,
                    cancel=cancel)
 

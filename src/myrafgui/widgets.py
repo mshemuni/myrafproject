@@ -40,15 +40,20 @@ def offer(box: QtWidgets.QComboBox, texts: Sequence[str]) -> None:
 
 
 class Toaster(QtWidgets.QFrame):
-    """A short message over the bottom right corner of its parent, gone after a few seconds or a click."""
+    """A short message over the bottom right corner of its parent, gone after a few seconds or a click.
 
-    def __init__(self, parent: QtWidgets.QWidget, message: str, error: bool = False, timeout: int = 6000) -> None:
+    With ``buttons`` (a text and what it does) it stays until one is pressed.
+    Several messages stand above each other, the oldest at the bottom.
+    """
+
+    def __init__(self, parent: QtWidgets.QWidget, message: str, error: bool = False, timeout: int = 6000,
+                 buttons: Sequence[tuple[str, Callable[[], object]]] = ()) -> None:
         super().__init__(parent)
         self.setObjectName("toaster")
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
         self.setAutoFillBackground(True)
-        layout = QtWidgets.QHBoxLayout(self)
+        layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(10, 6, 10, 6)
         self.label = QtWidgets.QLabel(message, self)
         self.label.setWordWrap(True)
@@ -60,34 +65,60 @@ class Toaster(QtWidgets.QFrame):
             self.setPalette(palette)  # for the themes without a style sheet
             style.set_role(self, "error")
         layout.addWidget(self.label)
+        self.buttons = [self._button(text, slot) for text, slot in buttons]
+        if self.buttons:
+            row = QtWidgets.QHBoxLayout()
+            row.addStretch(1)
+            for button in self.buttons:
+                row.addWidget(button)
+            layout.addLayout(row)
         self.timer = QtCore.QTimer(self, singleShot=True, interval=timeout)
         self.timer.timeout.connect(self.close)
         parent.installEventFilter(self)
 
+    def _button(self, text: str, slot: Callable[[], object]) -> QtWidgets.QPushButton:
+        """Return a button that closes the message and calls ``slot``."""
+        button = QtWidgets.QPushButton(text, self)
+        button.clicked.connect(lambda checked=False: (self.close(), slot()))
+        return button
+
     @classmethod
-    def show_message(cls, parent: QtWidgets.QWidget, message: str, error: bool = False,
-                     timeout: int = 6000) -> Toaster:
+    def show_message(cls, parent: QtWidgets.QWidget, message: str, error: bool = False, timeout: int = 6000,
+                     buttons: Sequence[tuple[str, Callable[[], object]]] = ()) -> Toaster:
         """Show ``message`` on ``parent`` and return the toaster."""
-        toaster = cls(parent, message, error, timeout)
+        toaster = cls(parent, message, error, timeout, buttons)
         toaster.adjustSize()
-        toaster._place()
         toaster.show()
         toaster.raise_()
-        toaster.timer.start()
+        cls.arrange(parent)
+        if not buttons:
+            toaster.timer.start()
         return toaster
 
-    def _place(self) -> None:
-        parent = self.parentWidget()
-        if parent is not None:
-            self.move(max(0, parent.width() - self.width() - 12), max(0, parent.height() - self.height() - 12))
+    @staticmethod
+    def arrange(parent: QtWidgets.QWidget) -> None:
+        """Put the messages of ``parent`` above each other in its bottom right corner, the oldest at the bottom."""
+        bottom = parent.height() - 12
+        for toaster in parent.findChildren(Toaster, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly):
+            if not toaster.isHidden():
+                toaster.move(max(0, parent.width() - toaster.width() - 12), max(0, bottom - toaster.height()))
+                bottom = toaster.y() - 6
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:  # noqa: N802 (Qt's name)
-        if event.type() == QtCore.QEvent.Type.Resize:
-            self._place()
+        if event.type() == QtCore.QEvent.Type.Resize and isinstance(watched, QtWidgets.QWidget):
+            self.arrange(watched)
         return False
 
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802 (Qt's name)
+        """Let the messages above move down."""
+        super().closeEvent(event)
+        self.hide()
+        if (parent := self.parentWidget()) is not None:
+            self.arrange(parent)
+
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:  # noqa: N802 (Qt's name)
-        self.close()
+        if not self.buttons:
+            self.close()
 
 
 class JobDialog(QtWidgets.QProgressDialog):
