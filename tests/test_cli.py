@@ -121,6 +121,14 @@ def test_missing_file_is_one_line(capsys: pytest.CaptureFixture[str]) -> None:
     assert err.strip() == "myraf: error: no file matches 'no_such_file.fits'"
 
 
+def test_a_file_that_was_cut_off_is_named(capsys: pytest.CaptureFixture[str], two_files: list[Path]) -> None:
+    whole = two_files[1].read_bytes()
+    two_files[1].write_bytes(whole[:9000])
+    code, _, err = run(capsys, "stat", *map(str, two_files))
+    assert code == 1 and err.splitlines()[-1].endswith(
+        f"{two_files[1]}: the file is incomplete: 9000 of {len(whole)} bytes")
+
+
 def test_debug_shows_the_traceback(capsys: pytest.CaptureFixture[str]) -> None:
     code, _, err = run(capsys, "--debug", "stat", "no_such_file.fits")
     assert code == 1 and "Traceback" in err and "FileNotFoundError" in err

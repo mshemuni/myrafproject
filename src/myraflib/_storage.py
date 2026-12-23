@@ -299,6 +299,25 @@ def _wcs_from_header(header: fits.Header, hdul: fits.HDUList | None = None, warn
     return wcs if wcs.has_celestial else None
 
 
+def read_pixels(path: Path, hdu: Any) -> npt.NDArray[Any]:
+    """Return the pixels of ``hdu``, which belongs to the open file ``path``.
+
+    A file that ends too early (a broken download, a full disk) opens with a
+    warning only, and fails here. The error says so, and how many bytes there are.
+    """
+    try:
+        return np.asarray(hdu.data)
+    except MemoryError:
+        raise
+    except Exception as exc:  # each kind of compression has errors of its own
+        place = hdu.fileinfo()
+        place["file"].seek(0, os.SEEK_END)
+        size, needed = place["file"].tell(), place["datLoc"] + place["datSpan"]
+        if size < needed:
+            raise FileFormatError(f"{path}: the file is incomplete: {size} of {needed} bytes") from exc
+        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+
+
 def load(path: Path, hdu: int | str | None = None) -> CCDData:
     """Read an image from ``path`` (plain, ``.gz``, ``.bz2`` or fpack ``.fz``)."""
     try:
@@ -309,7 +328,7 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
         index = _image_hdu_index(hdul, hdu)
         image = hdul[index]
         # Keep the file's pixel type, in the machine's byte order (FITS stores big-endian).
-        data = np.asarray(image.data)
+        data = read_pixels(path, image)
         data = data.astype(data.dtype.newbyteorder("="), copy=False)
         if data.ndim != 2:
             hint = "; read a cube with FitsArray.from_cube" if data.ndim == 3 else ""
@@ -318,12 +337,12 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
         wcs = _wcs_from_header(header, hdul if _lookup_keywords(header) else None)
         mask = None
         if MASK_EXTENSION in hdul:
-            mask = np.asarray(hdul[MASK_EXTENSION].data).astype(bool)
+            mask = read_pixels(path, hdul[MASK_EXTENSION]).astype(bool)
         uncertainty = None
         if UNCERTAINTY_EXTENSION in hdul:
             unc_hdu = hdul[UNCERTAINTY_EXTENSION]
             kind = _UNCERTAINTY_TYPES.get(unc_hdu.header.get("UTYPE", ""), StdDevUncertainty)
-            uncertainty = kind(np.asarray(unc_hdu.data))
+            uncertainty = kind(read_pixels(path, unc_hdu))
     for keyword in _STORAGE_KEYWORDS:
         header.remove(keyword, ignore_missing=True)
     unit = _unit_from_header(header)
