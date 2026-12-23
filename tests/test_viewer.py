@@ -1,6 +1,9 @@
 """Phase 7a: the image viewer (ginga): colours, scales, limits, readout, frames and animation."""
 
+import gc
 import string
+import threading
+import weakref
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -608,9 +611,14 @@ def test_play_and_pause(qtbot: Any, frames: list[Path]) -> None:
     assert shown.panner.get_image() is shown.image  # caught up on stop
     assert not shown.timer.isActive() and shown.ui.play.text() == "▶"
     shown.ui.loop.setChecked(False)
-    shown.ui.play.click()
-    qtbot.waitUntil(lambda: not shown.timer.isActive(), timeout=5000)  # stops at the last frame
-    assert shown.index == 3
+    shown.show_frame(3)
+    for _ in range(2):  # from the last frame, it starts again from the first
+        seen: list[int] = []
+        shown.frame_changed.connect(seen.append)
+        shown.ui.play.click()
+        qtbot.waitUntil(lambda: not shown.timer.isActive(), timeout=5000)  # stops at the last frame
+        shown.frame_changed.disconnect(seen.append)
+        assert seen == [0, 1, 2, 3] and shown.index == 3 and not shown.ui.play.isChecked()
     one = _viewer(qtbot, frames[:1])
     one.set_playing(True)
     assert not one.timer.isActive()
@@ -649,6 +657,61 @@ def test_frame_cache(frames: list[Path]) -> None:
     assert not cache.cached(frames[0]) and cache.cached(frames[2])  # only the last two are kept
     assert cache.get(frames[2]) is cache.get(frames[2])
     cache.close()
+
+
+@pytest.mark.parametrize(("size", "most"), [(10 ** 9, 15), (2400 * 7, 7), (2400 * 4 + 100, 4), (1, 3)])
+def test_the_frames_in_memory_are_limited(qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int,
+                                          most: int) -> None:
+    """By their number and their size, with the ones read ahead; these are never more than the next few."""
+    data, paths = np.zeros((20, 30), np.float32), [tmp_path / f"frame{index:02d}.fits" for index in range(40)]
+    for path in paths:
+        fits.PrimaryHDU(data).writeto(path)
+    read, load = [], viewer.load_frame
+
+    def spy(path: Path) -> viewer.Frame:
+        frame = load(path)
+        read.append(weakref.ref(frame))
+        return frame
+
+    monkeypatch.setattr(viewer, "load_frame", spy)
+    shown = _viewer(qtbot, paths)
+    shown.cache.size = size
+    for steps in (range(40), range(39, -1, -7), range(0, 40, 9), range(30)):
+        for index in steps:
+            shown.show_frame(index)
+            assert shown.cache.cached(paths[index])
+        qtbot.waitUntil(lambda: all(future.done() for future in shown.cache._pending.values()), timeout=5000)
+        gc.collect()
+        assert sum(frame() is not None for frame in read) <= most
+    before = len(read)
+    for index in (28, 29, 28, 29):  # blinking reads nothing again
+        shown.show_frame(index)
+    qtbot.waitUntil(lambda: all(future.done() for future in shown.cache._pending.values()), timeout=5000)
+    assert len(read) - before <= 4  # only what comes after them
+
+
+def test_frames_passed_quickly_are_not_read_ahead(qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    paths = [tmp_path / f"{index:02d}.fits" for index in range(40)]
+    for path in paths:
+        fits.PrimaryHDU(np.zeros((20, 30), np.float32)).writeto(path)
+    ahead, go_on, load = [], threading.Event(), viewer.load_frame
+
+    def slow(path: Path) -> viewer.Frame:
+        if threading.current_thread() is not threading.main_thread():
+            ahead.append(path.stem)
+            go_on.wait(10)
+        return load(path)
+
+    monkeypatch.setattr(viewer, "load_frame", slow)
+    shown = _viewer(qtbot, paths)
+    for index in range(0, 40, 5):
+        shown.ui.frame.setValue(index)
+    go_on.set()
+    qtbot.waitUntil(lambda: all(future.done() for future in shown.cache._pending.values()), timeout=5000)
+    assert ahead == ["01", "36", "37", "38"]  # the one whose reading had begun, and what comes after the last one
+    shown.show_frame(39)
+    qtbot.waitUntil(lambda: all(future.done() for future in shown.cache._pending.values()), timeout=5000)
+    assert set(shown.cache._pending) <= {paths[0], paths[1], paths[2]}  # after the last comes the first
 
 
 def test_frames_keep_the_place_and_zoom(qtbot: Any, frames: list[Path]) -> None:
