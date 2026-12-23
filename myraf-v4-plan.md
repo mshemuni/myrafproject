@@ -304,6 +304,7 @@ src/myrafgui/
   palette.py        the Ctrl+K command palette, over the menu bar's actions
   statusbar.py      running job, segmented progress bar, Cancel, cursor position and value
   viewer.py         image window (ginga): Single and Play modes, Blink, view controls, the picking mode
+  canvas.py         the image areas of a viewer: ginga's, drawn in the pixels of the screen
   keywords.py       choosing header keywords and their order: Group by and Hselect
   picking.py        what a form picks on the image: marks, or a rectangle; undo, actions, drawing
   marks.py          marks on the images for the rows of result tables
@@ -400,9 +401,10 @@ src/myrafgui/
   - Right drag: contrast and brightness, as in DS9.
   - Viewer toolbar: rotate 90°, flip X/Y, fit to window (Home) and reset.
   - Linked views (Compare, Play) pan, zoom and rotate together.
+  - Scaled screens (issue #77): ginga draws in the pixels of the screen (`canvas.py`), not in Qt's units that Qt then enlarges, so an image is sharp at 150 % too. The zoom counts these pixels as well: at 1:1, a pixel of the image takes one of the screen. Marks, lines and text keep their size in the window. A window that moves to a screen with another scale goes on showing the same part of the image.
 - **Picking positions on the image** (Photometry, WCS, Align, the coordinate picker):
   - Picking is a mode a form turns on with its "Pick on image" button; it binds the form to the viewer used last (without one, the files chosen in the tree are opened), and a bar over the image says which form is picking. The viewer's "region" buttons hold the picking actions. Esc or the button ends it and goes back to the form. A viewer has one picker at a time; closing the viewer or the form ends the picking. Outside the mode, clicks only show the pixel's value.
-  - Double-click on empty sky: add a mark. With "Snap to star" on, it goes to the centroid of the nearest star (a peak 4 robust standard deviations above its surroundings, within 6 image pixels or 10 screen pixels); without a star there, it stays where clicked and the bar says so. An accidental double-click is rarer than an accidental click.
+  - Double-click on empty sky: add a mark. With "Snap to star" on, it goes to the centroid of the nearest star (a peak 4 robust standard deviations above its surroundings, within 6 image pixels or 10 screen pixels, more of these on a scaled screen); without a star there, it stays where clicked and the bar says so. An accidental double-click is rarer than an accidental click.
   - Click on a mark: select it; click more marks to add them to the selection; click a selected mark to deselect it; click empty sky or Esc clears the selection (Esc again ends the picking). Selecting changes nothing by itself.
   - Delete or Backspace (or the form's "Remove selected"): remove the selected marks. Dragging a selected mark moves all selected marks. Ctrl+Z undoes the last add, remove or move, one change at a time (the last 100).
   - The form lists the marks (`id, x, y`, plus `ra, dec` with a WCS), kept in step with the image both ways: `x` and `y` can be typed or edited (the empty last row adds one), pasted as lines of `x y`, deleted or cleared; "Detect" replaces the list with the stars `daofind` finds; "Load"/"Save" read and write a table file (`id, x, y` and `ra, dec` in degrees, which the CLI's `--positions` reads; a table with only RA/Dec is placed with the image's WCS). The Statistics form uses it for pixel values, each position read at the pixel it is in.
@@ -621,10 +623,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.122**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.123**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.123 | 2026-12-23 | Images are drawn in the pixels of the screen (issue #77; `canvas.py` added), so they are sharp on a scaled screen. The zoom and 1:1 count these pixels: the same view has a larger number there than at 100 %. |
 | v0.0.122 | 2026-12-23 | A viewer shows nothing for an image that cannot be read, instead of the image before (issue #67); the frame number and the slider go on. The same on its side of Compare, where B gives the limits when A cannot be read. |
 | v0.0.121 | 2026-12-23 | The values at the top of a viewer described (issue #63): the file goes across the whole width and the frame has a line of its own, so that all can be read at 640 x 860. The panner and the magnifier are 146 pixels wide instead of 170, so the image does not get smaller. |
 | v0.0.120 | 2026-12-23 | Phase 8 split into four parts (issues #58–#61); the first described as built (#58): the docs' set-up, "Getting started", "How MYRaf works" and the API pages. Docstrings are the API pages' text, so they were rewritten for users. The examples in the docs are tests. `sphinx-typo3-theme` dropped from the `docs` extra. `daofind` returns the same columns whether it finds stars or not. |

@@ -21,17 +21,17 @@ from typing import Any
 
 import numpy.typing as npt
 from ginga.canvas.CanvasObject import get_canvas_types
-from ginga.qtw.ImageViewQt import CanvasView
 from PySide6 import QtCore, QtWidgets
 
 from myrafgui import style
+from myrafgui.canvas import CanvasView
 from myrafgui.viewer import LIMITS, Frame, Viewer, ginga_image, pixel_value
 from myraflib.fits import Fits
 
 logger = logging.getLogger(__name__)
 
 LINKED = ["pan", "zoom", "transforms", "rotation", "rgbmap"]
-CURSOR_SIZE = 10  # half the size of the cursor's cross on the other images, in screen pixels
+CURSOR_SIZE = 10  # half the size of the cursor's cross on the other images, in Qt's units
 COMPARE_GROUP = 6  # the compare buttons' place in Viewer.groups
 
 
@@ -222,12 +222,12 @@ class CompareViewer(Viewer):
 
     def _motion(self, view: Any, button: Any, data_x: float, data_y: float) -> bool:
         super()._motion(view, button, data_x, data_y)
-        radius = CURSOR_SIZE / self.canvas.get_scale()
+        radius = CURSOR_SIZE * self.canvas.ratio / self.canvas.get_scale()
         self._clear_crosses()
         for place, other in enumerate(self.canvases):
             if other is not view and other.get_image() is not None:
                 self._crosses[place] = get_canvas_types().Point(data_x, data_y, radius, style="cross",
-                                                                color="lightgreen", linewidth=1)
+                                                                color="lightgreen", linewidth=other.ratio)
                 other.get_canvas().add(self._crosses[place])
         return False
 

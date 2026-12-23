@@ -12,6 +12,8 @@ and color; the image; a colour bar with the limits.
   position (Ctrl+C copies the cursor's).
 - Info: 0-based ``x``, ``y``, the pixel value, and α/δ when the image has
   a celestial WCS. Dragging in the panner pans.
+- The images are drawn in the pixels of the screen, and the zoom counts these
+  (:mod:`myrafgui.canvas`). At 1:1, a pixel of the image takes one of them.
 - Several files make frames: play/pause, step, slider, fps and loop. Every
   frame uses the same limits (taken when they are set) unless "Per-frame
   limits" is ticked. Frames are read when first shown and the next few are
@@ -44,10 +46,10 @@ from astropy.wcs import WCS
 from ginga import ColorDist, cmap
 from ginga.AstroImage import AstroImage
 from ginga.canvas.CanvasObject import get_canvas_types
-from ginga.qtw.ImageViewQt import CanvasView
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
+from myrafgui.canvas import CanvasView, ColourBar
 from myrafgui.marks import Layers
 from myrafgui.picking import REACH, Overlay, Picker
 from myrafgui.ui.ui_viewer import Ui_Viewer
@@ -60,7 +62,7 @@ KEEP = 12  # frames kept in memory
 READ_AHEAD = 3  # frames read ahead while playing or stepping
 
 BLINK_RATE = 2  # switches per second when Blink first starts
-DRAG = 3  # screen pixels the mouse moves before a press on a mark is a drag
+DRAG = 3  # how far the mouse moves before a press on a mark is a drag, in Qt's units
 REGION_GROUP = 4  # the picker's buttons' place in Viewer.groups
 
 PANEL_ZOOM = 4  # the magnifier's zoom over the image's
@@ -238,8 +240,8 @@ class Viewer(QtWidgets.QWidget):
         self.rates = {"play": 1, "blink": BLINK_RATE}  # frames per second
         self._pair = (0, 0)  # the frames Blink switches between
         self.pointer: tuple[float, float] | None = None  # where the mouse last was, in pixels
-        self._mouse: tuple[CanvasView, float, float] | None = None  # the view the mouse is on, and where in it
-        self._pressed: QtCore.QPoint | None = None  # where the right button went down
+        self._mouse: tuple[CanvasView, QtCore.QPointF] | None = None  # the view the mouse is on, and where in it
+        self._pressed: QtCore.QPointF | None = None  # where the right button went down
         self.picker: Picker | None = None  # what a form picks here, if any
         self._overlays: list[tuple[CanvasView, Overlay]] = []
         self.layers: Layers | None = None  # the marks of result tables
@@ -250,6 +252,7 @@ class Viewer(QtWidgets.QWidget):
         self.canvas, square = self._make_canvas()
         self.ui.canvasHostLayout.addWidget(square)
         self.canvas.add_callback("redraw", self._redrawn)
+        self.canvas.add_callback("rescaled", self._rescaled)
         self.canvas.get_settings().get_setting("scale").add_callback("set", self._scale_set)
         self.panner = self._make_panel(self.ui.pannerHostLayout)
         self.magnifier = self._make_panel(self.ui.magnifierHostLayout)
@@ -272,7 +275,7 @@ class Viewer(QtWidgets.QWidget):
 
     def _make_canvas(self) -> tuple[CanvasView, SquareBox]:
         """An image view with the viewer's mouse actions, in a square box; it joins ``canvases``."""
-        view = CanvasView(logger=_quiet_logger(), render="widget")
+        view = CanvasView(logger=_quiet_logger())
         view.enable_autozoom("off")  # fitted by _fit (ginga's "once" runs before the window has a size)
         view.enable_autocenter("off")  # ginga would centre every new frame, losing the user's view
         view.enable_autocuts("off")
@@ -298,7 +301,7 @@ class Viewer(QtWidgets.QWidget):
 
     def _make_panel(self, layout: QtWidgets.QLayout) -> CanvasView:
         """A small view sharing the main view's colours, limits, rotation and flips; the mouse does nothing."""
-        view = CanvasView(logger=_quiet_logger(), render="widget")
+        view = CanvasView(logger=_quiet_logger())
         view.enable_autozoom("off")
         view.enable_autocuts("off")
         view.set_bg(0.1, 0.1, 0.1)
@@ -308,10 +311,10 @@ class Viewer(QtWidgets.QWidget):
         return view
 
     def _make_colorbar(self) -> CanvasView:
-        view = CanvasView(logger=_quiet_logger(), render="widget")
+        view = CanvasView(logger=_quiet_logger())
         view.get_bindmap().clear_event_map()
         self.canvas.copy_attributes(view, ["cutlevels", "rgbmap"], share=True)
-        self.bar = get_canvas_types().ColorBar(side="bottom", offset=0, height=40)
+        self.bar = ColourBar(side="bottom", offset=0)
         view.get_canvas().add(self.bar)
         self.ui.colorbarHostLayout.addWidget(view.get_widget())
         return view
@@ -631,7 +634,7 @@ class Viewer(QtWidgets.QWidget):
         if self.image is None or self.frame is None:
             return
         points = [tuple(point) for point in self.canvas.get_pan_rect()]
-        self._pan_box = get_canvas_types().Polygon(points, color="lightgreen", linewidth=2)
+        self._pan_box = get_canvas_types().Polygon(points, color="lightgreen", linewidth=2 * self.panner.ratio)
         canvas.add(self._pan_box)
         if self.pointer is not None and pixel_value(self.frame.data, *self.pointer) is not None:
             self._magnify(*self.pointer)  # ginga shows the middle of a new image there
@@ -654,23 +657,22 @@ class Viewer(QtWidgets.QWidget):
             self._mouse_event(view, event)
             self._right_click(view, event)
             return self._pick(view, event)
-        if watched is self.panner.get_widget() and event.type() == QtCore.QEvent.Type.Resize:
+        if watched is self.panner.get_widget() and event.type() in (
+                QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.DevicePixelRatioChange):
             QtCore.QTimer.singleShot(0, self._fit_panner)
         elif watched is self.panner.get_widget() and event.type() in (
                 QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseMove):
             mouse = typing.cast(QtGui.QMouseEvent, event)
             if mouse.buttons() & QtCore.Qt.MouseButton.LeftButton:
-                x, y = self.panner.get_data_xy(mouse.position().x(), mouse.position().y())
-                self.pan_from_panner(x, y)
+                self.pan_from_panner(*self.panner.position_at(mouse.position()))
                 return True
         return super().eventFilter(watched, event)
 
     def _mouse_event(self, view: CanvasView, event: QtCore.QEvent) -> None:
         """The mouse came to the view, moved on it or left it (from Qt: ginga drops moves while a redraw waits)."""
         if event.type() in (QtCore.QEvent.Type.Enter, QtCore.QEvent.Type.MouseMove):
-            place = typing.cast(QtGui.QSinglePointEvent, event).position()
-            self._mouse = view, place.x(), place.y()
-            self._motion(view, None, *view.get_data_xy(place.x(), place.y()))
+            self._mouse = view, typing.cast(QtGui.QSinglePointEvent, event).position()
+            self._motion(view, None, *view.position_at(self._mouse[1]))
         elif event.type() == QtCore.QEvent.Type.Leave:
             self._mouse = None
 
@@ -678,9 +680,9 @@ class Viewer(QtWidgets.QWidget):
         """The view was redrawn: when it moved under the mouse, do as if the mouse had moved."""
         if self._mouse is None or self._mouse[0] is not view:
             return
-        x, y = view.get_data_xy(*self._mouse[1:])
-        if (x, y) != self.pointer:
-            self._motion(view, None, x, y)
+        position = view.position_at(self._mouse[1])
+        if position != self.pointer:
+            self._motion(view, None, *position)
 
     def _right_click(self, view: CanvasView, event: QtCore.QEvent) -> None:
         """Open the menu when the right button comes up where it went down (a drag sets the contrast)."""
@@ -690,7 +692,7 @@ class Viewer(QtWidgets.QWidget):
         mouse = typing.cast(QtGui.QMouseEvent, event)
         if mouse.button() != QtCore.Qt.MouseButton.RightButton:
             return
-        position = mouse.position().toPoint()
+        position = mouse.position()
         if event.type() == kinds[0]:
             self._pressed = position
             return
@@ -699,21 +701,21 @@ class Viewer(QtWidgets.QWidget):
             return
         QtCore.QTimer.singleShot(0, lambda: self.open_menu(view, position))  # once ginga has seen the release
 
-    def open_menu(self, view: CanvasView, position: QtCore.QPoint) -> None:
+    def open_menu(self, view: CanvasView, position: QtCore.QPointF) -> None:
         """Open the image's menu at ``position`` of the view's widget; Copy position copies that place."""
-        widget = view.get_widget()
-        x, y = (float(value) for value in view.get_data_xy(position.x(), position.y())[:2])
+        x, y = view.position_at(position)
+        place = view.get_widget().mapToGlobal(position).toPoint()
         menu = QtWidgets.QMenu(self)
         if self.picker is not None:
             menu.addActions(self.picker.menu(x, y))
-            self.show_menu(menu, widget.mapToGlobal(position))
+            self.show_menu(menu, place)
             return
         for text, keys, slot in (("Fit", "Home", self.fit), ("Reset view", "", self.reset_view),
                                  ("Copy position", "Ctrl+C", lambda: self.copy_position(x, y))):
             action = menu.addAction(text)
             action.setShortcut(QtGui.QKeySequence(keys))  # shown only: the key itself is the viewer's
             action.triggered.connect(lambda checked=False, slot=slot: slot())
-        self.show_menu(menu, widget.mapToGlobal(position))
+        self.show_menu(menu, place)
 
     def show_menu(self, menu: QtWidgets.QMenu, position: QtCore.QPoint) -> None:
         """Open a context menu and wait for the choice (tests replace this)."""
@@ -834,8 +836,8 @@ class Viewer(QtWidgets.QWidget):
             start, taken = self._down, self._taken
         if picker is None:  # it may have ended while the button was down
             return taken
-        x, y = (float(value) for value in view.get_data_xy(position.x(), position.y())[:2])
-        reach = REACH / view.get_scale()
+        x, y = view.position_at(position)
+        reach = REACH * view.ratio / view.get_scale()
         if kind == types.MouseButtonPress:
             self._down, self._dragging = position, False
             self._taken = picker.press(x, y, reach)
@@ -902,6 +904,13 @@ class Viewer(QtWidgets.QWidget):
     def _square_resized(self) -> None:
         if self.auto_fit:
             QtCore.QTimer.singleShot(0, self._fit)
+
+    def _rescaled(self, view: CanvasView, factor: float) -> None:
+        """The window is on a screen with another scale now: go on showing the same part of the image."""
+        if self.auto_fit:
+            QtCore.QTimer.singleShot(0, self._fit)  # once every view has its new size
+        else:
+            self._zoom(factor)
 
     def reset_view(self) -> None:
         """Undo rotation, flips and the contrast drag, and fit the image to the window."""
