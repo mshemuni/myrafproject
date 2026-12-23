@@ -170,6 +170,21 @@ def test_an_image_that_cannot_be_read(qtbot: Any, pair: list[Path], tmp_path: Pa
     assert shown._crosses == {}  # nothing to show it on
     shown.ui.swap.click()
     assert _captions(shown) == ["A · gone.fits (cannot be read)", "B · a.fits"] and shown.info(5, 0)["value"] == "B 5"
+    assert shown.canvas.get_image() is None and _pixels(shown.second)[0, 5] == 5
+    before = shown.second.get_scale()
+    shown.resize(1200, 960)
+    qtbot.waitUntil(lambda: shown.second.get_scale() > before, timeout=5000)  # B is fitted again
+    shown.ui.swap.click()
+    assert _pixels(shown.canvas)[0, 5] == 5 and shown.second.get_image() is None
+
+
+def test_b_when_a_cannot_be_read(qtbot: Any, pair: list[Path], tmp_path: Path) -> None:
+    shown = _compare(qtbot, [tmp_path / "gone.fits", pair[1]])  # waits until B is fitted
+    assert shown.canvas.get_image() is None and _pixels(shown.second)[0, 5] == 11
+    low, high = shown.second.get_cut_levels()
+    assert low < high and shown.levels() == (low, high)  # B's own, also in the colour bar
+    shown.set_limits("minmax")
+    assert shown.second.get_cut_levels() == shown.levels() == (1.0, 1199.0)
 
 
 def test_changed_files_are_read_again(qtbot: Any, pair: list[Path], tmp_path: Path) -> None:
