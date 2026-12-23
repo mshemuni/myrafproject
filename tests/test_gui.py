@@ -435,7 +435,7 @@ def test_themes(qtbot: Any, caplog: pytest.LogCaptureFixture) -> None:
     assert "unknown theme" in caplog.text
 
 
-def test_flat_style_helpers(qtbot: Any, window: MainWindow) -> None:
+def test_flat_style_helpers(qtbot: Any) -> None:
     buttons = [QtWidgets.QToolButton() for _ in range(3)]
     layout = QtWidgets.QHBoxLayout()
     style.link(buttons, layout)
@@ -453,8 +453,7 @@ def test_flat_style_helpers(qtbot: Any, window: MainWindow) -> None:
     settings.apply_theme("system")
     fallback = style.colours()  # not a flat theme: read from the palette
     assert fallback.window == QtWidgets.QApplication.palette().color(QtGui.QPalette.ColorRole.Window).name()
-    sub = window.add_window(QtWidgets.QLabel("x"), "x")
-    assert sub.palette().color(QtGui.QPalette.ColorRole.Highlight).name() == fallback.hover
+    assert fallback.hover not in (fallback.window, fallback.text)
     settings.apply_theme("flat-dark")
 
 

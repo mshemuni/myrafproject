@@ -26,6 +26,7 @@ from myrafgui.marks import Layers
 from myrafgui.palette import CommandPalette, entries
 from myrafgui.results import ResultWindow
 from myrafgui.statusbar import StatusBar
+from myrafgui.titles import MaximisedButtons, SubWindow
 from myrafgui.tools import GROUPS, Tool
 from myrafgui.ui.ui_main_window import Ui_MainWindow
 from myrafgui.viewer import Viewer
@@ -66,6 +67,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tools: dict[str, QtGui.QAction] = {}
         self.group_buttons: dict[str, QtWidgets.QToolButton] = {}
         self._fill_menus()
+        MaximisedButtons(self.ui.menubar)
         self.ui.mdi.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.ui.mdi.customContextMenuRequested.connect(self._mdi_menu)
         self.ui.mdi.subWindowActivated.connect(lambda window: self.status.show_cursor())
@@ -143,7 +145,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self._draw_icons()
         self.ui.mdi.setBackground(self.palette().brush(QtGui.QPalette.ColorRole.Dark))  # Qt sets it only at the start
         for window in self.ui.mdi.subWindowList():
-            style.flatten_title(window)
             if callable(retheme := getattr(window.widget(), "retheme", None)):  # it draws in the theme's colours
                 retheme()
 
@@ -172,7 +173,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         It is no larger than the area, unless it needs more, and stands where it covers the others least.
         """
-        window = QtWidgets.QMdiSubWindow()
+        window = SubWindow()
         window.setWidget(widget)
         if width and height:
             size = QtCore.QSize(width, height)
@@ -182,7 +183,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ui.mdi.addSubWindow(window)  # it gets its place here, so its size comes before
         window.setWindowTitle(title)
         window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
-        style.flatten_title(window)
         for action in window.systemMenu().actions():  # Qt gives each window its own Ctrl+W: it is in our Window menu
             action.setShortcuts([])
         window.show()
