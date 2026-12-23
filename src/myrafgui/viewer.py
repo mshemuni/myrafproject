@@ -660,8 +660,7 @@ class Viewer(QtWidgets.QWidget):
                 QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseMove):
             mouse = typing.cast(QtGui.QMouseEvent, event)
             if mouse.buttons() & QtCore.Qt.MouseButton.LeftButton:
-                ratio = self.panner.get_widget().devicePixelRatioF()
-                x, y = self.panner.get_data_xy(mouse.position().x() * ratio, mouse.position().y() * ratio)
+                x, y = self.panner.get_data_xy(mouse.position().x(), mouse.position().y())
                 self.pan_from_panner(x, y)
                 return True
         return super().eventFilter(watched, event)
@@ -703,8 +702,7 @@ class Viewer(QtWidgets.QWidget):
     def open_menu(self, view: CanvasView, position: QtCore.QPoint) -> None:
         """Open the image's menu at ``position`` of the view's widget; Copy position copies that place."""
         widget = view.get_widget()
-        ratio = widget.devicePixelRatioF()
-        x, y = (float(value) for value in view.get_data_xy(position.x() * ratio, position.y() * ratio)[:2])
+        x, y = (float(value) for value in view.get_data_xy(position.x(), position.y())[:2])
         menu = QtWidgets.QMenu(self)
         if self.picker is not None:
             menu.addActions(self.picker.menu(x, y))
@@ -836,9 +834,8 @@ class Viewer(QtWidgets.QWidget):
             start, taken = self._down, self._taken
         if picker is None:  # it may have ended while the button was down
             return taken
-        ratio = view.get_widget().devicePixelRatioF()
-        x, y = (float(value) for value in view.get_data_xy(position.x() * ratio, position.y() * ratio)[:2])
-        reach = REACH * ratio / view.get_scale()
+        x, y = (float(value) for value in view.get_data_xy(position.x(), position.y())[:2])
+        reach = REACH / view.get_scale()
         if kind == types.MouseButtonPress:
             self._down, self._dragging = position, False
             self._taken = picker.press(x, y, reach)

@@ -8,8 +8,7 @@ import pytest
 from astropy.io import fits
 
 pytest.importorskip("PySide6")
-from PySide6 import QtCore, QtWidgets  # noqa: E402
-from PySide6.QtTest import QTest  # noqa: E402
+from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 
 from myrafgui import app  # noqa: E402
 from myrafgui.compare import CompareViewer  # noqa: E402
@@ -107,10 +106,17 @@ def test_the_cursor_follows_when_the_view_moves(qtbot: Any, pair: list[Path]) ->
         crosses = [(cross.x, cross.y) for cross in shown._crosses.values()]
         return shown.pointer == (x, y) and crosses == [(x, y)] and shown.ui.imageValue.text().startswith(f"x {x:.1f} ")
 
+    def move(widget: QtWidgets.QWidget) -> None:
+        none = QtCore.Qt.MouseButton.NoButton
+        QtWidgets.QApplication.sendEvent(widget, QtGui.QMouseEvent(
+            QtCore.QEvent.Type.MouseMove, place, widget.mapToGlobal(place), none, none,
+            QtCore.Qt.KeyboardModifier.NoModifier))
+
     shown = _compare(qtbot, pair)
     place = shown.canvas.get_widget().rect().center() + QtCore.QPoint(40, 25)
-    for view in (shown.canvas, shown.second):
-        QTest.mouseMove(view.get_widget(), place)
+    for view, other in ((shown.canvas, shown.second), (shown.second, shown.canvas)):
+        QtWidgets.QApplication.sendEvent(other.get_widget(), QtCore.QEvent(QtCore.QEvent.Type.Leave))
+        move(view.get_widget())
         qtbot.waitUntil(lambda view=view: at_the_mouse(view), timeout=5000)
         before = shown.pointer
         shown.canvas.rotate(shown.canvas.get_rotation() + 30)
@@ -184,7 +190,7 @@ def test_images_of_different_sizes(qtbot: Any, pair: list[Path], tmp_path: Path)
     shown = _compare(qtbot, [pair[0], large])
     assert not shown.ui.difference.isEnabled()
     assert "30 x 20 and 90 x 60" in shown.ui.difference.toolTip()
-    window = shown.second.get_widget().width() * shown.second.get_widget().devicePixelRatioF()
+    window = shown.second.get_widget().width()
     qtbot.waitUntil(lambda: shown.canvas.get_scale() == pytest.approx(window / 90, rel=0.02), timeout=5000)
     assert shown.info(50, 40)["value"] == "B 1" and shown.info(5, 0)["value"] == "A 5  B 1  A − B 4"
     shown._motion(shown.second, None, 50.0, 40.0)

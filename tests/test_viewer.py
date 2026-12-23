@@ -94,8 +94,7 @@ def test_panner_and_magnifier(qtbot: Any, solved: Path) -> None:
     assert shown.colorbar.get_rgbmap().get_cmap().name == "heat"
     widget = shown.panner.get_widget()
     target = widget.rect().center()
-    x, y = shown.panner.get_data_xy(target.x() * widget.devicePixelRatioF(),
-                                    target.y() * widget.devicePixelRatioF())
+    x, y = shown.panner.get_data_xy(target.x(), target.y())
     qtbot.mouseClick(widget, QtCore.Qt.MouseButton.LeftButton, pos=target)
     assert shown.canvas.get_pan() == pytest.approx((x, y))
     qtbot.mouseClick(widget, QtCore.Qt.MouseButton.RightButton, pos=QtCore.QPoint(2, 2))
@@ -489,8 +488,7 @@ def test_right_click_opens_the_menu_but_a_drag_does_not(qtbot: Any, solved: Path
     assert (settings.get("contrast"), settings.get("brightness")) == (0.5, 0.5)
     menus[0][2].trigger()
     x, y, ra, dec = QtWidgets.QApplication.clipboard().text().split()
-    expected = shown.canvas.get_data_xy(centre.x() * widget.devicePixelRatioF(),
-                                        centre.y() * widget.devicePixelRatioF())
+    expected = shown.canvas.get_data_xy(centre.x(), centre.y())
     assert (float(x), float(y)) == pytest.approx(expected[:2], abs=0.01) and ra.count(":") == dec.count(":") == 2
     shown.ui.rotate90.click()
     menus[0][1].trigger()
@@ -678,7 +676,7 @@ def test_every_button_can_be_read_at_the_normal_size(wide_font: None, window: Ma
     assert cut == {"frame": [], "zoom": [], "scale": [], "color": []}
     ((_, _, width, height),) = places  # the image does not move when another group is chosen
     assert width == height
-    fitted = width * shown.devicePixelRatioF() / 30  # the frames are 30 pixels wide
+    fitted = width / 30  # the frames are 30 pixels wide
     qtbot.waitUntil(lambda: shown.canvas.get_scale() == pytest.approx(fitted, rel=0.01), timeout=5000)
     MarkPicker("Photometry", shown).start(shown)  # the region group is there while picking
     cut, places = _go_through_groups(shown)
