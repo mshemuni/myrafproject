@@ -311,6 +311,8 @@ def _iraf_shift(ccd: CCDData, x_shift: float, y_shift: float, interpolant: str, 
 def rotation_matrix(angle: float) -> Matrix:
     """Return the matrix that turns pixel positions ``angle`` degrees counter-clockwise (y up)."""
     turns = angle / 90
+    cos: float
+    sin: float
     if float(turns).is_integer():  # exact for multiples of 90°
         cos, sin = [(1, 0), (0, 1), (-1, 0), (0, -1)][int(turns) % 4]
     else:
