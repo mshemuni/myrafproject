@@ -11,7 +11,7 @@ Decisions already agreed (2026-12-09):
 - Data stays in memory, is loaded lazily, and is never changed in place. Only `save()` writes, apart from managed temporary files when a batch exceeds the memory budget (since v0.0.25). No `output`/`override` arguments.
 - This is a new major version (v4), and the API may break. The GUI, CLI, tests, docs and notebooks are updated to match.
 - `photometry(...)` replaces the separate methods; photutils only (no `backend` option since v0.0.7). It works the way IRAF's `phot` (apphot) does, with IRAF's parameter names (since v0.0.12). `reset_zmag` and `ZMag` are removed.
-- `skys_to_pixels` accepts `SkyCoord`, RA/Dec in degrees, or sexagesimal strings.
+- `skys_to_pixels` accepts `SkyCoord`, RA/Dec in degrees or with a unit of angle, or sexagesimal strings.
 - Returning or accepting astropy types (`Header`, `SkyCoord`, `CCDData`, photutils `Background2D`) is fine.
 - Also in scope: fixing packaging, adapting the GUI and CLI, loosening the Python and numpy pins.
 - Helper functions, no spaghetti: each `Fits` method is a few lines that call a private helper.
@@ -81,6 +81,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - `Fits` reads `.fits` and `.fit`, plain or compressed (`.gz`, `.bz2`, fpack `.fz`). For multi-extension files it uses the first extension holding an image, or the one chosen with `hdu=`.
   - Files without a usable header (images, videos, bare cubes) get a generated minimal header (size, type, `DATE-OBS` and `EXPTIME` where known) and a `MYRaf:` history entry saying it was generated.
 - Reading: `data()` returns a read-only ndarray. Pixels stay in the file's own type in memory (no conversion to float; v3 converted only because sep rejected `uint16`/`int16`). Arithmetic, calibration and interpolating geometry produce float32 results, so integers never overflow or lose decimals; read-only operations (statistics, detection, photometry) use the stored type directly. `header()` returns a `QTable` of `image, key, value, comment`, one row per card, and `hselect(keys)` the same for chosen keywords (see Shared contract). `pure_header()` returns a `Header` including the WCS keywords. `ccd()` returns a copy. Also `value(x, y)` and `imstat()`.
+  - A file that is cut off or damaged raises `FileFormatError`, which names the file and the reason: "PATH: the file is incomplete: 4410 of 23040 bytes", or "PATH: cannot be read as FITS (reason)" (issue #90). The same holds for its mask, its uncertainty and the planes of a cube. A file that has all of its pixels is read, also when the filling at its end or a later table is missing.
 - Saturation (used for "clean" sources): `SATURATE` from the header when present; otherwise, for integer data, the type's maximum (e.g. 65535 for 16-bit); for float or calibrated data without `SATURATE`, nothing is flagged and MYRaf logs this once. `saturation=` (parameter or setting) overrides.
 - Resampling (`shift`, `rotate`, `align`) takes `interpolant=`, `boundary=` (`nearest`, `constant` with `constant=`, `reflect`, `wrap`) and `match_iraf=False`:
   - `match_iraf=False` (default, fast): scipy / scikit-image; `nearest` → order 0, `linear` → 1, `spline3` → 3; interpolants with no equivalent (`poly3`, `poly5`, `sinc`, `lsinc`, `drizzle`) raise a clear error.
@@ -150,7 +151,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - `table.meta["tracking"]` maps each image to `"match"`, `"wcs"`, `"none"` or `"skipped"`; skipped frames have no rows. If every frame is skipped, `photometry` raises.
   - Each frame's work (finding its sources, matching, measuring) runs in the worker processes.
 - Use photutils 3 names from the start (`n_pixels`, `x_centroid`, ...), so there are no deprecation warnings.
-- `skys_to_pixels(skys=None, ra=None, dec=None)`: the parsing lives in `_astrometry.parse_coords`, which accepts SkyCoord, numbers in degrees and sexagesimal strings. Also fix its docstring and stop reporting a bad input as `Unsolvable`.
+- `skys_to_pixels(skys=None, ra=None, dec=None)`: the parsing lives in `_astrometry.parse_coords`, which accepts SkyCoord, values with a unit of angle (a table's columns, too), numbers in degrees and sexagesimal strings. A unit that is no angle raises `CoordinateError`; where a column has no value, the position is NaN (issue #89). Also fix its docstring and stop reporting a bad input as `Unsolvable`.
 
 ### FitsArray
 - Holds a list of `Fits` objects, which load lazily. One private helper `_each(func, *args, desc=...)` applies a method to every image, with an optional tqdm progress bar. Every per-image method uses it, so there are no copied loops.
@@ -304,6 +305,7 @@ src/myrafgui/
   tools.py          the one list of tools, by group: feeds the tool panel, the menus and Ctrl+K
   palette.py        the Ctrl+K command palette, over the menu bar's actions
   statusbar.py      running job, segmented progress bar, Cancel, cursor position and value
+  titles.py         the title bars of the windows in the MDI area, which can be read in every theme
   viewer.py         image window (ginga): Single and Play modes, Blink, view controls, the picking mode
   canvas.py         the image areas of a viewer: ginga's, drawn in the pixels of the screen; the colour bar; the scale histeq
   room.py           what a viewer shows at its size: the image first, then the buttons, the lines at the top, the panner and the magnifier
@@ -335,6 +337,7 @@ src/myrafgui/
   - Menu bar: File, Edit, View, Calibrate, Geometry, Measure, Header, Window, Tools, Help, with keyboard shortcuts. Ctrl+K opens a command palette that finds any tool by name.
   - Status bar: the running job, the segmented progress bar (one segment per worker), Cancel, and the cursor's 0-based position and value.
   - Keeping the MDI area tidy: a form opens once (opening it again brings it to the front) and runs on the files selected when Run is pressed; double-clicking a file reuses the active viewer, Shift+double-click opens a new one; results open in a new result window; the window layout is saved and restored.
+  - Files come in with File → Import files…. No part of the window takes files that are dropped on it, and the mouse shows that; ginga's image areas would take them without any result (issue #92).
 - **Result window** (since v0.0.105): any result table, in a new window for each run, named after the form and what it ran on (e.g. "Statistics · Group 1").
   - Titles carry the unit; numbers show 12 significant digits and files only their name, with the full value in the tooltip, in Copy and in Export.
   - Clicking a title sorts, again reverses, a third time restores the table's own order; missing values and NaN come last.
@@ -367,6 +370,7 @@ src/myrafgui/
 - **Theme setting:** MYRaf's own flat look, dark (the default, `flat-dark`) or light, "System" (Qt's own), v3's custom colours (`SCHEMA`) as "MYRaf 3", or a qt-themes theme.
   - A new theme applies at once, also to the windows that are open. A window that draws in the theme's colours itself has a `retheme` method for it (viewers, plots, result tables).
   - Where a qt-themes theme writes selected text in nearly the colour behind it (all do in a window that is not in front), it is written in the theme's text colour.
+  - The title bars of the windows in the MDI area are painted in the theme's colours (`titles.py`, issue #91), because Qt's Fusion style always writes the active title in white and the signs of the other windows in black. The active window has a bar in another colour, and long titles lose their middle. A test measures every theme: titles and signs, also those of a maximised window in the menu bar, have a contrast of at least 4.5 : 1.
 - **Analyze storage window** (Tools → Analyze storage, issue #53): lists the temporary sessions with size, date, finished frames and status, and the batches of each (`temp.analyze`, `temp.batches`). It never opens on its own.
   - Restore writes the finished frames of the batch selected (of a session: its last batch with any) to the "Save to" folder, which must be given, as a new group; existing files are replaced only after asking. The session stays until it is deleted.
   - Delete and Delete all ask first, saying the size and how many frames are lost. Sessions of a running MYRaf are listed but cannot be restored or deleted.
@@ -413,7 +417,7 @@ src/myrafgui/
   - Double-click on empty sky: add a mark. With "Snap to star" on, it goes to the centroid of the nearest star (a peak 4 robust standard deviations above its surroundings, within 6 image pixels or 10 screen pixels, more of these on a scaled screen); without a star there, it stays where clicked and the bar says so. An accidental double-click is rarer than an accidental click.
   - Click on a mark: select it; click more marks to add them to the selection; click a selected mark to deselect it; click empty sky or Esc clears the selection (Esc again ends the picking). Selecting changes nothing by itself.
   - Delete or Backspace (or the form's "Remove selected"): remove the selected marks. Dragging a selected mark moves all selected marks. The one held stays on the image; the others keep their places around it, also outside, so that a list can be moved onto the stars of another image. Marks outside the image stay in the list, and the bar and the form say how many they are (issue #86). Ctrl+Z undoes the last add, remove or move, one change at a time (the last 100).
-  - The form lists the marks (`id, x, y`, plus `ra, dec` with a WCS), kept in step with the image both ways: `x` and `y` can be typed or edited (the empty last row adds one), pasted as lines of `x y`, deleted or cleared; "Detect" replaces the list with the stars `daofind` finds; "Load"/"Save" read and write a table file (`id, x, y` and `ra, dec` in degrees, which the CLI's `--positions` reads; a table with only RA/Dec is placed with the image's WCS). The Statistics form uses it for pixel values, each position read at the pixel it is in.
+  - The form lists the marks (`id, x, y`, plus `ra, dec` with a WCS), kept in step with the image both ways: `x` and `y` can be typed or edited (the empty last row adds one), pasted as lines of `x y`, deleted or cleared; "Detect" replaces the list with the stars `daofind` finds; "Load"/"Save" read and write a table file (`id, x, y` and `ra, dec` in degrees, which the CLI's `--positions` reads; a table with only RA/Dec is placed with the image's WCS, in the units of its columns or in degrees; rows without a position are left out, and a message says how many, here and on the command line). The Statistics form uses it for pixel values, each position read at the pixel it is in.
   - In a batch, marks are placed on one frame (the photometry reference) and tracking follows them (phase 4e).
   - Crop uses the same mode with a rectangle: drag to draw it (by 10 pixels at least, so that no slip of the mouse replaces it), drag an edge or corner to adjust, drag inside to move it; whole pixels, never beyond the image; panning then uses the wheel-press drag. The Crop form itself comes in 7d.
 - **Context menus (right click):**
@@ -629,10 +633,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.125**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.126**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.126 | 2026-12-24 | Four faults that the check of the viewer had shown (issues #89–#92). RA and Dec are read in their own unit, from Python, the forms and the command line, and rows without a position are left out. A file that is cut off or damaged is named with the reason. Window titles can be read in every theme (`titles.py` added). The image areas refuse files that are dropped on them, as the rest of the window does. |
 | v0.0.125 | 2026-12-23 | Small viewers described (issue #87; `room.py` added): one that gets smaller leaves out the panner and the magnifier, then the lines at the top, then the buttons, so the images of tiled viewers are larger. With a large font, a new viewer opens wider than 640. |
 | v0.0.124 | 2026-12-23 | A check of the whole viewer (issues #79–#87). RA and Dec are ICRS whatever the axes and the equinox of the WCS (`_sky.py` added). A value has one colour in every view and over its number in the colour bar; *histeq* is made from the whole image. Ctrl+wheel, `+` and `-` zoom, a touchpad pans, ginga's own keys are off. The View line has the flips. The frames in memory depend on their size. Long names lose their middle. A mark that is dragged stays on the image. A new window opens inside the area, all of it to be seen, and Tile does not change the size of MYRaf's window. |
 | v0.0.123 | 2026-12-23 | Images are drawn in the pixels of the screen (issue #77; `canvas.py` added), so they are sharp on a scaled screen. The zoom and 1:1 count these pixels: the same view has a larger number there than at 100 %. |
