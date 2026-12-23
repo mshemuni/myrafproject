@@ -86,6 +86,19 @@ def background(ccd: CCDData, box_size: int = 64, filter_size: int = 3) -> Backgr
     return Background2D(data, box, filter_size=filter_size, mask=_mask(ccd))
 
 
+def background_level(ccd: CCDData, box_size: int = 64, filter_size: int = 3) -> QTable:
+    """Return the median of the background and of its RMS, one row: ``background, rms``."""
+    bkg = background(ccd, box_size, filter_size)
+    return QTable({"background": [float(bkg.background_median)], "rms": [float(bkg.background_rms_median)]})
+
+
+def background_map(ccd: CCDData, box_size: int = 64, filter_size: int = 3, rms: bool = False) -> CCDData:
+    """Return the background (or its RMS) as an image of the same size, with the header and WCS of ``ccd``."""
+    bkg = background(ccd, box_size, filter_size)
+    return CCDData(np.asarray(bkg.background_rms if rms else bkg.background, dtype=np.float32), unit=ccd.unit,
+                   meta=ccd.meta.copy() if ccd.meta else None, wcs=ccd.wcs.deepcopy() if ccd.wcs is not None else None)
+
+
 def _segment(
     ccd: CCDData, threshold: float, n_pixels: int, deblend: bool, n_levels: int, contrast: float,
     box_size: int, filter_size: int,

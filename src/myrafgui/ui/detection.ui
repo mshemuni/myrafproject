@@ -1,0 +1,510 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Detection</class>
+ <widget class="QWidget" name="Detection">
+  <layout class="QVBoxLayout" name="detectionLayout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <layout class="QFormLayout" name="findLayout">
+     <property name="leftMargin">
+      <number>0</number>
+     </property>
+     <property name="topMargin">
+      <number>0</number>
+     </property>
+     <property name="rightMargin">
+      <number>0</number>
+     </property>
+     <property name="bottomMargin">
+      <number>0</number>
+     </property>
+     <item row="0" column="0">
+      <widget class="QLabel" name="findLabel">
+       <property name="text">
+        <string>Find</string>
+       </property>
+       <property name="buddy">
+        <cstring>find</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="QComboBox" name="find">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>extract is SExtractor's way, for anything brighter than the sky; daofind is IRAF's, for stars</string>
+       </property>
+       <item>
+        <property name="text">
+         <string>sources (extract)</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>stars (daofind)</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>sky background</string>
+        </property>
+       </item>
+      </widget>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="meshLabel">
+       <property name="text">
+        <string>Mesh, filter</string>
+       </property>
+       <property name="buddy">
+        <cstring>boxSize</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <layout class="QHBoxLayout" name="meshRow">
+       <item>
+        <widget class="QSpinBox" name="boxSize">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>The sky background is measured in boxes of this many pixels</string>
+         </property>
+         <property name="keyboardTracking">
+          <bool>false</bool>
+         </property>
+         <property name="minimum">
+          <number>4</number>
+         </property>
+         <property name="maximum">
+          <number>99999</number>
+         </property>
+         <property name="value">
+          <number>64</number>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QSpinBox" name="filterSize">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>and smoothed over this many boxes, an odd number</string>
+         </property>
+         <property name="keyboardTracking">
+          <bool>false</bool>
+         </property>
+         <property name="minimum">
+          <number>1</number>
+         </property>
+         <property name="maximum">
+          <number>99</number>
+         </property>
+         <property name="singleStep">
+          <number>2</number>
+         </property>
+         <property name="value">
+          <number>3</number>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QStackedWidget" name="pages">
+     <property name="currentIndex">
+      <number>0</number>
+     </property>
+     <widget class="QWidget" name="extractPage">
+      <layout class="QFormLayout" name="extractLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item row="0" column="0">
+        <widget class="QLabel" name="extractThresholdLabel">
+         <property name="text">
+          <string>Threshold</string>
+         </property>
+         <property name="buddy">
+          <cstring>extractThreshold</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QLineEdit" name="extractThreshold">
+         <property name="toolTip">
+          <string>How far above the sky a source is, in background RMS</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="areaLabel">
+         <property name="text">
+          <string>Smallest area</string>
+         </property>
+         <property name="buddy">
+          <cstring>area</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="1">
+        <widget class="QSpinBox" name="area">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>The fewest connected pixels of a source</string>
+         </property>
+         <property name="keyboardTracking">
+          <bool>false</bool>
+         </property>
+         <property name="minimum">
+          <number>1</number>
+         </property>
+         <property name="maximum">
+          <number>99999</number>
+         </property>
+         <property name="value">
+          <number>5</number>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="1">
+        <widget class="QCheckBox" name="deblend">
+         <property name="text">
+          <string>Separate overlapping sources</string>
+         </property>
+         <property name="toolTip">
+          <string>Split a source with several peaks (deblend)</string>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="0">
+        <widget class="QLabel" name="levelsLabel">
+         <property name="text">
+          <string>Levels</string>
+         </property>
+         <property name="buddy">
+          <cstring>levels</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="1">
+        <widget class="QSpinBox" name="levels">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>How many brightness levels are looked at to separate sources</string>
+         </property>
+         <property name="keyboardTracking">
+          <bool>false</bool>
+         </property>
+         <property name="minimum">
+          <number>1</number>
+         </property>
+         <property name="maximum">
+          <number>999</number>
+         </property>
+         <property name="value">
+          <number>32</number>
+         </property>
+        </widget>
+       </item>
+       <item row="4" column="0">
+        <widget class="QLabel" name="contrastLabel">
+         <property name="text">
+          <string>Contrast</string>
+         </property>
+         <property name="buddy">
+          <cstring>contrast</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="4" column="1">
+        <widget class="QLineEdit" name="contrast">
+         <property name="toolTip">
+          <string>The least part of the light a peak must have to be a source of its own, 0 to 1</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="daofindPage">
+      <layout class="QFormLayout" name="daofindLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item row="0" column="0">
+        <widget class="QLabel" name="fwhmLabel">
+         <property name="text">
+          <string>FWHM</string>
+         </property>
+         <property name="buddy">
+          <cstring>fwhm</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QLineEdit" name="fwhm">
+         <property name="toolTip">
+          <string>The stars' full width at half maximum, in pixels</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="daofindThresholdLabel">
+         <property name="text">
+          <string>Threshold</string>
+         </property>
+         <property name="buddy">
+          <cstring>daofindThreshold</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="1">
+        <widget class="QLineEdit" name="daofindThreshold">
+         <property name="toolTip">
+          <string>How far above the sky a star is, in units of the noise</string>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="0">
+        <widget class="QLabel" name="noiseLabel">
+         <property name="text">
+          <string>Noise</string>
+         </property>
+         <property name="buddy">
+          <cstring>noise</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="1">
+        <widget class="QLineEdit" name="noise">
+         <property name="toolTip">
+          <string>The noise of the sky, in the image's units (IRAF's sigma)</string>
+         </property>
+         <property name="placeholderText">
+          <string>measured on each image</string>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="0">
+        <widget class="QLabel" name="ratioLabel">
+         <property name="text">
+          <string>Ratio, angle</string>
+         </property>
+         <property name="buddy">
+          <cstring>ratio</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="1">
+        <layout class="QHBoxLayout" name="ratioLayout">
+         <item>
+          <widget class="QLineEdit" name="ratio">
+           <property name="toolTip">
+            <string>The stars' minor over major axis, 1 for round ones</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLineEdit" name="theta">
+           <property name="toolTip">
+            <string>The angle of the major axis, in degrees</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item row="4" column="0">
+        <widget class="QLabel" name="radiusLabel">
+         <property name="text">
+          <string>Kernel radius</string>
+         </property>
+         <property name="buddy">
+          <cstring>radius</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="4" column="1">
+        <widget class="QLineEdit" name="radius">
+         <property name="toolTip">
+          <string>Where the star's model is cut off, in its sigma (sigma_radius)</string>
+         </property>
+        </widget>
+       </item>
+       <item row="5" column="0">
+        <widget class="QLabel" name="sharpnessLabel">
+         <property name="text">
+          <string>Sharpness</string>
+         </property>
+         <property name="buddy">
+          <cstring>sharpnessLow</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="5" column="1">
+        <layout class="QHBoxLayout" name="sharpnessLayout">
+         <item>
+          <widget class="QLineEdit" name="sharpnessLow">
+           <property name="toolTip">
+            <string>The lowest sharpness accepted</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLineEdit" name="sharpnessHigh">
+           <property name="toolTip">
+            <string>The highest sharpness accepted</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item row="6" column="0">
+        <widget class="QLabel" name="roundnessLabel">
+         <property name="text">
+          <string>Roundness</string>
+         </property>
+         <property name="buddy">
+          <cstring>roundnessLow</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="6" column="1">
+        <layout class="QHBoxLayout" name="roundnessLayout">
+         <item>
+          <widget class="QLineEdit" name="roundnessLow">
+           <property name="toolTip">
+            <string>The lowest roundness accepted</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLineEdit" name="roundnessHigh">
+           <property name="toolTip">
+            <string>The highest roundness accepted</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item row="7" column="1">
+        <widget class="QCheckBox" name="excludeBorder">
+         <property name="text">
+          <string>Leave out stars at the edge</string>
+         </property>
+         <property name="toolTip">
+          <string>Stars whose model does not fit on the image</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="backgroundPage">
+      <layout class="QFormLayout" name="backgroundLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item row="0" column="0">
+        <widget class="QLabel" name="mapLabel">
+         <property name="text">
+          <string>Map</string>
+         </property>
+         <property name="buddy">
+          <cstring>map</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QComboBox" name="map">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>What is saved, when a folder is given</string>
+         </property>
+         <item>
+          <property name="text">
+           <string>background</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>RMS</string>
+          </property>
+         </item>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources />
+ <connections />
+</ui>

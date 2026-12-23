@@ -20,7 +20,7 @@ the viewer shows.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Container, Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -48,16 +48,16 @@ COLOUR, SELECTED, SHADOW = "lightgreen", "orange", "black"
 
 
 class Overlay(CanvasObjectBase):
-    """Draws a picker on one image view, at the same size on the screen whatever the zoom."""
+    """Draws something of ours on one image view with ``paint(view, context)``, whenever the view is drawn."""
 
-    def __init__(self, picker: Picker) -> None:
+    def __init__(self, paint: Callable[[Any, Any], None]) -> None:
         super().__init__(color=COLOUR, linewidth=1, alpha=1.0)
-        self.kind = "myraf-picker"
+        self.kind = "myraf-overlay"
         self.editable = False
-        self.picker = picker
+        self.paint = paint
 
     def draw(self, viewer: Any) -> None:
-        self.picker.draw(viewer, viewer.renderer.setup_cr(self))
+        self.paint(viewer, viewer.renderer.setup_cr(self))
 
 
 class Picker(QtCore.QObject):
@@ -205,6 +205,31 @@ def _place(view: Any, points: npt.ArrayLike) -> tuple[npt.NDArray[np.float64], f
     """Return image positions as drawing coordinates of ``view``, and how many of these a screen pixel has."""
     canvas = np.asarray(view.get_coordmap("native").data_to(np.asarray(points, dtype=np.float64)), dtype=np.float64)
     return canvas[:, :2], float(view.get_widget().devicePixelRatioF())
+
+
+def draw_marks(view: Any, context: Any, points: npt.ArrayLike, names: Sequence[str],
+               selected: Container[int], colour: str) -> None:
+    """Draw a circle and a name at each position, those ``selected`` in orange, all at one size on the screen."""
+    if not len(names):
+        return
+    places, ratio = _place(view, points)
+    width, height = view.get_window_size()
+    radius = MARK_SIZE * ratio
+    margin = 2 * radius
+    seen = np.flatnonzero(np.all((places > -margin) & (places < np.array([width, height]) + margin), axis=1))
+    shadow = context.get_line(SHADOW, alpha=0.6, linewidth=3.5 * ratio)
+    lines = {False: context.get_line(colour, linewidth=1.5 * ratio),
+             True: context.get_line(SELECTED, linewidth=2.5 * ratio)}
+    fills = {False: context.get_fill(colour), True: context.get_fill(SELECTED)}
+    font = context.get_font("sans", fontsize=9)
+    for index in seen.tolist():
+        x, y = places[index].tolist()
+        chosen = index in selected
+        if len(seen) <= NUMBERED:
+            context.draw_circle(x, y, radius, line=shadow)
+        context.draw_circle(x, y, radius, line=lines[chosen])
+        if len(seen) <= NUMBERED:
+            context.draw_text(x + 1.2 * radius, y - 0.8 * radius, names[index], font=font, fill=fills[chosen])
 
 
 class MarkPicker(Picker):
@@ -376,26 +401,8 @@ class MarkPicker(Picker):
             self.place(x, y, reach)
 
     def draw(self, view: Any, context: Any) -> None:
-        if not self.points:
-            return
-        places, ratio = _place(view, self.points)
-        width, height = view.get_window_size()
-        radius = MARK_SIZE * ratio
-        margin = 2 * radius
-        seen = np.flatnonzero(np.all((places > -margin) & (places < np.array([width, height]) + margin), axis=1))
-        shadow = context.get_line(SHADOW, alpha=0.6, linewidth=3.5 * ratio)
-        lines = {False: context.get_line(COLOUR, linewidth=1.5 * ratio),
-                 True: context.get_line(SELECTED, linewidth=2.5 * ratio)}
-        fills = {False: context.get_fill(COLOUR), True: context.get_fill(SELECTED)}
-        font = context.get_font("sans", fontsize=9)
-        for index in seen.tolist():
-            x, y = places[index].tolist()
-            chosen = index in self.selected
-            if len(seen) <= NUMBERED:
-                context.draw_circle(x, y, radius, line=shadow)
-            context.draw_circle(x, y, radius, line=lines[chosen])
-            if len(seen) <= NUMBERED:
-                context.draw_text(x + 1.2 * radius, y - 0.8 * radius, str(index + 1), font=font, fill=fills[chosen])
+        names = [str(number) for number in range(1, len(self.points) + 1)]
+        draw_marks(view, context, self.points, names, self.selected, COLOUR)
 
 
 class RectanglePicker(Picker):

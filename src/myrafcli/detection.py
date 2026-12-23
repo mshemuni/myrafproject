@@ -13,7 +13,7 @@ def register(subparsers: Any) -> None:
     parser = _common.add_command(
         subparsers, "background", run_background,
         "Measure the 2-D sky background (SExtractor style): print its level, or save the maps with --output-dir.",
-        covers=("background",))
+        covers=("background", "background_level", "background_map"))
     _common.add_files(parser)
     _add_mesh(parser)
     parser.add_argument("--output-dir", "-o", metavar="DIR",
@@ -63,26 +63,13 @@ def _add_mesh(parser: argparse.ArgumentParser) -> None:
 
 
 def run_background(args: argparse.Namespace) -> int:
-    from astropy.table import QTable
-
     images = _common.load(args)
-    backgrounds = images.background(args.box_size, args.filter_size)
     if args.output_dir:
-        from myraflib.fits import Fits
-        from myraflib.fitsarray import FitsArray
-
-        maps = [Fits.from_data_header(background.background_rms if args.rms else background.background, header)
-                for background, header in zip(backgrounds, images.pure_header(), strict=True)]
-        names = [image.path.name if image.path is not None else f"{image.label}.fits" for image in images]
-        saved = FitsArray(maps, names=names).save(args.output_dir, overwrite=args.overwrite)
+        saved = images.background_map(args.output_dir, args.box_size, args.filter_size, rms=args.rms,
+                                      overwrite=args.overwrite)
         _common.note(args, f"wrote {len(saved)} background map(s) to {args.output_dir}")
         return 0
-    table = QTable({
-        "image": images.labels(),
-        "background": [float(background.background_median) for background in backgrounds],
-        "rms": [float(background.background_rms_median) for background in backgrounds],
-    })
-    return _common.print_table(args, table)
+    return _common.print_table(args, images.background_level(args.box_size, args.filter_size))
 
 
 def run_extract(args: argparse.Namespace) -> int:

@@ -338,10 +338,12 @@ class FitsArray:
         snapshot._label = other.label  # the history names the image, not the copy
         return snapshot
 
-    def _copies_of(self, method: str, save_to: str | Path | None, *args: Any, **kwargs: Any) -> FitsArray:
+    def _copies_of(self, method: str, save_to: str | Path | None, *args: Any, overwrite: bool = False,
+                   **kwargs: Any) -> FitsArray:
         """Return the new images ``method`` makes from each image, keeping each one's output name.
 
-        With ``save_to`` each result is written there under its output name.
+        With ``save_to`` each result is written there under its output name
+        (replacing a file there only with ``overwrite``).
         Otherwise results stay in memory if they fit the memory budget, and
         spill to temporary files if they do not.
         """
@@ -350,7 +352,7 @@ class FitsArray:
             Checker.unique("output file names", self._names)
             target = Path(save_to)
             target.mkdir(parents=True, exist_ok=True)
-            output = _Output(self._names, directory=target)
+            output = _Output(self._names, directory=target, overwrite=overwrite)
         elif self._images and not temp.fits_in_memory(self._batch_bytes()):
             session = temp.session()
             output = _Output(self._names, session=session,
@@ -377,7 +379,8 @@ class FitsArray:
         tables = []
         for image, table in zip(self._images, self._each(method, *args, parallel=parallel, **kwargs), strict=True):
             if "image" not in table.colnames:
-                table.add_column([image.label] * len(table), name="image", index=0)
+                labels = np.array([image.label] * len(table), dtype=str)  # text also when there are no rows
+                table.add_column(labels, name="image", index=0)
             tables.append(table)
         return _stack(tables)
 
@@ -715,6 +718,21 @@ class FitsArray:
         self._in_process("background", "it hands back the background maps themselves")
         return self._each("background", box_size, filter_size)
 
+    def background_level(self, box_size: int = 64, filter_size: int = 3) -> QTable:
+        """Return the sky's level and noise of every image, one row each (see ``Fits.background_level``)."""
+        return self._table_of("background_level", box_size, filter_size)
+
+    def background_map(self, save_to: str | Path, box_size: int = 64, filter_size: int = 3, rms: bool = False,
+                       overwrite: bool = False) -> FitsArray:
+        """Return every image's 2-D background, written to the folder ``save_to`` (see ``Fits.background_map``).
+
+        ``overwrite`` replaces files that are there, but never one of these images.
+        """
+        targets = {(Path(save_to) / name).resolve() for name in self._names}
+        if targets & {self._identity(image) for image in self._images}:
+            raise ValueError(f"the maps would replace the images themselves: choose another folder than {save_to}")
+        return self._copies_of("_background_map", save_to, box_size, filter_size, rms, overwrite=overwrite)
+
     def extract(self, threshold: float = 1.5, n_pixels: int = 5, deblend: bool = True, n_levels: int = 32,
                 contrast: float = 0.005, box_size: int = 64, filter_size: int = 3) -> QTable:
         """Return the sources of every image in one table (see ``Fits.extract``)."""
@@ -867,13 +885,14 @@ class _Output:
     """Where a batch's image results are written: ``save_to`` (a folder) or a temporary-session batch."""
 
     def __init__(self, names: Sequence[str], directory: Path | None = None, session: temp.Session | None = None,
-                 batch: int = 0) -> None:
+                 batch: int = 0, overwrite: bool = False) -> None:
         self.names, self.directory, self.session, self.batch = list(names), directory, session, batch
+        self.overwrite = overwrite
 
     def target(self, index: int) -> tuple[Path, bool]:
         """Return where frame ``index`` goes, and whether an existing file there may be replaced."""
         if self.directory is not None:
-            return self.directory / self.names[index], False  # never overwrite the user's files
+            return self.directory / self.names[index], self.overwrite  # the user's files: only when asked to
         assert self.session is not None
         return self.session.frame_path(self.batch, index, self.names[index]), True
 
@@ -899,9 +918,25 @@ class _Output:
 
 
 def _stack(tables: Sequence[QTable]) -> QTable:
-    """Return ``tables`` stacked into one (columns missing from some tables are masked)."""
+    """Return ``tables`` stacked into one (columns missing from some tables are masked).
+
+    Tables without rows do not count when others have some, and neither do
+    columns with only ``None`` (``sky_centroid`` of an image without a WCS):
+    their types would not fit the others'.
+    """
+    tables = [table for table in tables if len(table)] or list(tables)
     if not tables:
         return QTable()
     if len(tables) == 1:
         return tables[0]
-    return vstack(list(tables), join_type="outer", metadata_conflicts="silent")
+    blank = [{name for name in table.colnames if _blank(table[name])} for table in tables]
+    everywhere = set.intersection(*blank)
+    parts = [table[[name for name in table.colnames if name not in none or name in everywhere]]
+             for table, none in zip(tables, blank, strict=True)]
+    stacked = vstack(parts, join_type="outer", metadata_conflicts="silent")
+    return stacked[list(dict.fromkeys(name for table in tables for name in table.colnames))]
+
+
+def _blank(column: Any) -> bool:
+    """Return whether a table column has rows, all of them ``None``."""
+    return getattr(column, "dtype", None) == object and len(column) > 0 and all(value is None for value in column)

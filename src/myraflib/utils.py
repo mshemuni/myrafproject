@@ -305,8 +305,10 @@ class Fixer:
             if isinstance(column, SkyCoord):
                 icrs = column.icrs
                 prefix = "" if name == "sky" else f"{name}_"
-                plain[f"{prefix}ra"] = Column(icrs.ra.deg, unit="deg")
-                plain[f"{prefix}dec"] = Column(icrs.dec.deg, unit="deg")
+                for part, angle in (("ra", icrs.ra.deg), ("dec", icrs.dec.deg)):
+                    mask = getattr(angle, "mask", None)  # positions missing: images without a WCS in a batch
+                    plain[f"{prefix}{part}"] = Column(angle, unit="deg") if mask is None or not np.any(mask) else (
+                        MaskedColumn(np.asarray(angle.unmasked), mask=np.asarray(mask), unit="deg"))
             elif isinstance(column, Time):
                 mask = np.ma.getmaskarray(column.mask) if column.masked else None
                 values = np.asarray(column.isot, dtype=object)

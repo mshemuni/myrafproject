@@ -6,10 +6,13 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from astropy.nddata import CCDData
+from astropy.wcs import WCS
 from photutils.background import Background2D
 
 from myraflib import _detection
 from myraflib.fits import Fits
+from myraflib.fitsarray import FitsArray
+from myraflib.utils import Fixer
 
 SIGMA_PSF = 1.5  # FWHM ~3.5 px
 STARS = [  # x, y, total flux
@@ -180,3 +183,40 @@ def test_detection_leaves_image_unchanged(small: Fits) -> None:
     small.background()
     assert np.array_equal(small.data(), before)
     assert small.history() == []
+
+
+# ----- batches ----------------------------------------------------------------
+
+
+def _one_star(sky: bool = False, height: float = 500.0) -> Fits:
+    y, x = np.indices((60, 70))
+    data = np.random.default_rng(1).uniform(97, 103, (60, 70))
+    data += height * np.exp(-((x - 40) ** 2 + (y - 30) ** 2) / 2.2)
+    header = fits.Header()
+    if sky:
+        wcs = WCS(naxis=2)
+        wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        wcs.wcs.crval, wcs.wcs.crpix, wcs.wcs.cdelt = [10, 20], [41, 31], [-1e-4, 1e-4]
+        header = wcs.to_header()
+    return Fits.from_data_header(data.astype(np.float32), header)
+
+
+@pytest.mark.parametrize("sky", [False, True])
+def test_a_batch_may_have_images_without_sources(sky: bool) -> None:
+    star, empty = _one_star(sky), _one_star(sky, height=0)
+    for images, places in (([star, empty], [0]), ([empty, star, empty, star], [1, 3]), ([empty, empty], [])):
+        labels = [images[place].label for place in places]
+        for table in (FitsArray(images).extract(threshold=8), FitsArray(images).daofind(threshold=8)):
+            assert list(table["image"]) == labels and {"x_centroid", "y_centroid"} <= set(table.colnames)
+            assert np.allclose(np.asarray(table["x_centroid"], dtype=float), 40, atol=0.1)
+
+
+def test_a_batch_may_mix_images_with_and_without_a_wcs() -> None:
+    images = FitsArray([_one_star(), _one_star(sky=True)])
+    table = images.extract(threshold=8)
+    assert table.colnames[1:] == images[1].extract(threshold=8).colnames
+    plain = Fixer.plain_table(table)
+    assert plain["sky_centroid_ra"].mask.tolist() == [True, False]  # missing, not 0
+    assert plain["sky_centroid_ra"][1] == pytest.approx(10) and plain["sky_centroid_dec"][1] == pytest.approx(20)
+    without = FitsArray([_one_star(), _one_star()]).extract(threshold=8)
+    assert "sky_centroid" in without.colnames and len(without) == 2

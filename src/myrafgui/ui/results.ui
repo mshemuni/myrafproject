@@ -48,6 +48,23 @@
       </widget>
      </item>
      <item>
+      <widget class="QPushButton" name="marksButton">
+       <property name="text">
+        <string>Marks</string>
+       </property>
+       <property name="checkable">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="showButton">
+       <property name="text">
+        <string>Show</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QPushButton" name="copyButton">
        <property name="text">
         <string>Copy</string>
