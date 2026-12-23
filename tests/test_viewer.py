@@ -1,18 +1,21 @@
 """Phase 7a: the image viewer (ginga): colours, scales, limits, readout, frames and animation."""
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import matplotlib
 import numpy as np
 import pytest
 from astropy.io import fits
 
 pytest.importorskip("PySide6")
-from PySide6 import QtCore, QtWidgets  # noqa: E402
+from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 from myrafgui import app, viewer  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
+from myrafgui.picking import MarkPicker  # noqa: E402
 from myrafgui.viewer import FrameCache, Viewer  # noqa: E402
 from myraflib.fits import Fits  # noqa: E402
 
@@ -454,3 +457,52 @@ def test_square_view_fits_until_the_user_zooms(qtbot: Any, solved: Path) -> None
     shown.ui.oneToOne.click()
     shown.reset_view()
     assert shown.auto_fit
+
+
+# ----- the buttons at the normal size -----------------------------------------------------
+
+
+@pytest.fixture
+def wide_font(qapp: QtWidgets.QApplication) -> Iterator[None]:
+    """DejaVu Sans, from matplotlib: wider than most, and the same on every system (a CI machine may have no fonts)."""
+    usual, folder = qapp.font(), Path(matplotlib.get_data_path()) / "fonts" / "ttf"
+    added = [QtGui.QFontDatabase.addApplicationFont(str(folder / name))
+             for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf")]
+    assert -1 not in added
+    qapp.setFont(QtGui.QFont("DejaVu Sans"))
+    yield
+    qapp.setFont(usual)
+    for number in added:
+        QtGui.QFontDatabase.removeApplicationFont(number)
+
+
+def _go_through_groups(shown: Viewer) -> tuple[dict[str, list[str]], set[tuple[int, ...]]]:
+    """Open each group on offer; return its buttons that are too narrow for their text, and where the image was."""
+    cut, places, image = {}, set(), shown.canvas.get_widget()
+    for tab in shown.groups:
+        if tab.isVisible() and tab.isEnabled():
+            tab.click()
+            QtWidgets.QApplication.processEvents()  # lays the group's page out
+            buttons = [button for button in shown.findChildren(QtWidgets.QAbstractButton) if button.isVisible()]
+            cut[tab.text()] = [f"{button.text()}: {button.width()} of {button.sizeHint().width()}"
+                               for button in buttons if button.width() < button.sizeHint().width()]
+            places.add((*image.mapTo(shown, QtCore.QPoint()).toTuple(), *image.size().toTuple()))
+    return cut, places
+
+
+def test_every_button_can_be_read_at_the_normal_size(wide_font: None, window: MainWindow, qtbot: Any,
+                                                     frames: list[Path]) -> None:
+    shown = window.display(frames, "frames")
+    (sub,) = window.ui.mdi.subWindowList()
+    assert sub.size() == QtCore.QSize(640, 860)
+    cut, places = _go_through_groups(shown)
+    assert cut == {"frame": [], "zoom": [], "scale": [], "color": []}
+    ((_, _, width, height),) = places  # the image does not move when another group is chosen
+    assert width == height
+    fitted = width * shown.devicePixelRatioF() / 30  # the frames are 30 pixels wide
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() == pytest.approx(fitted, rel=0.01), timeout=5000)
+    MarkPicker("Photometry", shown).start(shown)  # the region group is there while picking
+    cut, places = _go_through_groups(shown)
+    assert cut == {"frame": [], "zoom": [], "scale": [], "color": [], "region": []} and len(places) == 1
+    cut, places = _go_through_groups(window.compare(*frames[:2]))
+    assert cut == {"compare": [], "zoom": [], "scale": [], "color": []} and len(places) == 1

@@ -1,9 +1,10 @@
 """The image viewer (ginga), laid out like DS9 (close, not exact).
 
 From top to bottom: an info panel (file, object, value, WCS, image position,
-frame/zoom/angle) with a panner and a magnifier beside it; a button bar in two
-rows (the first picks a group: frame, zoom, scale, color, region, analysis;
-the second shows its buttons); the image; a colour bar with the limits.
+frame/zoom/angle) with a panner and a magnifier beside it; a row that picks a
+group of buttons (frame, zoom, scale, color, region, analysis) and under it the
+group's buttons, in two rows for scale and color; the image; a colour bar with
+the limits.
 
 - Mouse: the wheel zooms at the cursor; left or wheel-press drag pans;
   Shift+wheel rotates; right drag sets contrast. These change only the view.
@@ -367,8 +368,10 @@ class Viewer(QtWidgets.QWidget):
         for name in ("file", "object", "value", "wcs", "image", "view"):
             style.set_role(getattr(ui, f"{name}ValueLabel"), "dim")
             style.set_role(getattr(ui, f"{name}Value"), "value")
-        for note in (ui.analysisNote, ui.scaleSeparator):
-            style.set_role(note, "dim")
+        style.set_role(ui.analysisNote, "dim")
+        for name in ("frame", "zoom", "scale", "color", "region", "analysis", "compare"):
+            # every group gets the height of two rows, so choosing one never moves the image; a single row is the upper
+            getattr(ui, f"{name}PageLayout").setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
         ui.groupAnalysis.setEnabled(False)  # nothing there yet
         ui.groupAnalysis.setToolTip("Not available yet")
         style.set_role(ui.pickBar, "banner")
