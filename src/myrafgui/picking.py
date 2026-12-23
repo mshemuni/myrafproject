@@ -30,6 +30,7 @@ from astropy.wcs import WCS
 from ginga.canvas.CanvasObject import CanvasObjectBase
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from myraflib import _sky
 from myraflib._photometry import nearest_star
 
 if TYPE_CHECKING:
@@ -558,9 +559,9 @@ class PickButton(QtCore.QObject):
 
 
 def sky_columns(wcs: WCS | None, points: Sequence[Point]) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Return the RA and Dec of ``points`` in degrees (NaN without a WCS)."""
+    """Return RA and Dec (ICRS) of ``points`` in degrees, NaN where there are none."""
     if wcs is None or not points:
         empty = np.full(len(points), np.nan)
         return empty, empty.copy()
-    sky = wcs.pixel_to_world(*np.asarray(points, dtype=np.float64).T)
-    return np.atleast_1d(sky.icrs.ra.deg), np.atleast_1d(sky.icrs.dec.deg)
+    sky = _sky.to_sky(wcs, *np.asarray(points, dtype=np.float64).T)
+    return np.atleast_1d(sky.ra.deg), np.atleast_1d(sky.dec.deg)

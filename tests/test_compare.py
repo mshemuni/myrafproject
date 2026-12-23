@@ -99,6 +99,13 @@ def test_the_values_follow_the_images(qtbot: Any, pair: list[Path]) -> None:
     assert shown.ui.valueValue.text() == "A 11  B 7  A − B 4"
 
 
+def test_large_values_have_every_digit(qtbot: Any, tmp_path: Path) -> None:
+    paths = [tmp_path / name for name in ("a.fits", "b.fits")]
+    for path, value in zip(paths, (3234567.0, 2000000.0), strict=True):
+        fits.PrimaryHDU(np.full((4, 4), value)).writeto(path)
+    assert _compare(qtbot, paths).info(1, 1)["value"] == "A 3234567  B 2000000  A − B 1234567"
+
+
 def test_the_cursor_follows_when_the_view_moves(qtbot: Any, pair: list[Path]) -> None:
     def at_the_mouse(view: Any) -> bool:
         """Whether the lines, and the crosses on the other images, are where the mouse is in ``view``."""

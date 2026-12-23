@@ -2,7 +2,8 @@
 
 - ``parse_coords`` reads ``SkyCoord``, numbers in degrees and sexagesimal
   strings (RA in hours, Dec in degrees).
-- ``pixels_to_skys`` / ``skys_to_pixels`` use the image's WCS (0-based pixels).
+- ``pixels_to_skys`` / ``skys_to_pixels`` use the image's WCS (0-based pixels),
+  whatever its axes and equinox; the sky is always RA and Dec in ICRS.
 - ``map_to_sky`` lists Simbad objects inside the image; ``simbad_server``
   says which of astroquery's Simbad servers it asks.
 - ``solve_field`` asks astrometry.net (API key required). It uploads only the
@@ -31,7 +32,7 @@ from astropy.nddata import CCDData
 from astropy.table import QTable
 from astropy.wcs import WCS
 
-from myraflib import _detection, _storage, temp
+from myraflib import _detection, _sky, _storage, temp
 from myraflib.errors import CoordinateError, SimbadError, SolveError
 from myraflib.utils import Checker
 
@@ -118,13 +119,15 @@ def _celestial(ccd: CCDData, label: str = "") -> WCS:
 
 
 def pixels_to_skys(ccd: CCDData, xs: npt.ArrayLike, ys: npt.ArrayLike, label: str = "") -> QTable:
-    """Return a table of ``image, x, y, sky`` for 0-based pixel positions."""
+    """Return a table of ``image, x, y, sky`` for 0-based pixel positions.
+
+    Raises :class:`CoordinateError` when the WCS has no RA and Dec (a solar image).
+    """
     wcs = _celestial(ccd, label)
     x_values = np.atleast_1d(np.asarray(xs, dtype=np.float64))
     y_values = np.atleast_1d(np.asarray(ys, dtype=np.float64))
     Checker.shape(x_values.shape, y_values.shape, "ys")
-    sky = wcs.pixel_to_world(x_values, y_values)
-    return _position_table(label, x_values, y_values, SkyCoord(sky).icrs)
+    return _position_table(label, x_values, y_values, _sky.to_sky(wcs, x_values, y_values))
 
 
 def skys_to_pixels(ccd: CCDData, skys: CoordInput | None = None, ra: CoordInput | None = None,
@@ -132,7 +135,7 @@ def skys_to_pixels(ccd: CCDData, skys: CoordInput | None = None, ra: CoordInput 
     """Return a table of ``image, x, y, sky`` (0-based pixels) for sky positions."""
     wcs = _celestial(ccd, label)
     coords = parse_coords(skys, ra, dec)
-    xs, ys = wcs.world_to_pixel(coords)
+    xs, ys = _sky.to_pixels(wcs, coords)
     return _position_table(label, np.atleast_1d(xs), np.atleast_1d(ys), coords)
 
 
@@ -187,9 +190,8 @@ def map_to_sky(ccd: CCDData, label: str = "", server: str | None = None) -> QTab
     server = simbad_server(server)
     wcs = _celestial(ccd, label)
     height, width = ccd.shape
-    corners = wcs.pixel_to_world(np.array([-0.5, -0.5, width - 0.5, width - 0.5]),
-                                 np.array([-0.5, height - 0.5, height - 0.5, -0.5]))
-    polygon = ", ".join(f"{c.icrs.ra.deg:.6f}, {c.icrs.dec.deg:.6f}" for c in corners)
+    corners = _sky.to_sky(wcs, [-0.5, -0.5, width - 0.5, width - 0.5], [-0.5, height - 0.5, height - 0.5, -0.5])
+    polygon = ", ".join(f"{corner.ra.deg:.6f}, {corner.dec.deg:.6f}" for corner in corners)
     query = ("SELECT main_id, ra, dec FROM basic "
              f"WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), POLYGON('ICRS', {polygon}))")
     try:
@@ -204,7 +206,7 @@ def map_to_sky(ccd: CCDData, label: str = "", server: str | None = None) -> QTab
     names = [str(name) for name in result["main_id"]] if len(result) else []
     sky = SkyCoord(np.asarray(result["ra"], dtype=np.float64), np.asarray(result["dec"], dtype=np.float64),
                    unit=u.deg, frame="icrs") if len(result) else SkyCoord([], [], unit=u.deg, frame="icrs")
-    xs, ys = (np.atleast_1d(v) for v in wcs.world_to_pixel(sky)) if len(result) else (np.array([]), np.array([]))
+    xs, ys = _sky.to_pixels(wcs, sky) if len(result) else (np.array([]), np.array([]))
     inside = (xs >= -0.5) & (xs < width - 0.5) & (ys >= -0.5) & (ys < height - 0.5)
     table = _position_table(label, xs[inside], ys[inside], sky[inside])
     table.add_column(np.asarray(names, dtype=str)[inside] if names else np.array([], dtype=str),

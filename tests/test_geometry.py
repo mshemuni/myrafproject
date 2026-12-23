@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 import pytest
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.nddata import CCDData, StdDevUncertainty
 from astropy.wcs import WCS, DistortionLookupTable
@@ -401,6 +402,20 @@ def test_align_by_wcs_onto_a_crop(sample: Fits) -> None:
     out = copy(sample).align(reference, method="wcs")
     assert out.data().shape == (200, 300)
     assert np.allclose(out.data(), reference.data(), rtol=1e-6, atol=1e-3)
+
+
+def test_align_by_wcs_between_kinds_of_axes(sky_header: Callable[..., fits.Header]) -> None:
+    rows, columns = np.indices((100, 100), dtype=np.float64)
+    middle = SkyCoord(120, 10, unit="deg", frame="galactic").icrs
+    galactic = Fits.from_data_header(columns + 1000 * rows, sky_header("GLON-TAN", "GLAT-TAN"))
+    equatorial = Fits.from_data_header(np.zeros((100, 100)), sky_header(
+        "RA---TAN", "DEC--TAN", CRVAL1=middle.ra.deg, CRVAL2=middle.dec.deg))
+    out = copy(galactic).align(equatorial, method="wcs").data()
+    place = galactic.skys_to_pixels(equatorial.pixels_to_skys(55, 40)["sky"])
+    assert out[49, 49] == pytest.approx(galactic.data()[49, 49], abs=1e-3)
+    assert out[40, 55] == pytest.approx(place["x"][0].value + 1000 * place["y"][0].value, abs=1e-3)
+    solar = [Fits.from_data_header(columns, sky_header("HPLN-TAN", "HPLT-TAN", CRPIX1=x)) for x in (50.0, 53.0)]
+    assert copy(solar[0]).align(solar[1], method="wcs").data()[50, 40] == pytest.approx(37)
 
 
 def test_align_errors(sample: Fits) -> None:

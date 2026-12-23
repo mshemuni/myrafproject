@@ -40,9 +40,9 @@ from astropy.wcs import WCS
 from photutils.aperture import CircularAnnulus, CircularAperture
 from scipy.ndimage import maximum_filter, uniform_filter
 
-from myraflib import _timing
+from myraflib import _sky, _timing
 from myraflib._version import __version__
-from myraflib.errors import HeaderKeyError
+from myraflib.errors import CoordinateError, HeaderKeyError
 from myraflib.utils import Checker, Fixer
 
 logger = logging.getLogger(__name__)
@@ -506,13 +506,17 @@ def _table(rows: list[dict[str, Any]], ccd: CCDData, header: fits.Header, moment
 
 
 def _sky_positions(wcs: WCS | None, xs: FloatArray, ys: FloatArray) -> tuple[MaskedColumn, MaskedColumn]:
-    count = len(xs)
-    if wcs is None or count == 0:
-        empty = np.ones(count, bool)
-        return (MaskedColumn(np.zeros(count), mask=empty, unit=u.deg),
-                MaskedColumn(np.zeros(count), mask=empty, unit=u.deg))
-    ra, dec = wcs.pixel_to_world_values(xs, ys)
-    return MaskedColumn(np.asarray(ra), unit=u.deg), MaskedColumn(np.asarray(dec), unit=u.deg)
+    """Return RA and Dec (ICRS), empty where there are none: no WCS, a solar image, or no sky at a place."""
+    ra = dec = np.full(len(xs), np.nan)
+    if wcs is not None and len(xs):
+        try:
+            sky = _sky.to_sky(wcs, xs, ys)
+            ra, dec = sky.ra.deg, sky.dec.deg
+        except CoordinateError as exc:
+            logger.info("the table has no RA and Dec: %s", exc)
+    empty = ~(np.isfinite(ra) & np.isfinite(dec))
+    return (MaskedColumn(np.where(empty, 0.0, ra), mask=empty, unit=u.deg),
+            MaskedColumn(np.where(empty, 0.0, dec), mask=empty, unit=u.deg))
 
 
 # ----- tracking ---------------------------------------------------------------------
@@ -561,8 +565,7 @@ def predict_positions(
         xs, ys, how = moved[:, 0], moved[:, 1], "match"
     except MatchError as exc:
         if reference_wcs is not None and frame_wcs is not None:
-            ra, dec = reference_wcs.pixel_to_world_values(points[:, 0], points[:, 1])
-            xs, ys = (np.asarray(v, dtype=np.float64) for v in frame_wcs.world_to_pixel_values(ra, dec))
+            xs, ys = _sky.carry(reference_wcs, frame_wcs, points[:, 0], points[:, 1])
             how = "wcs"
             logger.info("star match failed (%s); stars placed by WCS", exc)
         else:

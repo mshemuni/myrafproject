@@ -34,6 +34,7 @@ from myrafgui.picking import MarkPicker, PickButton, Point, sky_columns
 from myrafgui.results import TableModel, export_table
 from myrafgui.ui.ui_positions import Ui_Positions
 from myrafgui.viewer import celestial_wcs, sky_position
+from myraflib import _sky
 from myraflib._astrometry import parse_coords
 from myraflib.fits import Fits
 from myraflib.utils import POSITION_COLUMNS, Fixer
@@ -83,7 +84,7 @@ def table_positions(table: Any, wcs: WCS | None) -> list[Point]:
             raise ValueError("no x/y, x_centroid/y_centroid or ra/dec columns")
         if wcs is None:
             raise ValueError("RA and Dec need an image with a WCS: open it, or pick on it, first")
-        xs, ys = (np.atleast_1d(values) for values in wcs.world_to_pixel(coords))
+        xs, ys = _sky.to_pixels(wcs, coords)
     kept = np.isfinite(xs) & np.isfinite(ys)
     return list(zip(xs[kept].tolist(), ys[kept].tolist(), strict=True))
 
@@ -135,7 +136,7 @@ class PositionsModel(QtCore.QAbstractTableModel):
     def headerData(self, section: int, orientation: QtCore.Qt.Orientation,  # noqa: N802 (Qt's name)
                    role: int = QtCore.Qt.ItemDataRole.DisplayRole) -> Any:
         if role == QtCore.Qt.ItemDataRole.ToolTipRole and orientation == QtCore.Qt.Orientation.Horizontal:
-            return "Pixels, counted from 0" if section < 2 else "From the WCS of the image picked on"
+            return "Pixels, counted from 0" if section < 2 else "ICRS, from the WCS of the image picked on"
         if role != QtCore.Qt.ItemDataRole.DisplayRole:
             return None
         if orientation == QtCore.Qt.Orientation.Horizontal:

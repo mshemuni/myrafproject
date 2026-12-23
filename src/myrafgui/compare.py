@@ -24,7 +24,7 @@ from ginga.canvas.CanvasObject import get_canvas_types
 from PySide6 import QtCore, QtWidgets
 
 from myrafgui import style
-from myrafgui.canvas import CanvasView
+from myrafgui.canvas import CanvasView, format_number
 from myrafgui.viewer import LIMITS, Frame, Viewer, ginga_image, pixel_value
 from myraflib.fits import Fits
 
@@ -214,9 +214,10 @@ class CompareViewer(Viewer):
         info = super().info(x, y)
         first = pixel_value(self.frame.data if self.frame is not None else None, x, y)
         second = pixel_value(self.second_frame.data if self.second_frame is not None else None, x, y)
-        values = [f"{letter} {value:.6g}" for letter, value in (("A", first), ("B", second)) if value is not None]
+        values = [f"{letter} {format_number(value)}" for letter, value in (("A", first), ("B", second))
+                  if value is not None]
         if first is not None and second is not None:
-            values.append(f"A − B {first - second:.6g}")
+            values.append(f"A − B {format_number(first - second)}")
         info["value"] = "  ".join(values)
         return info
 

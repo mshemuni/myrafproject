@@ -1,5 +1,6 @@
 """Photometry (IRAF phot style) and the tracking prediction step."""
 
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -7,6 +8,7 @@ from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.nddata import CCDData
+from astropy.table import QTable
 from astropy.time import Time
 from astropy.wcs import WCS
 
@@ -282,6 +284,23 @@ def test_no_wcs_leaves_ra_dec_empty() -> None:
     assert table["ra"].mask[0] and table["dec"].mask[0]
 
 
+def test_ra_dec_are_icrs(sky_header: Callable[..., fits.Header]) -> None:
+    def positions(*axes: str, **options: object) -> tuple[Fits, QTable]:
+        image = Fits.from_data_header(_star_image(49.0, 49.0), sky_header(*axes, **options))
+        return image, image.photometry([49.0, 1.0], [49.0, 1.0], calgorithm="none")
+
+    image, table = positions("GLON-TAN", "GLAT-TAN")
+    middle = SkyCoord(120, 10, unit="deg", frame="galactic").icrs
+    corner = image.pixels_to_skys(1, 1)["sky"][0]
+    assert not table["ra"].mask.any() and not table["dec"].mask.any()
+    assert table["ra"].value.unmasked == pytest.approx([middle.ra.deg, corner.ra.deg])
+    assert table["dec"].value.unmasked == pytest.approx([middle.dec.deg, corner.dec.deg])
+    _, whole_sky = positions("RA---AIT", "DEC--AIT", step=4.0)
+    assert whole_sky["ra"].mask.tolist() == whole_sky["dec"].mask.tolist() == [False, True]  # a corner has no sky
+    _, solar = positions("HPLN-TAN", "HPLT-TAN")
+    assert solar["ra"].mask.all() and solar["dec"].mask.all()
+
+
 def test_no_stars() -> None:
     table = P.photometry(_ccd(_star_image()), [], [])
     assert len(table) == 0 and table.colnames == list(P.COLUMNS)
@@ -343,6 +362,25 @@ def test_prediction_by_wcs_then_none(small_header: fits.Header) -> None:
     assert unmatched.how == "none"
     assert np.allclose(unmatched.xs, wanted[:, 0])
     assert unmatched.flags == [P.FLAG_NOT_MATCHED, P.FLAG_NOT_MATCHED]
+
+
+def test_prediction_between_kinds_of_axes(sky_header: Callable[..., fits.Header]) -> None:
+    wanted, few = np.array([[49.0, 49.0], [20.0, 70.0]]), np.array([[1.0, 1.0], [2.0, 5.0]])
+
+    def carried(reference: fits.Header, frame: fits.Header) -> np.ndarray:
+        prediction = P.predict_positions(wanted, few, few, (100, 100), WCS(reference), WCS(frame))
+        assert prediction.how == "wcs"
+        return np.column_stack([prediction.xs, prediction.ys])
+
+    middle = SkyCoord(120, 10, unit="deg", frame="galactic").icrs
+    galactic = sky_header("GLON-TAN", "GLAT-TAN")
+    equatorial = sky_header("RA---TAN", "DEC--TAN", CRVAL1=middle.ra.deg, CRVAL2=middle.dec.deg)
+    there = carried(galactic, equatorial)
+    assert np.allclose(there[0], wanted[0], atol=1e-5)
+    assert np.allclose(P.predict_positions(there, few, few, (100, 100), WCS(equatorial), WCS(galactic)).xs,
+                       wanted[:, 0], atol=1e-5)
+    solar = sky_header("HPLN-TAN", "HPLT-TAN")  # two of a kind need no RA and Dec
+    assert np.allclose(carried(solar, sky_header("HPLN-TAN", "HPLT-TAN", CRPIX1=53.0)), wanted + [3.0, 0.0])
 
 
 def test_fits_photometry_takes_tables(sample: Fits) -> None:
