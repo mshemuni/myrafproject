@@ -14,11 +14,14 @@ Rules (see the v4 plan, Core design):
 
 from __future__ import annotations
 
+import gzip
 import logging
 import math
 import os
 import re
-from collections.abc import Callable
+import zlib
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext, suppress
 from typing import Any
 from pathlib import Path
 
@@ -35,7 +38,7 @@ from astropy.nddata import (
 )
 from astropy.wcs import WCS, FITSFixedWarning
 
-from myraflib.errors import FileFormatError, OverwriteError
+from myraflib.errors import FileFormatError, MYRafError, OverwriteError
 
 logger = logging.getLogger(__name__)
 
@@ -81,20 +84,85 @@ _DSS_REQUIRED = (
 _INTEGER_CANDIDATES = (np.uint8, np.int16, np.uint16, np.int32, np.uint32, np.int64)
 
 
+class _Gzip(gzip.GzipFile):
+    """A ``.gz`` file that knows whether it is damaged: astropy takes a wrong checksum for the end of the file."""
+
+    problem: Exception | None = None  # the first one there was
+
+    def read(self, size: int | None = -1) -> bytes:
+        try:
+            return super().read(size)
+        except (OSError, EOFError, zlib.error) as exc:
+            self.problem = self.problem or exc
+            raise
+
+    def check(self) -> None:
+        """Read what is left, to the checksum at the end. If the content is not what was packed, raise the error."""
+        with suppress(OSError, EOFError, zlib.error):
+            while self.problem is None and self.read(2 ** 20):
+                pass
+        if self.problem is not None and not str(self.problem).startswith("Not a gzipped file"):  # it may follow the end
+            raise self.problem
+
+
+def _is_gzip(path: Path) -> bool:
+    with open(path, "rb") as file:
+        return file.read(2) == b"\x1f\x8b"
+
+
+@contextmanager
+def opened(path: Path, whole: bool = False, **how: Any) -> Iterator[fits.HDUList]:
+    """Open a FITS file to read it. Whatever is wrong with the file raises a ``FileFormatError`` that names it.
+
+    astropy has no error of its own for a damaged file: each kind of damage, and of compression, raises another one.
+    With ``whole``, for reading the pixels, a ``.gz`` file is read to its end and compared with its checksum.
+    """
+    try:
+        with (_Gzip(path) if whole and _is_gzip(path) else nullcontext(path)) as source, \
+                fits.open(source, **how) as hdul:
+            yield hdul
+            if isinstance(source, _Gzip):
+                source.check()
+    except (MYRafError, MemoryError):
+        raise
+    except Exception as exc:
+        reason = getattr(exc, "strerror", None) or str(exc).partition(". ")[0]  # the other sentences are about its use
+        raise FileFormatError(f"{path}: cannot be read as FITS ({reason})") from exc
+
+
+def hdus(hdul: fits.HDUList) -> Iterator[Any]:
+    """Yield the HDUs of an open file, as the file itself does, but stop at a header that is not valid.
+
+    astropy does not know the size of such an HDU. It goes on somewhere else in the file, and in a compressed one
+    it begins again at the start, for ever.
+    """
+    for number, item in enumerate(hdul):
+        if not hasattr(item, "fileinfo"):  # only astropy's classes for such HDUs are without it
+            raise FileFormatError(f"{hdul.filename()}: cannot be read as FITS (HDU {number} has no valid header)")
+        yield item
+
+
+def hdu_index(hdul: fits.HDUList, hdu: int | str) -> int:
+    """Return the index of the HDU that was asked for, by its number or its name."""
+    try:
+        index: int = hdul.index_of(hdu)
+        hdul[index]
+    except (KeyError, IndexError) as exc:
+        raise FileFormatError(f"{hdul.filename()}: HDU {hdu!r} not found") from exc
+    return index
+
+
 def _image_hdu_index(hdul: fits.HDUList, hdu: int | str | None) -> int:
     """Return the index of the HDU to read: the one asked for, or the first with image data."""
     if hdu is not None:
-        try:
-            return hdul.index_of(hdu)
-        except (KeyError, IndexError) as exc:
-            raise FileFormatError(f"HDU {hdu!r} not found") from exc
-    for index, item in enumerate(hdul):
+        return hdu_index(hdul, hdu)
+    for index, item in enumerate(hdus(hdul)):
         # Decided from the header, so no pixels are read here.
         if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and _has_pixels(item.header):
             if item.name in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
                 continue
             return index
-    raise FileFormatError("the file has no image data")
+    raise FileFormatError(f"{hdul.filename()}: the file has no image data")
 
 
 def _has_pixels(header: fits.Header) -> bool:
@@ -103,18 +171,9 @@ def _has_pixels(header: fits.Header) -> bool:
     return naxis > 0 and all(int(header.get(f"NAXIS{axis}", 0)) > 0 for axis in range(1, naxis + 1))
 
 
-def _not_fits(path: Path, exc: OSError) -> FileFormatError:
-    """Return the error for a file that astropy cannot open, with its first sentence: the others are about its use."""
-    return FileFormatError(f"{path}: cannot be read as FITS ({exc.strerror or str(exc).partition('. ')[0]})")
-
-
 def read_header(path: Path, hdu: int | str | None = None) -> fits.Header:
     """Return the header ``full_header(load(path, hdu))`` gives, reading the header only, not the pixels."""
-    try:
-        hdul = fits.open(path, lazy_load_hdus=True)
-    except OSError as exc:
-        raise _not_fits(path, exc) from exc
-    with hdul:
+    with opened(path, lazy_load_hdus=True) as hdul:
         index = _image_hdu_index(hdul, hdu)
         header = hdul[index].header.copy()
         if header.get("NAXIS") != 2:
@@ -135,6 +194,8 @@ def update_header(path: Path, hdu: int | str | None, change: Callable[[fits.Head
     """
     if path.suffix.lower() == ".bz2":
         raise FileFormatError(f"{path.name}: a bzip2 file cannot be edited in place; write a copy (save_to=...)")
+    with opened(path, whole=True):  # a damaged .gz file is written anew, and would get a checksum that is right
+        pass
     with fits.open(path, mode="update") as hdul:
         header = hdul[_image_hdu_index(hdul, hdu)].header
         edited = change(header.copy())
@@ -183,13 +244,9 @@ def rewrite(ccd: CCDData, path: Path, hdu: int | str | None = None) -> None:
     lookup tables) is refused: they would be lost. ``.gz`` and ``.bz2`` stay
     compressed and ``.fz`` is written as a lossless fpack file (see :func:`save`).
     """
-    try:
-        hdul = fits.open(path, lazy_load_hdus=True)
-    except OSError as exc:
-        raise _not_fits(path, exc) from exc
-    with hdul:
+    with opened(path, lazy_load_hdus=True) as hdul:
         index = _image_hdu_index(hdul, hdu)
-        others = [item.name or str(number) for number, item in enumerate(hdul)
+        others = [item.name or str(number) for number, item in enumerate(hdus(hdul))
                   if number != index and not (number == 0 and not _has_pixels(item.header))
                   and item.name not in _OWN_EXTENSIONS]
     if others:
@@ -210,13 +267,8 @@ def stored_shape(path: Path, hdu: int | str | None = None) -> tuple[tuple[int, .
     The image is the one :func:`load` would read: ``hdu``, else the first
     extension with an image. Pixel data is not read.
     """
-    try:
-        hdul = fits.open(path, lazy_load_hdus=True)
-    except OSError as exc:
-        raise _not_fits(path, exc) from exc
-    with hdul:
-        items = [hdul[hdul.index_of(hdu)]] if hdu is not None else list(hdul)
-        for item in items:
+    with opened(path, lazy_load_hdus=True) as hdul:
+        for item in hdus(hdul) if hdu is None else [hdul[hdu_index(hdul, hdu)]]:
             header = item.header
             naxis = int(header.get("ZNAXIS", header.get("NAXIS", 0)))
             if naxis < 2 or item.name in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
@@ -300,31 +352,25 @@ def _wcs_from_header(header: fits.Header, hdul: fits.HDUList | None = None, warn
 
 
 def read_pixels(path: Path, hdu: Any) -> npt.NDArray[Any]:
-    """Return the pixels of ``hdu``, which belongs to the open file ``path``.
+    """Return the pixels of ``hdu``, which belongs to the file ``path``, open with :func:`opened`.
 
     A file that ends too early (a broken download, a full disk) opens with a
     warning only, and fails here. The error says so, and how many bytes there are.
     """
     try:
         return np.asarray(hdu.data)
-    except MemoryError:
-        raise
-    except Exception as exc:  # each kind of compression has errors of its own
+    except Exception as exc:
         place = hdu.fileinfo()
         place["file"].seek(0, os.SEEK_END)
         size, needed = place["file"].tell(), place["datLoc"] + place["datSpan"]
         if size < needed:
             raise FileFormatError(f"{path}: the file is incomplete: {size} of {needed} bytes") from exc
-        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+        raise
 
 
 def load(path: Path, hdu: int | str | None = None) -> CCDData:
     """Read an image from ``path`` (plain, ``.gz``, ``.bz2`` or fpack ``.fz``)."""
-    try:
-        hdul = fits.open(path, memmap=False)
-    except OSError as exc:
-        raise _not_fits(path, exc) from exc
-    with hdul:
+    with opened(path, whole=True, memmap=False) as hdul:
         index = _image_hdu_index(hdul, hdu)
         image = hdul[index]
         # Keep the file's pixel type, in the machine's byte order (FITS stores big-endian).
@@ -336,18 +382,22 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
         header = image.header.copy()
         wcs = _wcs_from_header(header, hdul if _lookup_keywords(header) else None)
         mask = None
-        if MASK_EXTENSION in hdul:
-            mask = read_pixels(path, hdul[MASK_EXTENSION]).astype(bool)
+        if (mask_hdu := _named(hdul, MASK_EXTENSION)) is not None:
+            mask = read_pixels(path, mask_hdu).astype(bool)
         uncertainty = None
-        if UNCERTAINTY_EXTENSION in hdul:
-            unc_hdu = hdul[UNCERTAINTY_EXTENSION]
+        if (unc_hdu := _named(hdul, UNCERTAINTY_EXTENSION)) is not None:
             kind = _UNCERTAINTY_TYPES.get(unc_hdu.header.get("UTYPE", ""), StdDevUncertainty)
             uncertainty = kind(read_pixels(path, unc_hdu))
-    for keyword in _STORAGE_KEYWORDS:
-        header.remove(keyword, ignore_missing=True)
-    unit = _unit_from_header(header)
-    logger.debug("loaded %s (HDU %d, dtype %s, unit %s)", path, index, data.dtype, unit)
-    return CCDData(data, unit=unit, meta=header, wcs=wcs, mask=mask, uncertainty=uncertainty)
+        for keyword in _STORAGE_KEYWORDS:
+            header.remove(keyword, ignore_missing=True)
+        unit = _unit_from_header(header)
+        logger.debug("loaded %s (HDU %d, dtype %s, unit %s)", path, index, data.dtype, unit)
+        return CCDData(data, unit=unit, meta=header, wcs=wcs, mask=mask, uncertainty=uncertainty)
+
+
+def _named(hdul: fits.HDUList, name: str) -> Any:
+    """Return the first HDU called ``name``, or ``None``."""
+    return next((item for item in hdus(hdul) if item.name == name), None)
 
 
 def _unit_from_header(header: fits.Header) -> u.UnitBase:

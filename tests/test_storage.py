@@ -2,6 +2,7 @@
 
 import bz2
 import gzip
+import itertools
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -14,10 +15,23 @@ from astropy.nddata import CCDData, InverseVariance, StdDevUncertainty, Variance
 from astropy.table import QTable
 from astropy.wcs import WCS
 
-from myraflib import _storage
+from myraflib import _readers, _storage
 from myraflib.errors import FileFormatError, OverwriteError
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray
+
+
+@pytest.fixture(autouse=True)
+def _no_endless_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a test fail where astropy would read a file again and again, as it does with some damaged ones."""
+    count, read = itertools.count(), fits.HDUList._read_next_hdu
+
+    def limited(self: fits.HDUList) -> Any:
+        if next(count) > 2000:
+            pytest.fail("astropy reads the file again and again")  # no error that anything else catches
+        return read(self)
+
+    monkeypatch.setattr(fits.HDUList, "_read_next_hdu", limited)
 
 
 def test_load_keeps_type_unit_and_header(small_file: Path) -> None:
@@ -135,6 +149,65 @@ def test_a_cut_off_or_damaged_fpack_file_says_so(tmp_path: Path, kind: str) -> N
     path.write_bytes(raw[:-9000] + bytes(range(100)) + raw[-8900:])  # complete, but not what was written
     with pytest.raises(FileFormatError, match=rf"{path.name}: cannot be read as FITS \(.+\)"):
         _storage.load(path)
+
+
+@pytest.mark.parametrize("pack", [gzip.compress, bz2.compress])
+def test_a_damaged_compressed_file_is_never_read_wrong(tmp_path: Path, pack: Any) -> None:
+    path = tmp_path / "x.fits.gz"  # astropy looks at the content, not at the name
+    whole = pack(_write(tmp_path / "x.fits", fits.ImageHDU(np.zeros((100, 100), np.uint8), name="MASK")))
+    named = 0
+    for place in range(30, len(whole) - 10, len(whole) // 50):
+        path.write_bytes(whole[:place] + bytes([whole[place] ^ 16]) + whole[place + 1:])
+        try:
+            assert np.array_equal(_storage.load(path).data, np.arange(10000).reshape(100, 100))
+        except FileFormatError as exc:
+            named += str(exc).startswith(f"{path}: ")
+    assert named > 40  # a few bytes have bits that nothing uses
+
+
+def test_a_wrong_checksum_is_noticed(tmp_path: Path) -> None:
+    path = tmp_path / "x.fits.gz"
+    whole = gzip.compress(_write(tmp_path / "x.fits"))
+    path.write_bytes(whole + b"other data after the end")
+    assert _storage.load(path).data[99, 99] == 9999
+    path.write_bytes(whole[:-8] + bytes([whole[-8] ^ 1]) + whole[-7:])  # the checksum itself
+    damaged = path.read_bytes()
+    with pytest.raises(FileFormatError) as caught:
+        _storage.load(path)
+    assert str(caught.value).startswith(f"{path}: cannot be read as FITS (CRC check failed")
+    with pytest.raises(FileFormatError, match="CRC check failed"):  # an edit would write a right checksum
+        Fits.from_path(path).hedit("OBJECT", "M 51")
+    assert path.read_bytes() == damaged
+
+
+@pytest.mark.parametrize("number", [0, 1])
+def test_reading_ends_at_a_header_that_is_not_valid(tmp_path: Path, number: int) -> None:
+    path, plain = tmp_path / "x.fits.gz", tmp_path / "x.fits"
+    raw = _write(plain, fits.ImageHDU(np.zeros((9, 9), np.uint8)))
+    place = 23040 * number  # the first card: astropy cannot say then what kind of HDU it is
+    raw = raw[:place] + (raw[place:place + 10] + b"T p").ljust(80) + raw[place + 80:]
+    path.write_bytes(gzip.compress(raw))
+    plain.write_bytes(raw)
+    for file in (path, plain):
+        with pytest.raises(FileFormatError) as caught:
+            _storage.load(file)
+        assert str(caught.value) == f"{file}: cannot be read as FITS (HDU {number} has no valid header)"
+        if number == 0:
+            for first in (_storage.read_header, _storage.stored_shape, _readers.cubes, _readers.cube_info):
+                with pytest.raises(FileFormatError, match="HDU 0 has no valid header"):
+                    first(file)
+
+
+def test_errors_of_the_content_name_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "x.fits"
+    _write(path, fits.ImageHDU(np.zeros((9, 9), np.uint8), name="MASK"))
+    for read in (_storage.load, _storage.read_header, _storage.stored_shape):
+        for hdu in (7, "NOPE"):
+            with pytest.raises(FileFormatError) as caught:
+                read(path, hdu)
+            assert str(caught.value) == f"{path}: HDU {hdu!r} not found"
+    with pytest.raises(FileFormatError, match=rf"{path.name}: cannot be read as FITS \(.*mask"):
+        _storage.load(path)  # the mask has another size than the image
 
 
 def test_a_file_is_read_when_no_pixel_is_missing(tmp_path: Path) -> None:
