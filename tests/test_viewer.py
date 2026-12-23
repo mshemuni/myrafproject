@@ -597,6 +597,13 @@ def test_the_reason_why_a_file_cannot_be_read(qtbot: Any, tmp_path: Path, make: 
         assert "Import pictures, video or cube" in {tool.name for group in tools.GROUPS.values() for tool in group}
 
 
+def test_the_image_areas_refuse_files(qtbot: Any, frames: list[Path]) -> None:
+    """As the rest of the window does. ginga would take them, and nothing would come of it."""
+    shown = _viewer(qtbot, frames[:1])
+    for view in (shown.canvas, shown.panner, shown.magnifier, shown.colorbar):
+        assert not view.get_widget().acceptDrops()
+
+
 def test_playing_and_limits_at_an_unreadable_image(qtbot: Any, frames: list[Path]) -> None:
     frames[2].write_bytes(b"not an image")
     shown = _viewer(qtbot, frames)
