@@ -586,7 +586,7 @@ class Ui_Viewer(object):
 #if QT_CONFIG(tooltip)
         self.invert.setToolTip(QCoreApplication.translate("Viewer", u"Invert the colour map", None))
 #endif // QT_CONFIG(tooltip)
-        self.analysisNote.setText(QCoreApplication.translate("Viewer", u"Analysis comes with photometry.", None))
+        self.analysisNote.setText(QCoreApplication.translate("Viewer", u"Not available yet.", None))
         self.swap.setText(QCoreApplication.translate("Viewer", u"swap", None))
 #if QT_CONFIG(tooltip)
         self.swap.setToolTip(QCoreApplication.translate("Viewer", u"Exchange A and B", None))

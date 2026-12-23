@@ -364,7 +364,7 @@ class Viewer(QtWidgets.QWidget):
         for note in (ui.analysisNote, ui.scaleSeparator):
             style.set_role(note, "dim")
         ui.groupAnalysis.setEnabled(False)  # nothing there yet
-        ui.groupAnalysis.setToolTip("Comes with photometry")
+        ui.groupAnalysis.setToolTip("Not available yet")
         style.set_role(ui.pickBar, "banner")
         ui.pickBar.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground)
         self._show_picking()

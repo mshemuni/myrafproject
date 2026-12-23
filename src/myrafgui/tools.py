@@ -16,6 +16,7 @@ from myrafgui.forms.calibration import CCDProcForm, CombineForm, CosmicCleanForm
 from myrafgui.forms.detection import DetectionForm
 from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
 from myrafgui.forms.header import HeaderCalculatorForm, HeaderForm, HselectForm
+from myrafgui.forms.photometry import PhotometryForm
 from myrafgui.forms.statistics import StatisticsForm
 
 if TYPE_CHECKING:
@@ -57,7 +58,8 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
              lambda window: window.open_once(StatisticsForm, "Statistics", 580, 480)),
         Tool("Detection", "Background and star finding (extract, daofind)",
              lambda window: window.open_once(DetectionForm, "Detection", 440, 470)),
-        Tool("Photometry", "Aperture photometry (phot), with star tracking"),
+        Tool("Photometry", "Aperture photometry (phot), with star tracking",
+             lambda window: window.open_once(PhotometryForm, "Photometry", 500, 560)),
         Tool("WCS", "Convert between pixels and sky coordinates"),
         Tool("Astrometry", "Plate solving with astrometry.net"),
     ),

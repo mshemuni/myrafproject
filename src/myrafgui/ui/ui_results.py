@@ -65,6 +65,11 @@ class Ui_Results(object):
 
         self.buttonLayout.addWidget(self.showButton)
 
+        self.photometryButton = QPushButton(Results)
+        self.photometryButton.setObjectName(u"photometryButton")
+
+        self.buttonLayout.addWidget(self.photometryButton)
+
         self.copyButton = QPushButton(Results)
         self.copyButton.setObjectName(u"copyButton")
 
@@ -93,6 +98,7 @@ class Ui_Results(object):
         self.filter.setPlaceholderText(QCoreApplication.translate("Results", u"Filter: words, or a condition such as mean > 100", None))
         self.marksButton.setText(QCoreApplication.translate("Results", u"Marks", None))
         self.showButton.setText(QCoreApplication.translate("Results", u"Show", None))
+        self.photometryButton.setText(QCoreApplication.translate("Results", u"Use in Photometry", None))
         self.copyButton.setText(QCoreApplication.translate("Results", u"Copy", None))
         self.exportButton.setText(QCoreApplication.translate("Results", u"Export\u2026", None))
         self.plotButton.setText(QCoreApplication.translate("Results", u"Plot\u2026", None))

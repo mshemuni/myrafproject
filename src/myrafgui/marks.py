@@ -23,11 +23,14 @@ from myraflib.utils import POSITION_COLUMNS
 COLOURS = ("deepskyblue", "magenta", "yellow", "tomato")  # one for each table with marks, then again
 
 
-def position_columns(names: Sequence[str]) -> tuple[str, str] | None:
-    """Return the columns with pixel positions, or ``None`` for a table without them or without images."""
-    if "image" not in names:
-        return None
-    return next((pair for pair in POSITION_COLUMNS if pair[0] in names and pair[1] in names), None)
+IMAGE_COLUMNS = ("image", "file")  # which image a row is of: photometry's tables call it file
+
+
+def position_columns(names: Sequence[str]) -> tuple[str, str, str] | None:
+    """Return the columns with the image and the pixel position, or ``None`` for a table without them."""
+    image = next((name for name in IMAGE_COLUMNS if name in names), None)
+    pair = next((pair for pair in POSITION_COLUMNS if pair[0] in names and pair[1] in names), None)
+    return None if image is None or pair is None else (image, *pair)
 
 
 class TableMarks(QtCore.QObject):
@@ -74,8 +77,10 @@ class TableMarks(QtCore.QObject):
     def draw(self, path: Path, view: Any, context: Any) -> None:
         """Draw the marks of the image ``path`` on ``view``."""
         rows = self.on(path)
-        draw_marks(view, context, self.points[rows], [self.names[row] for row in rows.tolist()],
-                   set(np.flatnonzero(self.selected[rows]).tolist()), self.colour)
+        # a star has a row for each aperture: one mark, highlighted when any of them is selected
+        points, first, mark = np.unique(self.points[rows], axis=0, return_index=True, return_inverse=True)
+        draw_marks(view, context, points, [self.names[row] for row in rows[first].tolist()],
+                   set(mark[self.selected[rows]].tolist()), self.colour)
 
 
 class Layers(QtCore.QObject):
