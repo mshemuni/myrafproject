@@ -249,7 +249,7 @@ class Ui_Viewer(object):
         self.loop.setObjectName(u"loop")
         self.loop.setChecked(True)
 
-        self.framePageLayout.addWidget(self.loop)
+        self.framePageLayout.addWidget(self.loop, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.buttons.addWidget(self.framePage)
         self.zoomPage = QWidget()
@@ -316,62 +316,85 @@ class Ui_Viewer(object):
         self.buttons.addWidget(self.zoomPage)
         self.scalePage = QWidget()
         self.scalePage.setObjectName(u"scalePage")
-        self.scalePageLayout = QHBoxLayout(self.scalePage)
+        self.scalePageLayout = QVBoxLayout(self.scalePage)
         self.scalePageLayout.setObjectName(u"scalePageLayout")
         self.scalePageLayout.setContentsMargins(0, 0, 0, 0)
+        self.scaleRow = QHBoxLayout()
+        self.scaleRow.setObjectName(u"scaleRow")
         self.scaleButtons = QHBoxLayout()
         self.scaleButtons.setObjectName(u"scaleButtons")
         self.scaleButtons.setContentsMargins(0, 0, 0, 0)
 
-        self.scalePageLayout.addLayout(self.scaleButtons)
+        self.scaleRow.addLayout(self.scaleButtons)
 
-        self.scaleSeparator = QLabel(self.scalePage)
-        self.scaleSeparator.setObjectName(u"scaleSeparator")
+        self.scaleSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
-        self.scalePageLayout.addWidget(self.scaleSeparator)
+        self.scaleRow.addItem(self.scaleSpacer)
 
+
+        self.scalePageLayout.addLayout(self.scaleRow)
+
+        self.limitRow = QHBoxLayout()
+        self.limitRow.setObjectName(u"limitRow")
         self.limitButtons = QHBoxLayout()
         self.limitButtons.setObjectName(u"limitButtons")
         self.limitButtons.setContentsMargins(0, 0, 0, 0)
 
-        self.scalePageLayout.addLayout(self.limitButtons)
+        self.limitRow.addLayout(self.limitButtons)
 
         self.perFrame = QCheckBox(self.scalePage)
         self.perFrame.setObjectName(u"perFrame")
         self.perFrame.setChecked(False)
 
-        self.scalePageLayout.addWidget(self.perFrame)
+        self.limitRow.addWidget(self.perFrame, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.scaleSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.limitSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
-        self.scalePageLayout.addItem(self.scaleSpacer)
+        self.limitRow.addItem(self.limitSpacer)
+
+
+        self.scalePageLayout.addLayout(self.limitRow)
 
         self.buttons.addWidget(self.scalePage)
         self.colorPage = QWidget()
         self.colorPage.setObjectName(u"colorPage")
-        self.colorPageLayout = QHBoxLayout(self.colorPage)
+        self.colorPageLayout = QVBoxLayout(self.colorPage)
         self.colorPageLayout.setObjectName(u"colorPageLayout")
         self.colorPageLayout.setContentsMargins(0, 0, 0, 0)
+        self.colorRow = QHBoxLayout()
+        self.colorRow.setObjectName(u"colorRow")
         self.colorButtons = QHBoxLayout()
         self.colorButtons.setObjectName(u"colorButtons")
         self.colorButtons.setContentsMargins(0, 0, 0, 0)
 
-        self.colorPageLayout.addLayout(self.colorButtons)
+        self.colorRow.addLayout(self.colorButtons)
 
+        self.colorSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.colorRow.addItem(self.colorSpacer)
+
+
+        self.colorPageLayout.addLayout(self.colorRow)
+
+        self.mapRow = QHBoxLayout()
+        self.mapRow.setObjectName(u"mapRow")
         self.colorMap = QComboBox(self.colorPage)
         self.colorMap.setObjectName(u"colorMap")
 
-        self.colorPageLayout.addWidget(self.colorMap)
+        self.mapRow.addWidget(self.colorMap)
 
         self.invert = QCheckBox(self.colorPage)
         self.invert.setObjectName(u"invert")
         self.invert.setChecked(False)
 
-        self.colorPageLayout.addWidget(self.invert)
+        self.mapRow.addWidget(self.invert, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.colorSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.mapSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
-        self.colorPageLayout.addItem(self.colorSpacer)
+        self.mapRow.addItem(self.mapSpacer)
+
+
+        self.colorPageLayout.addLayout(self.mapRow)
 
         self.buttons.addWidget(self.colorPage)
         self.regionPage = QWidget()
@@ -574,7 +597,6 @@ class Ui_Viewer(object):
 #if QT_CONFIG(tooltip)
         self.reset.setToolTip(QCoreApplication.translate("Viewer", u"Reset zoom, rotation, flips and contrast", None))
 #endif // QT_CONFIG(tooltip)
-        self.scaleSeparator.setText(QCoreApplication.translate("Viewer", u"\u2502", None))
         self.perFrame.setText(QCoreApplication.translate("Viewer", u"per frame", None))
 #if QT_CONFIG(tooltip)
         self.perFrame.setToolTip(QCoreApplication.translate("Viewer", u"Compute the limits on each frame; off: every frame uses the same limits", None))
