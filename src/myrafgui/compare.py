@@ -25,6 +25,7 @@ from PySide6 import QtCore, QtWidgets
 
 from myrafgui import style
 from myrafgui.canvas import CanvasView, format_number
+from myrafgui.room import LINES, Line
 from myrafgui.viewer import Frame, Viewer, ginga_image, pixel_value, unreadable
 from myrafgui.widgets import ElidedLabel
 from myraflib.fits import Fits
@@ -39,6 +40,9 @@ COMPARE_GROUP = 6  # the compare buttons' place in Viewer.groups
 class CompareViewer(Viewer):
     """Two linked images, A and B; see the module's description."""
 
+    lines = {**LINES, "value": Line("A 1234.57  B 1234.57  A − B -0.00123457", 1, 0, across=True),
+             "image": LINES["image"]._replace(row=2), "wcs": Line("A  " + LINES["wcs"].longest, 3, 0),
+             "view": LINES["view"]._replace(row=4)}
     second_frame: Frame | None = None  # a default here: the viewer shows and fits A before there is a B
     second_problem = ""  # why there is none
 
@@ -176,6 +180,8 @@ class CompareViewer(Viewer):
         column = self.captions[2].parentWidget()
         if column is not None:
             column.setVisible(on)
+        self.room.images = 3 if on else 2
+        self.room.changed()
 
     # ----- limits and view ----------------------------------------------------
 

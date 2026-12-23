@@ -73,6 +73,10 @@ QToolButton[linked="middle"] {{ border-radius: 0; }}
 QToolButton[linked="last"]   {{ border-top-left-radius: 0; border-bottom-left-radius: 0; }}
 
 QToolButton[role="switcher"] {{ background: transparent; font-weight: bold; padding: 6px 14px; }}
+QToolButton[narrow="1"] {{ padding: 5px; }}
+QToolButton[narrow="2"] {{ padding: 5px 3px; }}
+QToolButton[role="switcher"][narrow="1"] {{ padding: 6px 7px; }}
+QToolButton[role="switcher"][narrow="2"] {{ padding: 6px 3px; }}
 QToolButton[role="switcher"]:hover {{ background: {hover}; }}
 QToolButton[role="switcher"]:checked {{ background: {checked}; }}
 

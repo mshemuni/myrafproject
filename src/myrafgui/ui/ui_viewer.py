@@ -16,9 +16,9 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
-    QGridLayout, QHBoxLayout, QLabel, QSizePolicy,
-    QSlider, QSpacerItem, QSpinBox, QStackedWidget,
-    QToolButton, QVBoxLayout, QWidget)
+    QGridLayout, QHBoxLayout, QLabel, QLayout,
+    QSizePolicy, QSlider, QSpacerItem, QSpinBox,
+    QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from myrafgui.widgets import ElidedLabel
 
@@ -29,15 +29,19 @@ class Ui_Viewer(object):
         Viewer.resize(820, 720)
         self.layout = QVBoxLayout(Viewer)
         self.layout.setObjectName(u"layout")
-        self.info = QGridLayout()
+        self.layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        self.infoHost = QWidget(Viewer)
+        self.infoHost.setObjectName(u"infoHost")
+        self.info = QGridLayout(self.infoHost)
         self.info.setObjectName(u"info")
         self.info.setVerticalSpacing(2)
-        self.fileValueLabel = QLabel(Viewer)
+        self.info.setContentsMargins(0, 0, 0, 0)
+        self.fileValueLabel = QLabel(self.infoHost)
         self.fileValueLabel.setObjectName(u"fileValueLabel")
 
         self.info.addWidget(self.fileValueLabel, 0, 0, 1, 1)
 
-        self.fileValue = ElidedLabel(Viewer)
+        self.fileValue = ElidedLabel(self.infoHost)
         self.fileValue.setObjectName(u"fileValue")
         sizePolicy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         sizePolicy.setHorizontalStretch(0)
@@ -48,73 +52,73 @@ class Ui_Viewer(object):
 
         self.info.addWidget(self.fileValue, 0, 1, 1, 3)
 
-        self.objectValueLabel = QLabel(Viewer)
+        self.objectValueLabel = QLabel(self.infoHost)
         self.objectValueLabel.setObjectName(u"objectValueLabel")
 
         self.info.addWidget(self.objectValueLabel, 1, 0, 1, 1)
 
-        self.objectValue = ElidedLabel(Viewer)
+        self.objectValue = ElidedLabel(self.infoHost)
         self.objectValue.setObjectName(u"objectValue")
         self.objectValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.info.addWidget(self.objectValue, 1, 1, 1, 1)
 
-        self.valueValueLabel = QLabel(Viewer)
+        self.valueValueLabel = QLabel(self.infoHost)
         self.valueValueLabel.setObjectName(u"valueValueLabel")
 
         self.info.addWidget(self.valueValueLabel, 2, 0, 1, 1)
 
-        self.valueValue = QLabel(Viewer)
+        self.valueValue = QLabel(self.infoHost)
         self.valueValue.setObjectName(u"valueValue")
         self.valueValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.info.addWidget(self.valueValue, 2, 1, 1, 1)
 
-        self.wcsValueLabel = QLabel(Viewer)
+        self.wcsValueLabel = QLabel(self.infoHost)
         self.wcsValueLabel.setObjectName(u"wcsValueLabel")
 
         self.info.addWidget(self.wcsValueLabel, 3, 0, 1, 1)
 
-        self.wcsValue = QLabel(Viewer)
+        self.wcsValue = QLabel(self.infoHost)
         self.wcsValue.setObjectName(u"wcsValue")
         self.wcsValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.info.addWidget(self.wcsValue, 3, 1, 1, 1)
 
-        self.imageValueLabel = QLabel(Viewer)
+        self.imageValueLabel = QLabel(self.infoHost)
         self.imageValueLabel.setObjectName(u"imageValueLabel")
 
         self.info.addWidget(self.imageValueLabel, 4, 0, 1, 1)
 
-        self.imageValue = QLabel(Viewer)
+        self.imageValue = QLabel(self.infoHost)
         self.imageValue.setObjectName(u"imageValue")
         self.imageValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.info.addWidget(self.imageValue, 4, 1, 1, 1)
 
-        self.viewValueLabel = QLabel(Viewer)
+        self.viewValueLabel = QLabel(self.infoHost)
         self.viewValueLabel.setObjectName(u"viewValueLabel")
 
         self.info.addWidget(self.viewValueLabel, 5, 0, 1, 1)
 
-        self.viewValue = QLabel(Viewer)
+        self.viewValue = QLabel(self.infoHost)
         self.viewValue.setObjectName(u"viewValue")
         self.viewValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.info.addWidget(self.viewValue, 5, 1, 1, 1)
 
-        self.frameValueLabel = QLabel(Viewer)
+        self.frameValueLabel = QLabel(self.infoHost)
         self.frameValueLabel.setObjectName(u"frameValueLabel")
 
         self.info.addWidget(self.frameValueLabel, 6, 0, 1, 1)
 
-        self.frameValue = QLabel(Viewer)
+        self.frameValue = QLabel(self.infoHost)
         self.frameValue.setObjectName(u"frameValue")
         self.frameValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.info.addWidget(self.frameValue, 6, 1, 1, 1)
 
-        self.pannerHost = QFrame(Viewer)
+        self.pannerHost = QFrame(self.infoHost)
         self.pannerHost.setObjectName(u"pannerHost")
         self.pannerHost.setMinimumSize(QSize(146, 146))
         self.pannerHost.setMaximumSize(QSize(146, 146))
@@ -125,7 +129,7 @@ class Ui_Viewer(object):
 
         self.info.addWidget(self.pannerHost, 1, 2, 6, 1, Qt.AlignmentFlag.AlignTop)
 
-        self.magnifierHost = QFrame(Viewer)
+        self.magnifierHost = QFrame(self.infoHost)
         self.magnifierHost.setObjectName(u"magnifierHost")
         self.magnifierHost.setMinimumSize(QSize(146, 146))
         self.magnifierHost.setMaximumSize(QSize(146, 146))
@@ -138,48 +142,53 @@ class Ui_Viewer(object):
 
         self.info.setColumnStretch(1, 1)
 
-        self.layout.addLayout(self.info)
+        self.layout.addWidget(self.infoHost)
 
+        self.buttonsHost = QWidget(Viewer)
+        self.buttonsHost.setObjectName(u"buttonsHost")
+        self.buttonsHostLayout = QVBoxLayout(self.buttonsHost)
+        self.buttonsHostLayout.setObjectName(u"buttonsHostLayout")
+        self.buttonsHostLayout.setContentsMargins(0, 0, 0, 0)
         self.groupLayout = QHBoxLayout()
         self.groupLayout.setObjectName(u"groupLayout")
         self.groupLayout.setContentsMargins(0, 0, 0, 0)
-        self.groupCompare = QToolButton(Viewer)
+        self.groupCompare = QToolButton(self.buttonsHost)
         self.groupCompare.setObjectName(u"groupCompare")
         self.groupCompare.setCheckable(True)
 
         self.groupLayout.addWidget(self.groupCompare)
 
-        self.groupFrame = QToolButton(Viewer)
+        self.groupFrame = QToolButton(self.buttonsHost)
         self.groupFrame.setObjectName(u"groupFrame")
         self.groupFrame.setCheckable(True)
 
         self.groupLayout.addWidget(self.groupFrame)
 
-        self.groupZoom = QToolButton(Viewer)
+        self.groupZoom = QToolButton(self.buttonsHost)
         self.groupZoom.setObjectName(u"groupZoom")
         self.groupZoom.setCheckable(True)
 
         self.groupLayout.addWidget(self.groupZoom)
 
-        self.groupScale = QToolButton(Viewer)
+        self.groupScale = QToolButton(self.buttonsHost)
         self.groupScale.setObjectName(u"groupScale")
         self.groupScale.setCheckable(True)
 
         self.groupLayout.addWidget(self.groupScale)
 
-        self.groupColor = QToolButton(Viewer)
+        self.groupColor = QToolButton(self.buttonsHost)
         self.groupColor.setObjectName(u"groupColor")
         self.groupColor.setCheckable(True)
 
         self.groupLayout.addWidget(self.groupColor)
 
-        self.groupRegion = QToolButton(Viewer)
+        self.groupRegion = QToolButton(self.buttonsHost)
         self.groupRegion.setObjectName(u"groupRegion")
         self.groupRegion.setCheckable(True)
 
         self.groupLayout.addWidget(self.groupRegion)
 
-        self.groupAnalysis = QToolButton(Viewer)
+        self.groupAnalysis = QToolButton(self.buttonsHost)
         self.groupAnalysis.setObjectName(u"groupAnalysis")
         self.groupAnalysis.setCheckable(True)
 
@@ -190,15 +199,17 @@ class Ui_Viewer(object):
         self.groupLayout.addItem(self.groupSpacer)
 
 
-        self.layout.addLayout(self.groupLayout)
+        self.buttonsHostLayout.addLayout(self.groupLayout)
 
-        self.buttons = QStackedWidget(Viewer)
+        self.buttons = QStackedWidget(self.buttonsHost)
         self.buttons.setObjectName(u"buttons")
         self.framePage = QWidget()
         self.framePage.setObjectName(u"framePage")
-        self.framePageLayout = QHBoxLayout(self.framePage)
+        self.framePageLayout = QVBoxLayout(self.framePage)
         self.framePageLayout.setObjectName(u"framePageLayout")
         self.framePageLayout.setContentsMargins(0, 0, 0, 0)
+        self.frameRow = QHBoxLayout()
+        self.frameRow.setObjectName(u"frameRow")
         self.frameNav = QHBoxLayout()
         self.frameNav.setObjectName(u"frameNav")
         self.frameNav.setContentsMargins(0, 0, 0, 0)
@@ -223,43 +234,56 @@ class Ui_Viewer(object):
         self.frameNav.addWidget(self.last)
 
 
-        self.framePageLayout.addLayout(self.frameNav)
+        self.frameRow.addLayout(self.frameNav)
 
         self.play = QToolButton(self.framePage)
         self.play.setObjectName(u"play")
         self.play.setCheckable(True)
 
-        self.framePageLayout.addWidget(self.play)
+        self.frameRow.addWidget(self.play)
 
         self.blink = QToolButton(self.framePage)
         self.blink.setObjectName(u"blink")
         self.blink.setCheckable(True)
 
-        self.framePageLayout.addWidget(self.blink)
+        self.frameRow.addWidget(self.blink)
 
         self.frame = QSlider(self.framePage)
         self.frame.setObjectName(u"frame")
         self.frame.setOrientation(Qt.Orientation.Horizontal)
 
-        self.framePageLayout.addWidget(self.frame)
+        self.frameRow.addWidget(self.frame)
 
         self.frameLabel = QLabel(self.framePage)
         self.frameLabel.setObjectName(u"frameLabel")
 
-        self.framePageLayout.addWidget(self.frameLabel)
+        self.frameRow.addWidget(self.frameLabel)
 
         self.fps = QSpinBox(self.framePage)
         self.fps.setObjectName(u"fps")
         self.fps.setMinimum(1)
         self.fps.setMaximum(60)
 
-        self.framePageLayout.addWidget(self.fps)
+        self.frameRow.addWidget(self.fps)
 
         self.loop = QCheckBox(self.framePage)
         self.loop.setObjectName(u"loop")
         self.loop.setChecked(True)
 
-        self.framePageLayout.addWidget(self.loop, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.frameRow.addWidget(self.loop, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.frameSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.frameRow.addItem(self.frameSpacer)
+
+        self.frameRow.setStretch(3, 1)
+
+        self.framePageLayout.addLayout(self.frameRow)
+
+        self.sliderRow = QHBoxLayout()
+        self.sliderRow.setObjectName(u"sliderRow")
+
+        self.framePageLayout.addLayout(self.sliderRow)
 
         self.buttons.addWidget(self.framePage)
         self.zoomPage = QWidget()
@@ -411,17 +435,36 @@ class Ui_Viewer(object):
         self.buttons.addWidget(self.colorPage)
         self.regionPage = QWidget()
         self.regionPage.setObjectName(u"regionPage")
-        self.regionPageLayout = QHBoxLayout(self.regionPage)
+        self.regionPageLayout = QVBoxLayout(self.regionPage)
         self.regionPageLayout.setObjectName(u"regionPageLayout")
         self.regionPageLayout.setContentsMargins(0, 0, 0, 0)
+        self.regionRow = QHBoxLayout()
+        self.regionRow.setObjectName(u"regionRow")
         self.regionButtons = QHBoxLayout()
         self.regionButtons.setObjectName(u"regionButtons")
 
-        self.regionPageLayout.addLayout(self.regionButtons)
+        self.regionRow.addLayout(self.regionButtons)
 
         self.regionSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
-        self.regionPageLayout.addItem(self.regionSpacer)
+        self.regionRow.addItem(self.regionSpacer)
+
+
+        self.regionPageLayout.addLayout(self.regionRow)
+
+        self.moreRegionRow = QHBoxLayout()
+        self.moreRegionRow.setObjectName(u"moreRegionRow")
+        self.moreRegionButtons = QHBoxLayout()
+        self.moreRegionButtons.setObjectName(u"moreRegionButtons")
+
+        self.moreRegionRow.addLayout(self.moreRegionButtons)
+
+        self.moreRegionSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.moreRegionRow.addItem(self.moreRegionSpacer)
+
+
+        self.regionPageLayout.addLayout(self.moreRegionRow)
 
         self.buttons.addWidget(self.regionPage)
         self.analysisPage = QWidget()
@@ -457,7 +500,10 @@ class Ui_Viewer(object):
 
         self.buttons.addWidget(self.comparePage)
 
-        self.layout.addWidget(self.buttons)
+        self.buttonsHostLayout.addWidget(self.buttons)
+
+
+        self.layout.addWidget(self.buttonsHost)
 
         self.pickBar = QWidget(Viewer)
         self.pickBar.setObjectName(u"pickBar")
