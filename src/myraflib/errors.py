@@ -49,6 +49,10 @@ class SolveError(MYRafError, RuntimeError):
     """astrometry.net could not solve the image (or timed out)."""
 
 
+class SimbadError(MYRafError, RuntimeError):
+    """Simbad did not answer, or refused the query."""
+
+
 class ApiKeyError(MYRafError, ValueError):
     """No astrometry.net API key was given or set."""
 

@@ -570,6 +570,7 @@ def test_closing_stops_a_running_job(qtbot: Any) -> None:
 def test_toaster(window: MainWindow, qtbot: Any) -> None:
     toast = window.show_message("hello", error=True)
     assert toast.isVisible() and toast.label.text() == "hello"
+    assert toast.property("role") == "error" and window.show_message("done").property("role") is None
     window.resize(window.width() + 50, window.height())
     qtbot.mouseClick(toast, QtCore.Qt.MouseButton.LeftButton)
     assert not toast.isVisible()

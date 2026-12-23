@@ -12,12 +12,14 @@ from typing import TYPE_CHECKING
 
 from myrafgui.forms.align import AlignForm
 from myrafgui.forms.arithmetic import ArithmeticForm
+from myrafgui.forms.astrometry import AstrometryForm
 from myrafgui.forms.calibration import CCDProcForm, CombineForm, CosmicCleanForm
 from myrafgui.forms.detection import DetectionForm
 from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
 from myrafgui.forms.header import HeaderCalculatorForm, HeaderForm, HselectForm
 from myrafgui.forms.photometry import PhotometryForm
 from myrafgui.forms.statistics import StatisticsForm
+from myrafgui.forms.wcs import WcsForm
 
 if TYPE_CHECKING:
     from myrafgui.main_window import MainWindow
@@ -60,8 +62,10 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
              lambda window: window.open_once(DetectionForm, "Detection", 440, 470)),
         Tool("Photometry", "Aperture photometry (phot), with star tracking",
              lambda window: window.open_once(PhotometryForm, "Photometry", 500, 560)),
-        Tool("WCS", "Convert between pixels and sky coordinates"),
-        Tool("Astrometry", "Plate solving with astrometry.net"),
+        Tool("WCS", "Convert between pixels and sky coordinates; objects in the images (Simbad)",
+             lambda window: window.open_once(WcsForm, "WCS", 500, 460)),
+        Tool("Astrometry", "Plate solving with astrometry.net",
+             lambda window: window.open_once(AstrometryForm, "Astrometry", 500, 330)),
     ),
     "Header": (
         Tool("Header", "Show headers and MYRaf's history",

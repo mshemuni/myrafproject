@@ -30,7 +30,7 @@ from astropy.table import QTable
 from astropy.wcs import WCS
 
 from myraflib import _detection, _storage, temp
-from myraflib.errors import CoordinateError, SolveError
+from myraflib.errors import CoordinateError, SimbadError, SolveError
 from myraflib.utils import Checker
 
 logger = logging.getLogger(__name__)
@@ -49,7 +49,7 @@ def parse_coords(skys: CoordInput | None = None, ra: CoordInput | None = None,
     """Return ``SkyCoord`` (ICRS) for ``skys`` or for ``ra`` and ``dec``.
 
     ``skys``: a ``SkyCoord`` (one or many), a list of them, or strings holding
-    both values (``"05:41:00 -02:27:00"``, ``"85.25 -2.45"``).
+    both values (``"05:41:00 -02:27:00"``, ``"05 41 00 -02 27 00"``, ``"85.25 -2.45"``).
     ``ra``/``dec``: numbers in degrees, or strings: plain numbers are degrees,
     sexagesimal RA is in hours (``"05:41:00"``, ``"5h41m"``), Dec in degrees.
     """
@@ -93,12 +93,12 @@ def _parse_skys(skys: CoordInput) -> SkyCoord:
         return SkyCoord([item.icrs for item in items]).ravel()
     if not all(isinstance(item, str) for item in items):
         raise CoordinateError("skys must be SkyCoord or strings like '05:41:00 -02:27:00'")
-    texts = [str(item).strip() for item in items]
-    sexagesimal = [not all(_is_number(part) for part in text.replace(",", " ").split()) for text in texts]
+    texts = [" ".join(str(item).replace(",", " ").split()) for item in items]
+    sexagesimal = [len(text.split()) == 6 or not all(map(_is_number, text.split())) for text in texts]
     if all(sexagesimal):
         return SkyCoord(texts, unit=(u.hourangle, u.deg), frame="icrs")
     if not any(sexagesimal):
-        pairs = [[float(part) for part in text.replace(",", " ").split()] for text in texts]
+        pairs = [[float(part) for part in text.split()] for text in texts]
         if any(len(pair) != 2 for pair in pairs):
             raise CoordinateError("each sky position needs an RA and a Dec")
         array = np.array(pairs)
@@ -106,15 +106,15 @@ def _parse_skys(skys: CoordInput) -> SkyCoord:
     raise CoordinateError("sky positions mix degrees and sexagesimal")
 
 
-def _celestial(ccd: CCDData) -> WCS:
-    """Return the image's celestial WCS (raises :class:`NotSolvedError` if there is none)."""
-    Checker.solved(ccd)
+def _celestial(ccd: CCDData, label: str = "") -> WCS:
+    """Return the celestial WCS of the image ``label`` (raises :class:`NotSolvedError` if there is none)."""
+    Checker.solved(ccd, f"image {label}".strip())
     return ccd.wcs
 
 
 def pixels_to_skys(ccd: CCDData, xs: npt.ArrayLike, ys: npt.ArrayLike, label: str = "") -> QTable:
     """Return a table of ``image, x, y, sky`` for 0-based pixel positions."""
-    wcs = _celestial(ccd)
+    wcs = _celestial(ccd, label)
     x_values = np.atleast_1d(np.asarray(xs, dtype=np.float64))
     y_values = np.atleast_1d(np.asarray(ys, dtype=np.float64))
     Checker.shape(x_values.shape, y_values.shape, "ys")
@@ -125,7 +125,7 @@ def pixels_to_skys(ccd: CCDData, xs: npt.ArrayLike, ys: npt.ArrayLike, label: st
 def skys_to_pixels(ccd: CCDData, skys: CoordInput | None = None, ra: CoordInput | None = None,
                    dec: CoordInput | None = None, label: str = "") -> QTable:
     """Return a table of ``image, x, y, sky`` (0-based pixels) for sky positions."""
-    wcs = _celestial(ccd)
+    wcs = _celestial(ccd, label)
     coords = parse_coords(skys, ra, dec)
     xs, ys = wcs.world_to_pixel(coords)
     return _position_table(label, np.atleast_1d(xs), np.atleast_1d(ys), coords)
@@ -145,17 +145,28 @@ def _position_table(label: str, xs: npt.NDArray[np.float64], ys: npt.NDArray[np.
 
 
 def map_to_sky(ccd: CCDData, label: str = "") -> QTable:
-    """Return the Simbad objects inside the image: ``image, name, x, y, sky``."""
-    from astroquery.simbad import Simbad
+    """Return the Simbad objects inside the image: ``image, name, x, y, sky``.
 
-    wcs = _celestial(ccd)
+    Raises :class:`SimbadError` when the server does not answer. astroquery's
+    configuration (``astroquery.simbad.conf.server``) says which one is asked.
+    """
+    from astroquery.simbad import Simbad
+    from pyvo.dal.exceptions import DALAccessError, DALServiceError
+
+    wcs = _celestial(ccd, label)
     height, width = ccd.shape
     corners = wcs.pixel_to_world(np.array([-0.5, -0.5, width - 0.5, width - 0.5]),
                                  np.array([-0.5, height - 0.5, height - 0.5, -0.5]))
     polygon = ", ".join(f"{c.icrs.ra.deg:.6f}, {c.icrs.dec.deg:.6f}" for c in corners)
     query = ("SELECT main_id, ra, dec FROM basic "
              f"WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), POLYGON('ICRS', {polygon}))")
-    result = Simbad.query_tap(query)
+    try:
+        result = Simbad.query_tap(query)
+    except (OSError, DALServiceError) as exc:  # their texts are long, and name neither Simbad nor what to do
+        logger.info("Simbad: %s", exc)
+        raise SimbadError(f"Simbad ({Simbad.server}) does not answer; check the network, or try again later") from exc
+    except DALAccessError as exc:
+        raise SimbadError(f"Simbad refused the query: {exc}") from exc
     names = [str(name) for name in result["main_id"]] if len(result) else []
     sky = SkyCoord(np.asarray(result["ra"], dtype=np.float64), np.asarray(result["dec"], dtype=np.float64),
                    unit=u.deg, frame="icrs") if len(result) else SkyCoord([], [], unit=u.deg, frame="icrs")

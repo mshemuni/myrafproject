@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Astrometry</class>
+ <widget class="QWidget" name="Astrometry">
+  <layout class="QVBoxLayout" name="astrometryOuterLayout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <layout class="QFormLayout" name="astrometryLayout">
+     <property name="leftMargin">
+      <number>0</number>
+     </property>
+     <property name="topMargin">
+      <number>0</number>
+     </property>
+     <property name="rightMargin">
+      <number>0</number>
+     </property>
+     <property name="bottomMargin">
+      <number>0</number>
+     </property>
+     <item row="0" column="0">
+      <widget class="QLabel" name="apiKeyLabel">
+       <property name="text">
+        <string>API key</string>
+       </property>
+       <property name="buddy">
+        <cstring>apiKey</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <layout class="QHBoxLayout" name="apiKeyLayout">
+       <item>
+        <widget class="QLineEdit" name="apiKey">
+         <property name="toolTip">
+          <string>Your astrometry.net API key</string>
+         </property>
+         <property name="echoMode">
+          <enum>QLineEdit::EchoMode::Password</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="showKey">
+         <property name="text">
+          <string>Show</string>
+         </property>
+         <property name="toolTip">
+          <string>Show the key while it is typed</string>
+         </property>
+         <property name="checkable">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+     <item row="1" column="1">
+      <layout class="QHBoxLayout" name="rememberLayout">
+       <item>
+        <widget class="QCheckBox" name="remember">
+         <property name="text">
+          <string>Remember the key</string>
+         </property>
+         <property name="toolTip">
+          <string>Keep it in MYRaf's settings file, as plain text; without this it is used until the form is closed</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="keyHelp">
+         <property name="text">
+          <string/>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+     <item row="2" column="0">
+      <widget class="QLabel" name="timeoutLabel">
+       <property name="text">
+        <string>Wait at most</string>
+       </property>
+       <property name="buddy">
+        <cstring>timeout</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="1">
+      <widget class="QSpinBox" name="timeout">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>Seconds to wait for astrometry.net, for each image</string>
+       </property>
+       <property name="keyboardTracking">
+        <bool>false</bool>
+       </property>
+       <property name="minimum">
+        <number>10</number>
+       </property>
+       <property name="maximum">
+        <number>3600</number>
+       </property>
+       <property name="value">
+        <number>120</number>
+       </property>
+       <property name="suffix">
+        <string> s</string>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="1">
+      <widget class="QCheckBox" name="uploadImage">
+       <property name="text">
+        <string>Send the image, not its stars</string>
+       </property>
+       <property name="toolTip">
+        <string>Slower. For images whose stars MYRaf does not find well</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="note">
+     <property name="text">
+      <string/>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
