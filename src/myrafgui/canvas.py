@@ -30,7 +30,7 @@ from ginga import ColorDist
 from ginga.AstroImage import AstroImage
 from ginga.canvas.CanvasObject import CanvasObjectBase
 from ginga.qtw import ImageViewQt
-from PySide6 import QtCore, QtGui
+from PySide6 import QtCore, QtGui, QtWidgets
 
 STEPS = 65536  # from the low limit to the high one: ginga's 256 are too few for a dark image in the scale log
 CURVE_PIXELS = 1_000_000  # about how many pixels of an image the scale histeq is made from
@@ -54,6 +54,13 @@ class _Widget(ImageViewQt.RenderWidgetZoom):
         painter.drawPixmap(QtCore.QRectF(0, 0, width / view.ratio, height / view.ratio), view.pixmap,
                            QtCore.QRectF(0, 0, width, height))
         painter.end()
+
+    def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:  # noqa: N802 (Qt's name)
+        """Leave the keys to the viewer: about 40 of ginga's change the image, and nothing in MYRaf names them."""
+        event.ignore()
+
+    def keyReleaseEvent(self, event: QtGui.QKeyEvent) -> None:  # noqa: N802 (Qt's name)
+        event.ignore()
 
     def event(self, event: QtCore.QEvent) -> bool:
         if event.type() == QtCore.QEvent.Type.DevicePixelRatioChange:  # the window is on another screen now
@@ -170,8 +177,29 @@ class CanvasView(ImageViewQt.CanvasView):
         x, y = self.get_data_xy(place.x() * self.ratio, place.y() * self.ratio)
         return float(x), float(y)
 
+    def zoom_at(self, scale: float, x: float, y: float) -> None:
+        """Show the image at the zoom ``scale``; its position ``(x, y)`` stays where it is in the window."""
+        with self.suppress_redraw:
+            before, middle = self.get_scale(), self.get_pan()
+            self.scale_to(scale, scale)
+            part = before / self.get_scale()  # the middle of the window comes nearer to the position by this
+            self.set_pan(x + (middle[0] - x) * part, y + (middle[1] - y) * part)
+
+    def slide(self, by: QtCore.QPointF | QtCore.QPoint) -> None:
+        """Move the image by this much of the widget."""
+        x, y = self.get_canvas_xy(*self.get_pan())
+        self.set_pan(*self.get_data_xy(x - by.x() * self.ratio, y - by.y() * self.ratio))
+
+    def motion_notify_event(self, widget: QtWidgets.QWidget, event: QtGui.QMouseEvent) -> bool:
+        """The mouse moved. ginga's own leaves out the moves while a redraw waits: what is dragged stays behind."""
+        self.last_win_x, self.last_win_y = self._get_pos(event)
+        kinds, pressed = QtCore.Qt.MouseButton, event.buttons()
+        code = sum(number for kind, number in ((kinds.LeftButton, 1), (kinds.MiddleButton, 2), (kinds.RightButton, 4))
+                   if pressed & kind)
+        return bool(self.make_ui_callback_viewer(self, "motion", code, *self.check_cursor_location()))
+
     def _get_pos(self, event: Any) -> tuple[float, float]:
-        """The place of the mouse for what ginga does itself: zoom, pan, contrast."""
+        """The place of the mouse for what ginga does itself: pan, contrast."""
         x, y = super()._get_pos(event)
         return x * self.ratio, y * self.ratio
 
