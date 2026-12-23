@@ -236,6 +236,42 @@ def test_an_image_that_cannot_be_read_leaves_the_view_empty(qtbot: Any, frames: 
     assert shown.ui.frameLabel.text() == "1 / 2" and _is_empty(shown)
 
 
+def test_value_and_wcs_belong_to_the_image_shown(qtbot: Any, tmp_path: Path) -> None:
+    """Also when another image comes while the mouse is held still."""
+    def lines() -> tuple[str, str]:
+        return shown.ui.valueValue.text(), shown.ui.wcsValue.text()
+
+    paths = [tmp_path / f"frame{hour}.fits" for hour in range(3)]
+    for hour, path in enumerate(paths):
+        header = fits.Header({"CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN", "CRPIX1": 6.0, "CRPIX2": 6.0,
+                              "CRVAL1": 15.0 * hour, "CRVAL2": 20.0, "CDELT1": -0.001, "CDELT2": 0.001})
+        fits.PrimaryHDU(np.full((20, 30), hour, dtype=np.float32), header).writeto(path)
+    shown = _viewer(qtbot, paths)
+    moved: list[tuple[str, str]] = []
+    changed: list[tuple[str, str]] = []
+    shown.cursor_moved.connect(lambda position, value: moved.append((position, value)))
+    shown.value_changed.connect(lambda position, value: changed.append((position, value)))
+    shown.step(1)
+    assert lines() == ("", "") and changed == []  # the mouse has not been here yet
+    shown._motion(shown.canvas, None, 5.0, 5.0)
+    assert lines() == ("1", "α 01:00:00.00  δ +20:00:00.0")
+    shown.step(1)
+    assert lines() == ("2", "α 02:00:00.00  δ +20:00:00.0")
+    shown.ui.play.click()
+    shown._tick()
+    assert shown.index == 0 and lines() == ("0", "α 00:00:00.00  δ +20:00:00.0")
+    shown.ui.play.click()
+    fits.PrimaryHDU(np.full((20, 30), 7, dtype=np.float32)).writeto(paths[0], overwrite=True)
+    shown.reload([paths[0]])
+    assert lines() == ("7", "") and shown.ui.imageValue.text() == "x 5.0  y 5.0 (0-based)"
+    paths[1].write_bytes(b"not an image")
+    shown.reload([paths[1]])  # not the one shown: only read again when it is
+    shown.step(1)
+    assert lines() == ("", "")
+    position = "x 5.0  y 5.0 (0-based)"
+    assert moved == [(position, "1")] and changed == [(position, value) for value in ("2", "0", "7", "")]
+
+
 def test_playing_and_limits_at_an_unreadable_image(qtbot: Any, frames: list[Path]) -> None:
     frames[2].write_bytes(b"not an image")
     shown = _viewer(qtbot, frames)

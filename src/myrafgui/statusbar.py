@@ -67,6 +67,7 @@ class StatusBar(QtCore.QObject):
         self.progress = SegmentedBar(bar)
         self.cancel = QtWidgets.QPushButton("Cancel", bar)
         self.cursor = QtWidgets.QLabel(bar)
+        self.source: QtCore.QObject | None = None  # the viewer the cursor was on last
         style.set_role(self.cursor, "value")
         for widget in (self.job, self.progress, self.cancel):
             bar.addWidget(widget)
@@ -79,7 +80,13 @@ class StatusBar(QtCore.QObject):
 
     def show_cursor(self, position: str = "", value: str = "") -> None:
         """Show the cursor's position and the pixel's value (nothing without a position)."""
+        self.source = self.sender()
         self.cursor.setText(f"{position}   {value}".strip())
+
+    def show_value(self, position: str, value: str) -> None:
+        """Show the value of another image there; a viewer the cursor was not on last changes nothing."""
+        if self.sender() is self.source:
+            self.cursor.setText(f"{position}   {value}".strip())
 
     def _idle(self) -> None:
         for widget in (self.job, self.progress, self.cancel):

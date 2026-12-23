@@ -188,6 +188,7 @@ class MainWindow(QtWidgets.QMainWindow):
         viewer = Viewer(paths)
         viewer.show_layers(self.layers)
         viewer.cursor_moved.connect(self.status.show_cursor)
+        viewer.value_changed.connect(self.status.show_value)
         window = self.add_window(viewer, title)
         window.resize(640, 860)  # tall enough for a square image under the info and buttons
         return viewer
@@ -197,6 +198,7 @@ class MainWindow(QtWidgets.QMainWindow):
         viewer = CompareViewer(first, second)
         viewer.show_layers(self.layers)
         viewer.cursor_moved.connect(self.status.show_cursor)
+        viewer.value_changed.connect(self.status.show_value)
         self.add_window(viewer, viewer.windowTitle()).resize(960, 720)
         return viewer
 
