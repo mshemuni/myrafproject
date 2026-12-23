@@ -522,6 +522,12 @@ def test_detect(window: MainWindow, qtbot: Any, stars: Path, tmp_path: Path) -> 
     box.ui.detectButton.click()
     qtbot.waitUntil(lambda: not window.jobs.busy() and not form.busy(), timeout=10000)
     assert "Detect: no star(s) on empty.fits" in _messages(window) and box.points() == [(1, 1)]
+    broken = tmp_path / "broken.fits"
+    broken.write_bytes(b"not an image")
+    window.display([broken], "broken")
+    box.ui.detectButton.click()  # it says so, and does not take the file chosen in the tree
+    qtbot.waitUntil(lambda: not window.jobs.busy() and not form.busy(), timeout=10000)
+    assert "Detect · broken.fits failed" in _messages(window) and box.points() == [(1, 1)]
 
 
 def test_save_and_load(window: MainWindow, qtbot: Any, stars: Path, tmp_path: Path,

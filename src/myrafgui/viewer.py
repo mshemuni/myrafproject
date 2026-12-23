@@ -448,19 +448,29 @@ class Viewer(QtWidgets.QWidget):
             self.canvas.center_image()  # other files: the place the user looked at means nothing there
 
     def show_frame(self, index: int) -> None:
-        """Show frame ``index`` (0-based), keeping the view, colours and (unless per-frame) the limits."""
+        """Show frame ``index`` (0-based), keeping the view, colours and (unless per-frame) the limits.
+
+        The view is empty when the image cannot be read.
+        """
         index = max(0, min(index, len(self.paths) - 1))
         if index == self.index and self.frame is not None:
             return
         path = self.paths[index]
+        self.index = index
+        self.ui.frame.blockSignals(True)
+        self.ui.frame.setValue(index)
+        self.ui.frame.blockSignals(False)
+        self.ui.frameLabel.setText(f"{index + 1} / {len(self.paths)}")
+        self.ui.frameValue.setText(f"{index + 1}/{len(self.paths)}")
         try:
             frame = self.cache.get(path)
         except Exception as exc:
             logger.warning("cannot display %s: %s", path, exc)
             self.ui.fileValue.setText(f"{path.name}: cannot be read ({exc})")
-            self.index = index
+            self.ui.fileValue.setToolTip(f"{path}\n{exc}")
+            self._show_nothing()
             return
-        self.index, self.frame = index, frame
+        self.frame = frame
         self.image = ginga_image(frame.data)
         self.canvas.set_image(self.image)
         if self.auto_fit:
@@ -468,12 +478,7 @@ class Viewer(QtWidgets.QWidget):
         if not self.timer.isActive():
             self._update_panels()
         if not self._levels_set and not self.ui.perFrame.isChecked():
-            self.canvas.auto_levels()
-            self._levels_set = True
-        self.ui.frame.blockSignals(True)
-        self.ui.frame.setValue(index)
-        self.ui.frame.blockSignals(False)
-        self.ui.frameLabel.setText(f"{index + 1} / {len(self.paths)}")
+            self._auto_levels()
         self.ui.fileValue.setText(path.name)
         self.ui.fileValue.setToolTip(str(path))
         self.ui.objectValue.setText(frame.object)
@@ -482,6 +487,15 @@ class Viewer(QtWidgets.QWidget):
             self.picker.look_at(frame)
         self.cache.read_ahead(self.paths[index + 1:index + 1 + READ_AHEAD])
         self.frame_changed.emit(index)
+
+    def _show_nothing(self) -> None:
+        """Empty the view, so that the image before is not taken for the one that cannot be read."""
+        self.frame = self.image = None
+        self.canvas.clear()
+        if not self.timer.isActive():
+            self._update_panels()
+        for line in (self.ui.objectValue, self.ui.valueValue, self.ui.wcsValue):
+            line.clear()
 
     def reload(self, paths: Sequence[str | Path]) -> None:
         """Read the frames among ``paths`` again (their files changed), taking new limits when the shown one did."""
@@ -567,14 +581,19 @@ class Viewer(QtWidgets.QWidget):
         """Set the display limits by ``name`` (zscale, minmax, 99.5%, ...) from the frame shown."""
         method, params = LIMITS[name]
         self.canvas.set_autocut_params(method, **params)
-        self.canvas.auto_levels()
-        self._levels_set = True
+        self._auto_levels()
         self.limit_buttons[name].setChecked(True)
+
+    def _auto_levels(self) -> None:
+        """Take the limits from the image shown; in an empty view, the next image gives them."""
+        self._levels_set = self.image is not None
+        if self._levels_set:
+            self.canvas.auto_levels()
 
     def _per_frame(self, on: bool) -> None:
         self.canvas.enable_autocuts("on" if on else "off")
         if on:
-            self.canvas.auto_levels()
+            self._auto_levels()
 
     def levels(self) -> tuple[float, float]:
         """Return the display limits in use (low, high)."""
@@ -584,33 +603,36 @@ class Viewer(QtWidgets.QWidget):
     # ----- panner, magnifier and info ---------------------------------------
 
     def _update_panels(self) -> None:
-        """Give the panner (whole image) and magnifier the image shown."""
-        if self.image is None:
-            return
-        self.panner.set_image(self.image)
-        self.magnifier.set_image(self.image)
+        """Give the panner (whole image) and magnifier the image shown, or empty them."""
+        for panel in (self.panner, self.magnifier):
+            if self.image is None:
+                panel.clear()
+            else:
+                panel.set_image(self.image)
         self._fit_panner()
 
     def _fit_panner(self) -> None:
         if self.image is not None:
             self.panner.zoom_fit()
-            self._redrawn(self.canvas, 0)
+        self._redrawn(self.canvas, 0)
 
     def _redrawn(self, view: Any, whence: Any) -> None:
         """The main view moved: redraw the panner's box and the View line."""
         self._show_view()
-        if self.timer.isActive() or self.image is None:
+        if self.timer.isActive():
             return
         canvas = self.panner.get_canvas()
         if self._pan_box is not None:
-            canvas.delete_object(self._pan_box, redraw=False)
+            canvas.delete_object(self._pan_box, redraw=self.image is None)
+            self._pan_box = None
+        if self.image is None:
+            return
         points = [tuple(point) for point in self.canvas.get_pan_rect()]
         self._pan_box = get_canvas_types().Polygon(points, color="lightgreen", linewidth=2)
         canvas.add(self._pan_box)
 
     def _show_view(self) -> None:
         self.ui.viewValue.setText(f"Zoom {self.canvas.get_scale():.3g}  Angle {self.canvas.get_rotation():.0f}°")
-        self.ui.frameValue.setText(f"{self.index + 1}/{len(self.paths)}")
 
     def pan_from_panner(self, x: float, y: float) -> None:
         """Centre the main view on the image position ``(x, y)`` picked in the panner."""
@@ -840,11 +862,12 @@ class Viewer(QtWidgets.QWidget):
         self._fit()
 
     def _fit(self) -> None:
-        if self.image is None:
+        view = self._fit_view()
+        if view.get_image() is None:
             return
         self._fitting = True
         try:
-            self._fit_view().zoom_fit()
+            view.zoom_fit()
         finally:
             self._fitting = False
 

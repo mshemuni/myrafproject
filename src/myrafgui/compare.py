@@ -103,10 +103,13 @@ class CompareViewer(Viewer):
         except Exception as exc:
             logger.warning("cannot display %s: %s", self.second_path, exc)
             self.second_frame = None
+            self.second.clear()
         else:
             self.second.set_image(ginga_image(self.second_frame.data))
         if self.auto_fit:
             self._fit()
+        if not self._levels_set and not self.ui.perFrame.isChecked():
+            self._auto_levels()
         self._follow_limits()
         self._describe()
         same = self._sizes()
@@ -175,6 +178,14 @@ class CompareViewer(Viewer):
             self.second.auto_levels()
         else:
             self.second.cut_levels(*self.levels())
+
+    def _auto_levels(self) -> None:
+        """Take the limits from A, or from B when A cannot be read."""
+        super()._auto_levels()
+        if not self._levels_set and self.second_frame is not None:
+            self.second.auto_levels()
+            self.canvas.cut_levels(*self.second.get_cut_levels())  # the colour bar shows A's
+            self._levels_set = True
 
     def set_limits(self, name: str) -> None:
         """Set the display limits by ``name`` (zscale, minmax, ...) on every image shown."""

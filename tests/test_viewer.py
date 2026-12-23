@@ -188,6 +188,73 @@ def test_frames_step_and_loop(qtbot: Any, frames: list[Path]) -> None:
     assert shown.index == 2
 
 
+def _is_empty(shown: Viewer) -> bool:
+    """Return whether nothing of an image is left: in the view, the panner (and its box), the magnifier, the lines."""
+    views = (shown.canvas, shown.panner, shown.magnifier)
+    lines = (shown.ui.objectValue, shown.ui.valueValue, shown.ui.wcsValue)
+    return (shown.frame is None and all(view.get_image() is None for view in views) and shown._pan_box is None
+            and not any(line.text() for line in lines))
+
+
+def test_an_image_that_cannot_be_read_leaves_the_view_empty(qtbot: Any, frames: list[Path]) -> None:
+    def state() -> tuple[Any, ...]:
+        view = shown.canvas
+        return view.get_scale(), view.get_pan(), view.get_rotation(), view.get_transforms(), shown.levels()
+
+    frames[2].write_bytes(b"not an image")
+    shown = _viewer(qtbot, frames)
+    shown.step(1)
+    shown.canvas.scale_to(3, 3)
+    shown.canvas.set_pan(12, 8)
+    shown.canvas.rotate(30)
+    shown.ui.flipX.click()
+    shown._motion(None, None, 5.0, 5.0)
+    before = state()
+    assert shown.ui.valueValue.text() == "1155" and not _is_empty(shown)
+    shown.ui.next.click()
+    assert shown.index == 2 and shown.ui.frame.value() == 2
+    assert shown.ui.frameLabel.text() == "3 / 4" and shown.ui.frameValue.text() == "3/4"
+    assert shown.ui.fileValue.text().startswith("frame2.fits: cannot be read (")
+    path, _, reason = shown.ui.fileValue.toolTip().partition("\n")  # the line has no room for all of it
+    assert path == str(frames[2]) and reason and reason in shown.ui.fileValue.text()
+    assert _is_empty(shown)
+    shown._motion(None, None, 5.0, 5.0)
+    assert _is_empty(shown) and shown.ui.imageValue.text() == "x 5.0  y 5.0 (0-based)"
+    shown.ui.next.click()
+    assert shown.ui.frameLabel.text() == "4 / 4" and shown.ui.fileValue.toolTip() == str(frames[3])
+    assert state() == before and shown.panner.get_image() is shown.magnifier.get_image() is shown.image is not None
+    shown.ui.frame.setValue(2)
+    assert shown.ui.frameLabel.text() == "3 / 4" and _is_empty(shown)
+    fits.PrimaryHDU(np.ones((20, 30), dtype=np.float32)).writeto(frames[2], overwrite=True)
+    shown.reload([frames[2]])  # repaired
+    assert shown.ui.fileValue.text() == "frame2.fits" and not _is_empty(shown)
+    frames[2].write_bytes(b"broken again")
+    shown.reload([frames[2]])
+    assert _is_empty(shown)
+    shown.show_frame(0)
+    shown.set_frames([frames[2], frames[0]])  # other files, the first unreadable
+    assert shown.ui.frameLabel.text() == "1 / 2" and _is_empty(shown)
+
+
+def test_playing_and_limits_at_an_unreadable_image(qtbot: Any, frames: list[Path]) -> None:
+    frames[2].write_bytes(b"not an image")
+    shown = _viewer(qtbot, frames)
+    shown.step(1)
+    shown.ui.blink.click()
+    shown._tick()
+    assert shown.index == 2 and shown.canvas.get_image() is None
+    shown.ui.blink.click()  # stopped on it: the panner and the magnifier catch up
+    assert _is_empty(shown)
+    shown.limit_buttons["minmax"].click()
+    shown.step(1)
+    assert shown.levels() == (3000.0, 3599.0)  # there was no image to take them from
+    shown.step(-1)
+    shown.ui.perFrame.click()
+    shown.ui.perFrame.click()
+    shown.show_frame(0)
+    assert shown.levels() == (0.0, 599.0)
+
+
 def test_limits_stay_unless_per_frame(qtbot: Any, frames: list[Path]) -> None:
     shown = _viewer(qtbot, frames)
     shown.set_limits("minmax")

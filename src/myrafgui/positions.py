@@ -279,8 +279,8 @@ class PositionsBox(QtWidgets.QWidget):
     def source(self) -> Path | None:
         """Return the image Detect works on: the one picked on, else shown last, else the first file chosen."""
         viewer = self.picker.viewer or self.main.last_viewer()
-        if viewer is not None and viewer.frame is not None:
-            return viewer.frame.path
+        if viewer is not None:
+            return viewer.paths[viewer.index]  # also one that cannot be read, so that Detect says so
         chosen = self.main.files.targets()
         return chosen[1][0] if chosen is not None else None
 
