@@ -90,8 +90,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
             "niter": 4, "sepmed": True, "cleantype": 2, "fsmode": 0, "psfmodel": 0, "psffwhm": 2.5, "psfsize": 7,
             "psfbeta": 4.765, "gain_apply": True,
         },
-        # save: the Astrometry form stores the key; timeout: seconds for each image
-        "wcs": {"astrometry_apikey": "", "save": False, "timeout": 120, "upload_image": False},
+        # save: the Astrometry form stores the key; timeout: seconds for each image; simbad_server: the one
+        # map_to_sky asks, a name of astroquery.simbad.conf.servers_list
+        "wcs": {"astrometry_apikey": "", "save": False, "timeout": 120, "upload_image": False,
+                "simbad_server": "simbad.cds.unistra.fr"},
     },
     "workers": 0,  # 0: half the CPUs, at least 1
     "memory": {"fraction": 0.5},  # share of the RAM available when a batch starts

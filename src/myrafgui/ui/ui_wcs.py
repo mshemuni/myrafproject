@@ -85,6 +85,23 @@ class Ui_Wcs(object):
 
         self.simbadLayout.addWidget(self.simbadNote)
 
+        self.serverLayout = QFormLayout()
+        self.serverLayout.setObjectName(u"serverLayout")
+        self.serverLabel = QLabel(self.simbadPage)
+        self.serverLabel.setObjectName(u"serverLabel")
+
+        self.serverLayout.setWidget(0, QFormLayout.ItemRole.LabelRole, self.serverLabel)
+
+        self.server = QComboBox(self.simbadPage)
+        self.server.setObjectName(u"server")
+        sizePolicy.setHeightForWidth(self.server.sizePolicy().hasHeightForWidth())
+        self.server.setSizePolicy(sizePolicy)
+
+        self.serverLayout.setWidget(0, QFormLayout.ItemRole.FieldRole, self.server)
+
+
+        self.simbadLayout.addLayout(self.serverLayout)
+
         self.simbadSpacer = QSpacerItem(10, 10, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
 
         self.simbadLayout.addItem(self.simbadSpacer)
@@ -96,6 +113,7 @@ class Ui_Wcs(object):
 #if QT_CONFIG(shortcut)
         self.convertLabel.setBuddy(self.convert)
         self.skysLabel.setBuddy(self.skys)
+        self.serverLabel.setBuddy(self.server)
 #endif // QT_CONFIG(shortcut)
 
         self.retranslateUi(Wcs)
@@ -121,6 +139,10 @@ class Ui_Wcs(object):
 #endif // QT_CONFIG(tooltip)
         self.skys.setPlaceholderText(QCoreApplication.translate("Wcs", u"05:41:00 -02:27:00, or 85.25 -2.45", None))
         self.simbadNote.setText(QCoreApplication.translate("Wcs", u"Lists the objects of the Simbad database that lie in each image, and marks them. Needs the network.", None))
+        self.serverLabel.setText(QCoreApplication.translate("Wcs", u"Server", None))
+#if QT_CONFIG(tooltip)
+        self.server.setToolTip(QCoreApplication.translate("Wcs", u"The Simbad server to ask; choose another one when it does not answer", None))
+#endif // QT_CONFIG(tooltip)
         pass
     # retranslateUi
 

@@ -6,6 +6,7 @@ import argparse
 from typing import Any
 
 from myrafcli import _common
+from myrafcli._complete import attach, simbad_servers
 
 
 def register(subparsers: Any) -> None:
@@ -32,6 +33,9 @@ def register(subparsers: Any) -> None:
     parser = _common.add_command(subparsers, "map2sky", run_map2sky,
                                  "List the Simbad objects inside images (needs a network).", covers=("map_to_sky",))
     _common.add_files(parser)
+    attach(parser.add_argument("--server", metavar="NAME",
+                               help="the Simbad server to ask, e.g. simbad.idia.ac.za when CDS's own is offline "
+                                    "(default: the edit.wcs.simbad_server setting)"), simbad_servers)
     _common.add_origin(parser)
     _common.add_format(parser)
 
@@ -60,7 +64,7 @@ def run_s2p(args: argparse.Namespace) -> int:
 
 
 def run_map2sky(args: argparse.Namespace) -> int:
-    return _common.print_table(args, _common.load(args).map_to_sky())
+    return _common.print_table(args, _common.load(args).map_to_sky(args.server))
 
 
 def run_solve(args: argparse.Namespace) -> int:
