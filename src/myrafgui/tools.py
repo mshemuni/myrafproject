@@ -17,6 +17,7 @@ from myrafgui.forms.calibration import CCDProcForm, CombineForm, CosmicCleanForm
 from myrafgui.forms.detection import DetectionForm
 from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
 from myrafgui.forms.header import HeaderCalculatorForm, HeaderForm, HselectForm
+from myrafgui.forms.importing import ImportForm
 from myrafgui.forms.photometry import PhotometryForm
 from myrafgui.forms.statistics import StatisticsForm
 from myrafgui.forms.wcs import WcsForm
@@ -79,7 +80,8 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
     "Tools": (
         Tool("Arithmetic", "Add, subtract, multiply or divide images (imarith)",
              lambda window: window.open_once(ArithmeticForm, "Arithmetic", 500, 340)),
-        Tool("Import pictures, video or cube", "Make FITS files from pictures, a video or a FITS cube"),
+        Tool("Import pictures, video or cube", "Make FITS files from pictures, a video or a FITS cube",
+             lambda window: window.open_once(ImportForm, "Import", 520, 340)),
         Tool("Analyze storage", "Restore or delete leftover temporary files"),
         Tool("Observatories", "Your observatories"),
         Tool("Settings", "Theme, workers, memory, API key"),

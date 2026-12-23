@@ -1,10 +1,13 @@
 """Phase 4d: videos (one image per frame) and FITS cubes (one image per plane)."""
 
+import io
 import json
 import os
 import struct
+import threading
 import warnings
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -15,9 +18,9 @@ from astropy.time import Time
 
 from myraflib import _readers, temp
 from myraflib.config import config
-from myraflib.errors import FileFormatError
+from myraflib.errors import Cancelled, FileFormatError, OverwriteError
 from myraflib.fits import Fits
-from myraflib.fitsarray import FitsArray, _stem
+from myraflib.fitsarray import FitsArray, _stem, frame_names, picture_names
 
 MTIME = Time("2026-03-04T05:06:07", scale="utc")
 
@@ -140,6 +143,22 @@ def test_mp4_creation_time(tmp_path: Path) -> None:
     assert source == "file date" and abs((stored - expected).to_value(u.s)) < 1e-3
 
 
+def test_only_the_boxes_of_a_video_are_read(tmp_path: Path) -> None:
+    """The pictures, often gigabytes in front of the date, are skipped."""
+    movie = _mp4(tmp_path / "v.mp4", 3_900_000_000).read_bytes()
+    pictures = struct.pack(">I4s", 8 + 1_000_000, b"mdat") + bytes(1_000_000)
+    read: list[int] = []
+
+    class Counted(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            data = super().read(size)
+            read.append(len(data))
+            return data
+
+    assert _readers._movie_date(Counted(movie[:12] + pictures + movie[12:])) == 3_900_000_000
+    assert sum(read) < 100
+
+
 def test_video_start_falls_back_to_the_modification_time(video: Path) -> None:
     start, source = _readers.video_start(video)
     assert source == "modification time" and abs((start - MTIME).to_value(u.s)) < 1e-3
@@ -181,6 +200,90 @@ def test_not_a_cube(tmp_path: Path, cube: Path) -> None:
         FitsArray.from_cube(tmp_path / "missing.fits")
     with pytest.raises(FileFormatError, match="read a cube with FitsArray.from_cube"):
         Fits.from_path(cube).data()
+
+
+def test_cubes_lists_the_3d_images(tmp_path: Path, cube: Path) -> None:
+    assert _readers.cubes(cube) == [_readers.Cube(0, "PRIMARY", 4, 6, 5, 2)]
+    path = tmp_path / "many.fits"
+    fits.HDUList([fits.PrimaryHDU(np.zeros((3, 3))), fits.ImageHDU(np.zeros((2, 3, 4), np.float32), name="SCI"),
+                  fits.CompImageHDU(np.zeros((5, 30, 40), np.int16), name="RAW")]).writeto(path)
+    assert _readers.cubes(path) == [_readers.Cube(1, "SCI", 2, 4, 3, 4), _readers.Cube(2, "RAW", 5, 40, 30, 2)]
+    flat = tmp_path / "flat.fits"
+    fits.PrimaryHDU(np.zeros((3, 3))).writeto(flat)
+    assert _readers.cubes(flat) == []
+    (tmp_path / "junk.fits").write_bytes(b"junk")
+    with pytest.raises(FileFormatError, match="cannot be read as FITS"):
+        _readers.cubes(tmp_path / "junk.fits")
+
+
+# ----- pictures, and writing into a folder ------------------------------------------------
+
+
+@pytest.fixture
+def pictures(tmp_path: Path) -> list[Path]:
+    paths = [tmp_path / name for name in ("one.png", "two.my.png")]
+    for value, path in enumerate(paths, start=1):
+        cv2.imwrite(str(path), np.full((6, 8, 3), 50 * value, np.uint8))
+    return paths
+
+
+def test_from_images(pictures: list[Path]) -> None:
+    images = FitsArray.from_images(pictures)
+    assert images._names == ["one.fits", "two.my.fits"] and images.files() == [None, None]
+    assert images[1].data()[0, 0] == 100 and images[0].history()[0].startswith("from_image(path=")
+    with pytest.raises(ValueError, match="at least one picture"):
+        FitsArray.from_images([])
+
+
+@pytest.mark.usefixtures("temp_folder")
+def test_from_images_spills_over_budget(pictures: list[Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(temp, "budget_bytes", lambda: 0)
+    files = FitsArray.from_images(pictures).files()
+    assert [path.name for path in files if path is not None] == ["00001_one.fits", "00002_two.my.fits"]
+
+
+@pytest.mark.usefixtures("temp_folder")
+def test_readers_write_into_a_folder(video: Path, cube: Path, pictures: list[Path], tmp_path: Path,
+                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(temp, "budget_bytes", lambda: 0)  # yet nothing goes through temporary files
+    folder = tmp_path / "new" / "fits"
+    made = [FitsArray.from_video(video, save_to=folder), FitsArray.from_cube(cube, save_to=folder),
+            FitsArray.from_images(pictures, save_to=folder)]
+    names = [frame_names(video, 3), frame_names(cube, 4), picture_names(pictures)]
+    assert [images.files() for images in made] == [[folder / name for name in part] for part in names]
+    assert not list((tmp_path / "tmp").glob("*"))
+    np.testing.assert_array_equal(made[1][1].data(), np.arange(120, dtype=np.int16).reshape(4, 5, 6)[1])
+
+
+def test_readers_refuse_existing_files_before_writing(cube: Path, tmp_path: Path) -> None:
+    folder = tmp_path / "out"
+    folder.mkdir()
+    taken = folder / "stack_00002.fits"
+    taken.write_bytes(b"mine")
+    with pytest.raises(OverwriteError, match="stack_00002.fits exists"):
+        FitsArray.from_cube(cube, save_to=folder)
+    assert list(folder.iterdir()) == [taken] and taken.read_bytes() == b"mine"
+    assert len(FitsArray.from_cube(cube, save_to=folder, overwrite=True)) == 4 and taken.stat().st_size > 4
+
+
+def test_pictures_with_the_same_name_are_refused(pictures: list[Path], tmp_path: Path) -> None:
+    cv2.imwrite(str(tmp_path / "one.jpg"), np.zeros((6, 8), np.uint8))
+    with pytest.raises(ValueError, match="one.fits"):
+        FitsArray.from_images([*pictures, tmp_path / "one.jpg"], save_to=tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_cancel_keeps_the_files_written(cube: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cancel, save = threading.Event(), Fits.save
+
+    def save_then_cancel(self: Fits, path: Path, **options: Any) -> Fits:
+        cancel.set()
+        return save(self, path, **options)
+
+    monkeypatch.setattr(Fits, "save", save_then_cancel)
+    with pytest.raises(Cancelled):
+        FitsArray.from_cube(cube, save_to=tmp_path / "out", cancel=cancel)
+    assert [path.name for path in (tmp_path / "out").iterdir()] == ["stack_00000.fits"]
 
 
 # ----- over the memory budget -------------------------------------------------------------

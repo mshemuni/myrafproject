@@ -20,7 +20,7 @@ import warnings
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -41,16 +41,20 @@ _THIRD_AXIS = ("NAXIS3", "CTYPE3", "CUNIT3", "CRPIX3", "CRVAL3", "CDELT3", "CROT
 # ----- video -------------------------------------------------------------------------------
 
 
-def _boxes(data: bytes, start: int, end: int) -> Iterator[tuple[bytes, int, int]]:
-    """Yield ``(type, content start, content end)`` of the MP4 boxes between ``start`` and ``end``."""
+def _boxes(file: BinaryIO, start: int, end: int) -> Iterator[tuple[bytes, int, int]]:
+    """Yield ``(type, content start, content end)`` of the MP4 boxes between ``start`` and ``end``.
+
+    Only the few bytes in front of each box are read: the one with the pictures can be many gigabytes.
+    """
     position = start
     while position + 8 <= end:
-        size, kind = struct.unpack(">I4s", data[position:position + 8])
+        file.seek(position)
+        size, kind = struct.unpack(">I4s", file.read(8))
         header = 8
         if size == 1:
             if position + 16 > end:
                 return
-            size = struct.unpack(">Q", data[position + 8:position + 16])[0]
+            size = struct.unpack(">Q", file.read(8))[0]
             header = 16
         elif size == 0:
             size = end - position
@@ -68,24 +72,23 @@ def mp4_creation_time(path: Path) -> Time | None:
     """
     try:
         with open(path, "rb") as file:
-            data = file.read()
+            seconds = _movie_date(file)
     except OSError:
         return None
-    for kind, start, end in _boxes(data, 0, len(data)):
+    return Time(_MP4_EPOCH.timestamp() + seconds, format="unix", scale="utc") if seconds else None
+
+
+def _movie_date(file: BinaryIO) -> int:
+    """Return the creation date in the ``mvhd`` box of an open MP4 file, in seconds from 1904; 0 without one."""
+    for kind, start, end in _boxes(file, 0, file.seek(0, 2)):
         if kind != b"moov":
             continue
-        for inner, content, inner_end in _boxes(data, start, end):
-            if inner != b"mvhd" or content + 12 > inner_end:
-                continue
-            version = data[content]
-            if version == 1:
-                seconds = struct.unpack(">Q", data[content + 4:content + 12])[0]
-            else:
-                seconds = struct.unpack(">I", data[content + 4:content + 8])[0]
-            if seconds == 0:
-                return None
-            return Time(_MP4_EPOCH.timestamp() + seconds, format="unix", scale="utc")
-    return None
+        for inner, content, inner_end in _boxes(file, start, end):
+            if inner == b"mvhd" and content + 12 <= inner_end:
+                file.seek(content)
+                data = file.read(12)  # version, flags, date: 8 bytes in version 1, else 4
+                return int.from_bytes(data[4:12] if data[0] == 1 else data[4:8], "big")
+    return 0
 
 
 def video_start(path: Path) -> tuple[Time, str]:
@@ -182,6 +185,34 @@ def parse_start(start_time: Any) -> Time | None:
 # ----- cubes -------------------------------------------------------------------------------
 
 
+class Cube(NamedTuple):
+    """One 3-D image of a FITS file: its HDU, and the number and size of its planes (``size``: bytes per pixel)."""
+
+    hdu: int
+    name: str
+    planes: int
+    width: int
+    height: int
+    size: int
+
+
+def cubes(path: Path) -> list[Cube]:
+    """Return the 3-D images of a FITS file, from its headers only; none is an empty list."""
+    try:
+        hdul = fits.open(path, lazy_load_hdus=True)
+    except OSError as exc:
+        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+    with hdul:
+        found = [(index, item.name, item.header) for index, item in enumerate(hdul) if _is_cube(item)]
+        return [Cube(index, name, int(header["NAXIS3"]), int(header["NAXIS1"]), int(header["NAXIS2"]),
+                     abs(int(header["BITPIX"])) // 8) for index, name, header in found]
+
+
+def _is_cube(item: Any) -> bool:
+    """Return whether an HDU holds a 3-D image."""
+    return isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.header.get("NAXIS") == 3
+
+
 def _cube_hdu(hdul: fits.HDUList, hdu: int | str | None) -> int:
     if hdu is not None:
         try:
@@ -189,7 +220,7 @@ def _cube_hdu(hdul: fits.HDUList, hdu: int | str | None) -> int:
         except (KeyError, IndexError) as exc:
             raise FileFormatError(f"HDU {hdu!r} not found") from exc
     for index, item in enumerate(hdul):
-        if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.header.get("NAXIS") == 3:
+        if _is_cube(item):
             return index
     raise FileFormatError("the file has no 3-D image (cube)")
 

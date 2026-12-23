@@ -75,7 +75,7 @@ def two_files(tmp_path: Path, star_file: Path) -> list[Path]:
 def test_every_shared_method_and_batch_method_has_a_command() -> None:
     myrafcli.build_parser()
     covered = {method for methods in _common.COMMANDS.values() for method in methods}
-    batch = {"from_video", "from_cube", "from_image", "hselect", "group_by", "combine", "zero_combine",
+    batch = {"from_video", "from_cube", "from_image", "from_images", "hselect", "group_by", "combine", "zero_combine",
              "dark_combine", "flat_combine", "restore"}
     excluded = {"data", "ccd", "coordinate_picker"}  # Python objects, or clicks in a window
     missing = (set(protocol.METHODS) | batch) - excluded - covered
