@@ -196,6 +196,48 @@ def test_tile_cascade_and_tabs(window: MainWindow, qtbot: Any) -> None:
     assert window.ui.mdi.subWindowList() == []
 
 
+def test_tile_keeps_the_size_of_the_window(window: MainWindow, qtbot: Any) -> None:
+    """Where there is too little room, the area gets scroll bars: the window may have no more room on the screen."""
+    window.resize(1000, 700)
+    size, mdi = window.size(), window.ui.mdi
+    bars = mdi.horizontalScrollBar(), mdi.verticalScrollBar()
+    assert not any(bar.isVisible() for bar in bars)
+    subs = []
+    for index in range(4):
+        widget = QtWidgets.QLabel(str(index))
+        widget.setMinimumSize(500, 400)
+        subs.append(window.add_window(widget, str(index)))
+    window.ui.actionTile.trigger()
+    qtbot.waitUntil(lambda: all(bar.isVisible() and bar.maximum() > 200 for bar in bars), timeout=5000)
+    assert window.size() == size and all(sub.width() >= 500 and sub.height() >= 400 for sub in subs)
+    assert not any(one.geometry().intersects(other.geometry()) for one in subs for other in subs if one is not other)
+    window.ui.actionCloseAll.trigger()
+    qtbot.waitUntil(lambda: not any(bar.isVisible() for bar in bars), timeout=5000)
+
+
+def test_new_windows_open_inside_the_area(window: MainWindow, qtbot: Any, frames: list[Path]) -> None:
+    """All of a new window is seen, also in the small area of a laptop, and it covers the others least."""
+    mdi = window.ui.mdi
+
+    def inside() -> bool:
+        return all(mdi.viewport().rect().contains(sub.geometry()) for sub in mdi.subWindowList())
+
+    window.resize(1280, 800)
+    qtbot.waitUntil(lambda: mdi.viewport().width() > 800, timeout=5000)
+    viewer = window.display(frames, "one").parentWidget()
+    assert (viewer.width(), viewer.height()) == (640, mdi.viewport().height()) and inside()  # 860 is too tall
+    form = window.open_once(HeditWindow, "Hedit").parentWidget()
+    assert (form.width(), form.height()) == (620, 620) and form.x() == mdi.viewport().width() - 620 and inside()
+    window.compare(*frames[:2])
+    window.display(frames, "two")
+    assert inside() and not mdi.horizontalScrollBar().isVisible() and not mdi.verticalScrollBar().isVisible()
+    window.ui.actionCloseAll.trigger()
+    window.resize(1900, 1000)
+    qtbot.waitUntil(lambda: mdi.viewport().height() > 860, timeout=5000)
+    places = [window.display(frames, title).parentWidget().geometry() for title in ("one", "two")]
+    assert [place.getRect() for place in places] == [(0, 0, 640, 860), (640, 0, 640, 860)]
+
+
 def test_mdi_context_menu_only_on_empty_space(window: MainWindow, monkeypatch: pytest.MonkeyPatch) -> None:
     menus: list[list[str]] = []
     monkeypatch.setattr(window, "show_menu",
