@@ -1065,8 +1065,9 @@ class _Output:
 
     def __init__(self, names: Sequence[str], directory: Path | None = None, session: temp.Session | None = None,
                  batch: int = 0, overwrite: bool = False) -> None:
-        self.names, self.directory, self.session, self.batch = list(names), directory, session, batch
-        self.overwrite = overwrite
+        self.names, self.session, self.batch, self.overwrite = list(names), session, batch, overwrite
+        # Absolute: workers keep the folder they were started in, and this process may have changed its own since.
+        self.directory = directory.absolute() if directory is not None else None
 
     def target(self, index: int) -> tuple[Path, bool]:
         """Return where frame ``index`` goes, and whether an existing file there may be replaced."""
