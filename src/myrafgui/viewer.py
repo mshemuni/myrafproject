@@ -247,7 +247,7 @@ class Viewer(QtWidgets.QWidget):
         self.running = ""  # "play" or "blink" while the timer runs
         self.rates = {"play": 1, "blink": BLINK_RATE}  # frames per second
         self._pair = (0, 0)  # the frames Blink switches between
-        self.pointer: tuple[float, float] | None = None  # where the mouse last was, in pixels
+        self.pointer: tuple[float, float] | None = None  # where the mouse last was, in pixels of the image
         self._mouse: tuple[CanvasView, QtCore.QPointF] | None = None  # the view the mouse is on, and where in it
         self._pressed: QtCore.QPointF | None = None  # where the right button went down
         self.picker: Picker | None = None  # what a form picks here, if any
@@ -258,6 +258,7 @@ class Viewer(QtWidgets.QWidget):
         self._group_before = 0  # the button group shown before picking
         self.canvases: list[CanvasView] = []
         self.canvas, square = self._make_canvas()
+        self.pointed = self.canvas  # the view the mouse was last on
         self.ui.canvasHostLayout.addWidget(square)
         self.canvas.add_callback("redraw", self._redrawn)
         self.canvas.add_callback("rescaled", self._rescaled)
@@ -719,7 +720,7 @@ class Viewer(QtWidgets.QWidget):
             self.show_menu(menu, place)
             return
         for text, keys, slot in (("Fit", "Home", self.fit), ("Reset view", "", self.reset_view),
-                                 ("Copy position", "Ctrl+C", lambda: self.copy_position(x, y))):
+                                 ("Copy position", "Ctrl+C", lambda: self.copy_position(x, y, view))):
             action = menu.addAction(text)
             action.setShortcut(QtGui.QKeySequence(keys))  # shown only: the key itself is the viewer's
             action.triggered.connect(lambda checked=False, slot=slot: slot())
@@ -891,18 +892,25 @@ class Viewer(QtWidgets.QWidget):
         self._fit()
 
     def _fit(self) -> None:
-        view = self._fit_view()
-        if view.get_image() is None:
+        extent = self._extent()
+        if extent is None:
             return
         self._fitting = True
         try:
-            view.zoom_fit()
+            self.canvas.set_limits(((-0.5, -0.5), (extent[0] - 0.5, extent[1] - 0.5)))
+            self.canvas.zoom_fit()
         finally:
             self._fitting = False
 
-    def _fit_view(self) -> CanvasView:
-        """Return the view whose image is fitted."""
-        return self.canvas
+    def _extent(self) -> tuple[int, int] | None:
+        """Return the columns and rows that *fit* shows, or ``None`` when there is no image."""
+        return self._sides(self.frame)
+
+    @staticmethod
+    def _sides(*frames: Frame | None) -> tuple[int, int] | None:
+        """Return the columns and rows that hold every one of ``frames`` (laid on each other at pixel (0, 0))."""
+        shapes = [frame.data.shape[-2:] for frame in frames if frame is not None]
+        return (max(columns for _, columns in shapes), max(rows for rows, _ in shapes)) if shapes else None
 
     def _scale_set(self, setting: Any, value: Any) -> None:
         """A zoom not made by fitting (wheel, buttons) stops the automatic fit."""
@@ -939,28 +947,29 @@ class Viewer(QtWidgets.QWidget):
     def info(self, x: float, y: float) -> dict[str, str]:
         """Return the info panel's ``image``, ``value`` and ``wcs`` lines for the 0-based position ``(x, y)``."""
         info = {"image": f"x {x:.1f}  y {y:.1f} (0-based)", "value": "", "wcs": ""}
-        if self.frame is None:
-            return info
-        value = pixel_value(self.frame.data, x, y)
-        if value is not None:
+        frame = self.frame_on(self.pointed)
+        value = pixel_value(frame.data, x, y) if frame is not None else None
+        if frame is not None and value is not None:
             info["value"] = format_number(value)
-            if self.frame.wcs is not None:
-                info["wcs"] = format_sky(self.frame.wcs, x, y)
+            if frame.wcs is not None:
+                info["wcs"] = format_sky(frame.wcs, x, y)
         return info
 
-    def copy_position(self, x: float | None = None, y: float | None = None) -> None:
+    def copy_position(self, x: float | None = None, y: float | None = None, view: CanvasView | None = None) -> None:
         """Copy a position (default: the cursor's last) as ``x y``, with ``ra dec`` (ICRS) when it has them."""
         if x is None or y is None:
             if self.pointer is None:
                 return
             x, y = self.pointer
         parts = [f"{x:.2f}", f"{y:.2f}"]
-        if self.frame is not None and self.frame.wcs is not None:
-            parts += sky_position(self.frame.wcs, x, y)
+        frame = self.frame_on(self.pointed if view is None else view)
+        if frame is not None and frame.wcs is not None:
+            parts += sky_position(frame.wcs, x, y)
         QtWidgets.QApplication.clipboard().setText(" ".join(filter(None, parts)))
 
     def _motion(self, view: Any, button: Any, data_x: float, data_y: float) -> bool:
         self.pointer = (data_x, data_y)
+        self.pointed = self.canvas if view is None else view
         self.cursor_moved.emit(*self._show_info(data_x, data_y))
         self._magnify(data_x, data_y)
         return False
