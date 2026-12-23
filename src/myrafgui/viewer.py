@@ -431,9 +431,9 @@ class Viewer(QtWidgets.QWidget):
         ui.oneToOne.clicked.connect(lambda: self.canvas.scale_to(1.0, 1.0))
         ui.zoomIn.clicked.connect(lambda: self._zoom(2.0))
         ui.zoomOut.clicked.connect(lambda: self._zoom(0.5))
-        ui.rotate90.clicked.connect(lambda: self.canvas.rotate((self.canvas.get_rotation() + 90) % 360))
-        ui.flipX.clicked.connect(lambda: self._flip(x=True))
-        ui.flipY.clicked.connect(lambda: self._flip(x=False))
+        ui.rotate90.clicked.connect(lambda: self.rotate(-90))
+        ui.flipX.toggled.connect(self._flip)
+        ui.flipY.toggled.connect(self._flip)
         ui.reset.clicked.connect(self.reset_view)
         ui.first.clicked.connect(lambda: self.show_frame(0))
         ui.previous.clicked.connect(lambda: self.step(-1))
@@ -683,7 +683,10 @@ class Viewer(QtWidgets.QWidget):
             self._magnify(*self.pointer)  # ginga shows the middle of a new image there
 
     def _show_view(self) -> None:
-        self.ui.viewValue.setText(f"Zoom {self.canvas.get_scale():.3g}  Angle {self.canvas.get_rotation():.0f}°")
+        angle = 180 - (180 - self.canvas.get_rotation()) % 360  # from -180 (not included) to 180
+        flips = "".join(name for name, button in (("x", self.ui.flipX), ("y", self.ui.flipY)) if button.isChecked())
+        self.ui.viewValue.setText(f"Zoom {self.canvas.get_scale():.3g}  Angle {angle:.0f}°"
+                                  + (f"  flip {flips}" if flips else ""))
 
     def pan_from_panner(self, x: float, y: float) -> None:
         """Centre the main view on the image position ``(x, y)`` picked in the panner."""
@@ -734,7 +737,7 @@ class Viewer(QtWidgets.QWidget):
             whole = int(self._turned)
             self._turned -= whole
             if whole:
-                self.canvas.rotate((self.canvas.get_rotation() + TURN * whole) % 360)
+                self.rotate(TURN * whole)
         elif keys & QtCore.Qt.KeyboardModifier.ControlModifier or get_scroll_event_source(event) == "wheel":
             self._zoom(NOTCH ** notches, view, view.position_at(event.position()))
         else:
@@ -963,9 +966,17 @@ class Viewer(QtWidgets.QWidget):
 
     # ----- view -------------------------------------------------------------
 
-    def _flip(self, x: bool) -> None:
-        flip_x, flip_y, swap = self.canvas.get_transforms()
-        self.canvas.transform(not flip_x if x else flip_x, flip_y if x else not flip_y, swap)
+    def rotate(self, degrees: float) -> None:
+        """Turn the view by ``degrees`` counter-clockwise, as the Rotate form turns images."""
+        with self._drawn_once(), self.panner.suppress_redraw:
+            self.canvas.rotate((self.canvas.get_rotation() + degrees) % 360)
+            if self.auto_fit:
+                self._fit()
+            self._fit_panner()
+
+    def _flip(self) -> None:
+        """Flip the view as the two buttons say, which stay pressed meanwhile."""
+        self.canvas.transform(self.ui.flipX.isChecked(), self.ui.flipY.isChecked(), False)
 
     def fit(self) -> None:
         """Fit the whole image in the view, and keep fitting it when the window resizes (until the user zooms)."""
@@ -1015,8 +1026,9 @@ class Viewer(QtWidgets.QWidget):
         """Undo rotation, flips and the contrast drag, and fit the image to the window."""
         with self._drawn_once():
             self.canvas.get_settings().set(contrast=0.5, brightness=0.5)
-            self.canvas.rotate(0)
-            self.canvas.transform(False, False, False)
+            self.ui.flipX.setChecked(False)
+            self.ui.flipY.setChecked(False)
+            self.rotate(-self.canvas.get_rotation())
             self.fit()
 
     # ----- info -------------------------------------------------------------

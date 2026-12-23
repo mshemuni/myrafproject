@@ -301,11 +301,13 @@ class Ui_Viewer(object):
 
         self.flipX = QToolButton(self.zoomPage)
         self.flipX.setObjectName(u"flipX")
+        self.flipX.setCheckable(True)
 
         self.turnNav.addWidget(self.flipX)
 
         self.flipY = QToolButton(self.zoomPage)
         self.flipY.setObjectName(u"flipY")
+        self.flipY.setCheckable(True)
 
         self.turnNav.addWidget(self.flipY)
 
@@ -515,6 +517,9 @@ class Ui_Viewer(object):
         self.wcsValueLabel.setText(QCoreApplication.translate("Viewer", u"WCS", None))
         self.imageValueLabel.setText(QCoreApplication.translate("Viewer", u"Image", None))
         self.viewValueLabel.setText(QCoreApplication.translate("Viewer", u"View", None))
+#if QT_CONFIG(tooltip)
+        self.viewValue.setToolTip(QCoreApplication.translate("Viewer", u"Pixels of the screen for one of the image; the angle is counter-clockwise", None))
+#endif // QT_CONFIG(tooltip)
         self.frameValueLabel.setText(QCoreApplication.translate("Viewer", u"Frame", None))
         self.groupCompare.setText(QCoreApplication.translate("Viewer", u"compare", None))
 #if QT_CONFIG(tooltip)
@@ -592,7 +597,7 @@ class Ui_Viewer(object):
 #endif // QT_CONFIG(tooltip)
         self.rotate90.setText(QCoreApplication.translate("Viewer", u"\u21bb90", None))
 #if QT_CONFIG(tooltip)
-        self.rotate90.setToolTip(QCoreApplication.translate("Viewer", u"Rotate the view by 90\u00b0", None))
+        self.rotate90.setToolTip(QCoreApplication.translate("Viewer", u"Rotate the view by 90\u00b0 clockwise; Shift+wheel: by 5\u00b0", None))
 #endif // QT_CONFIG(tooltip)
         self.flipX.setText(QCoreApplication.translate("Viewer", u"flip x", None))
 #if QT_CONFIG(tooltip)
