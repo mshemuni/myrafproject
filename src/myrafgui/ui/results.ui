@@ -65,6 +65,13 @@
       </widget>
      </item>
      <item>
+      <widget class="QPushButton" name="photometryButton">
+       <property name="text">
+        <string>Use in Photometry</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QPushButton" name="copyButton">
        <property name="text">
         <string>Copy</string>

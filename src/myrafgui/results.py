@@ -14,7 +14,8 @@
 - A table with pixel positions can mark them on the images in the viewers
   (Marks; :mod:`myrafgui.marks`): the rows shown are marked, the selected
   ones in orange. Show (Ctrl+I, or a double-click on a row) goes to the row's
-  position in a viewer.
+  position in a viewer. Use in Photometry puts the rows shown of one image in
+  the Photometry form's list.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import logging
 import re
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -35,6 +36,7 @@ from myrafgui.ui.ui_results import Ui_Results
 from myraflib.utils import Fixer
 
 if TYPE_CHECKING:
+    from myrafgui.forms.photometry import PhotometryForm
     from myrafgui.main_window import MainWindow
     from myrafgui.plot import PlotWindow
 
@@ -327,11 +329,11 @@ class ResultWindow(QtWidgets.QWidget):
         self.marks: TableMarks | None = None
         self.changed_images: set[Path] = set()  # written since the table was made
         ui, columns = self.ui, position_columns(self.model.names)
-        for button in (ui.marksButton, ui.showButton):
+        for button in (ui.marksButton, ui.showButton, ui.photometryButton):
             button.setVisible(columns is not None)
         if columns is None:
             return
-        images, xs, ys = (self.model.values[self.model.names.index(name)] for name in ("image", *columns))
+        images, xs, ys = (self.model.values[self.model.names.index(name)] for name in columns)
         self.marks = TableMarks(images, xs, ys, self._row_names(), self)
         self.marks_action: QtGui.QAction = self._action(
             "Marks", "", lambda: self.show_marks(self.marks_action.isChecked()), ui.marksButton)
@@ -339,16 +341,20 @@ class ResultWindow(QtWidgets.QWidget):
         ui.marksButton.setToolTip("Mark the rows shown on the images in the viewers")
         self.show_action = self._action("Show", "Ctrl+I", self.show_on_image, ui.showButton)
         ui.showButton.setToolTip("Go to the row's position on its image (Ctrl+I, or double-click the row)")
+        self.photometry_action = self._action("Use in Photometry", "", self.use_in_photometry, ui.photometryButton)
+        ui.photometryButton.setToolTip("Measure these stars: put the rows shown, of one image, in the Photometry form")
         ui.table.doubleClicked.connect(lambda index: self.show_on_image())
         ui.table.selectionModel().selectionChanged.connect(lambda *args: self._mark_rows())
         self.model.modelReset.connect(self._mark_rows)
         self.main.files_changed.connect(self._images_changed)
 
     def _row_names(self) -> list[str]:
-        """Return what each mark is called: the row's ``id`` or ``label``, else its number in the table."""
+        """Return what each mark is called: the row's ``id`` or ``label`` (nothing if empty), else its number."""
         for name in ("id", "label"):
             if name in self.model.names:
-                return [str(value) for value in self.model.values[self.model.names.index(name)].tolist()]
+                column = self.model.names.index(name)
+                values, missing = self.model.values[column].tolist(), self.model.missing[column].tolist()
+                return ["" if gone else str(value) for value, gone in zip(values, missing, strict=True)]
         return [str(number) for number in range(1, len(self.model.plain) + 1)]
 
     def show_marks(self, on: bool = True) -> None:
@@ -388,6 +394,23 @@ class ResultWindow(QtWidgets.QWidget):
         self.show_marks()
         self.main.activate(viewer)
 
+    def use_in_photometry(self) -> None:
+        """Put the rows shown in the Photometry form's list: those of the image in the viewer used last, if any.
+
+        Without one, those of the first image shown. A star measured in several apertures goes in once.
+        """
+        if self.marks is None:
+            return
+        viewer = self.main.last_viewer()
+        paths = [viewer.frame.path] if viewer is not None and viewer.frame is not None else []
+        path = next((path for path in (*paths, *self.marks.images) if len(self.marks.on(path))), None)
+        if path is None:
+            self.main.show_message("Use in Photometry: no row with a position is shown", error=True)
+            return
+        rows = self.model.rows[np.isin(self.model.rows, self.marks.on(path))]  # in the order shown
+        points = list(dict.fromkeys((x, y) for x, y in self.marks.points[rows].tolist()))
+        cast("PhotometryForm", self.main.open_tool("Photometry")).use(points, path)
+
     def _images_changed(self, paths: list[Path]) -> None:
         """Say that an image was written since: the positions may not fit it any more."""
         if self.marks is not None:
@@ -419,6 +442,7 @@ class ResultWindow(QtWidgets.QWidget):
         if self.changed_images:
             text += f" · {len(self.changed_images)} image(s) changed since"
         self.ui.summary.setText(text)
+        self.ui.summary.setToolTip(text)
 
     # ----- copy, export, plot -----------------------------------------------------
 
@@ -449,7 +473,7 @@ class ResultWindow(QtWidgets.QWidget):
     def _context_menu(self, position: QtCore.QPoint) -> None:
         menu = QtWidgets.QMenu(self)
         if self.marks is not None:
-            menu.addActions([self.marks_action, self.show_action])
+            menu.addActions([self.marks_action, self.show_action, self.photometry_action])
             menu.addSeparator()
         menu.addActions([self.copy_action, self.export_action, self.plot_action])
         self.main.show_menu(menu, self.ui.table.viewport().mapToGlobal(position))

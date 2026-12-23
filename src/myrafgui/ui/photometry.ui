@@ -1,0 +1,424 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Photometry</class>
+ <widget class="QWidget" name="Photometry">
+  <layout class="QVBoxLayout" name="photometryLayout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <layout class="QHBoxLayout" name="tabsLayout">
+     <item>
+      <widget class="QToolButton" name="starsTab">
+       <property name="text">
+        <string>Stars</string>
+       </property>
+       <property name="toolTip">
+        <string>The stars to measure</string>
+       </property>
+       <property name="checkable">
+        <bool>true</bool>
+       </property>
+       <property name="autoExclusive">
+        <bool>true</bool>
+       </property>
+       <property name="checked">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="optionsTab">
+       <property name="text">
+        <string>Measurement</string>
+       </property>
+       <property name="toolTip">
+        <string>Apertures, sky, centring and magnitudes</string>
+       </property>
+       <property name="checkable">
+        <bool>true</bool>
+       </property>
+       <property name="autoExclusive">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="headersTab">
+       <property name="text">
+        <string>Header columns</string>
+       </property>
+       <property name="toolTip">
+        <string>Header keywords to add to the table</string>
+       </property>
+       <property name="checkable">
+        <bool>true</bool>
+       </property>
+       <property name="autoExclusive">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="tabsSpacer">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>10</width>
+         <height>10</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QStackedWidget" name="pages">
+     <property name="currentIndex">
+      <number>0</number>
+     </property>
+     <widget class="QWidget" name="starsPage">
+      <layout class="QVBoxLayout" name="starsLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QCheckBox" name="track">
+         <property name="text">
+          <string>Track the stars through the images</string>
+         </property>
+         <property name="toolTip">
+          <string>The positions are given on one image, the reference; every other image is matched to it, so the images need not be aligned. Without positions, the reference's own stars are measured</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <layout class="QFormLayout" name="trackLayout">
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item row="0" column="0">
+          <widget class="QLabel" name="referenceLabel">
+           <property name="text">
+            <string>Reference</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <layout class="QVBoxLayout" name="referenceLayout"/>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QLabel" name="note">
+         <property name="text">
+          <string/>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <layout class="QVBoxLayout" name="positionsLayout"/>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="optionsPage">
+      <layout class="QFormLayout" name="optionsLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item row="0" column="0">
+        <widget class="QLabel" name="aperturesLabel">
+         <property name="text">
+          <string>Apertures</string>
+         </property>
+         <property name="buddy">
+          <cstring>apertures</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QLineEdit" name="apertures">
+         <property name="toolTip">
+          <string>Radii of the apertures, in pixels: one or more, such as 3 5 8</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="annulusLabel">
+         <property name="text">
+          <string>Sky ring</string>
+         </property>
+         <property name="buddy">
+          <cstring>annulus</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="1">
+        <layout class="QHBoxLayout" name="annulusLayout">
+         <item>
+          <widget class="QLineEdit" name="annulus">
+           <property name="toolTip">
+            <string>Inner radius of the ring the sky is measured in, in pixels (IRAF's annulus)</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLineEdit" name="dannulus">
+           <property name="toolTip">
+            <string>Width of the ring, in pixels (IRAF's dannulus)</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item row="2" column="0">
+        <widget class="QLabel" name="salgorithmLabel">
+         <property name="text">
+          <string>Sky level</string>
+         </property>
+         <property name="buddy">
+          <cstring>salgorithm</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="1">
+        <widget class="QComboBox" name="salgorithm">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>How the sky level is taken from the ring's pixels (IRAF's salgorithm)</string>
+         </property>
+         <item>
+          <property name="text">
+           <string>mode</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>median</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>mean</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>centroid</string>
+          </property>
+         </item>
+        </widget>
+       </item>
+       <item row="3" column="0">
+        <widget class="QLabel" name="calgorithmLabel">
+         <property name="text">
+          <string>Centring, box</string>
+         </property>
+         <property name="buddy">
+          <cstring>calgorithm</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="1">
+        <layout class="QHBoxLayout" name="centringLayout">
+         <item>
+          <widget class="QComboBox" name="calgorithm">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="toolTip">
+            <string>auto: centroid when tracking, else none, as in IRAF (calgorithm)</string>
+           </property>
+           <item>
+            <property name="text">
+             <string>auto</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>none</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>centroid</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLineEdit" name="cbox">
+           <property name="toolTip">
+            <string>Width of the box a star is centred in, in pixels (IRAF's cbox)</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item row="4" column="0">
+        <widget class="QLabel" name="zmagLabel">
+         <property name="text">
+          <string>Zero point</string>
+         </property>
+         <property name="buddy">
+          <cstring>zmag</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="4" column="1">
+        <widget class="QLineEdit" name="zmag">
+         <property name="toolTip">
+          <string>The magnitude of one count per second (IRAF's zmag)</string>
+         </property>
+        </widget>
+       </item>
+       <item row="5" column="0">
+        <widget class="QLabel" name="itimeLabel">
+         <property name="text">
+          <string>Exposure time</string>
+         </property>
+         <property name="buddy">
+          <cstring>itime</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="5" column="1">
+        <widget class="QComboBox" name="itime">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="editable">
+          <bool>true</bool>
+         </property>
+         <property name="toolTip">
+          <string>Seconds, or the header keyword that has them, such as EXPTIME (IRAF's itime)</string>
+         </property>
+        </widget>
+       </item>
+       <item row="6" column="0">
+        <widget class="QLabel" name="epaduLabel">
+         <property name="text">
+          <string>Gain</string>
+         </property>
+         <property name="buddy">
+          <cstring>epadu</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="6" column="1">
+        <widget class="QComboBox" name="epadu">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="editable">
+          <bool>true</bool>
+         </property>
+         <property name="toolTip">
+          <string>Electrons per count, or the header keyword that has it (IRAF's epadu)</string>
+         </property>
+        </widget>
+       </item>
+       <item row="7" column="0">
+        <widget class="QLabel" name="readnoiseLabel">
+         <property name="text">
+          <string>Read noise</string>
+         </property>
+         <property name="buddy">
+          <cstring>readnoise</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="7" column="1">
+        <widget class="QLineEdit" name="readnoise">
+         <property name="toolTip">
+          <string>Electrons. Only recorded with the table: as in IRAF's phot, it does not change the errors</string>
+         </property>
+        </widget>
+       </item>
+       <item row="8" column="1">
+        <widget class="QCheckBox" name="fwhmGauss">
+         <property name="text">
+          <string>Also fit a Gaussian to each star (slow)</string>
+         </property>
+         <property name="toolTip">
+          <string>Adds the width of a fitted 2-D Gaussian, fwhm_gauss</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="headersPage">
+      <layout class="QVBoxLayout" name="headersLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

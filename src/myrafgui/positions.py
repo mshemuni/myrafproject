@@ -1,9 +1,9 @@
 """The list of positions a form works on: picked on the image, typed, pasted, detected or read from a file.
 
-:class:`PositionsBox` goes into a form (Statistics; later Photometry, WCS
-and Align). It owns a :class:`myrafgui.picking.MarkPicker`, so the list and
-the marks on the image always show the same thing: a change or a selection in
-one shows in the other.
+:class:`PositionsBox` goes into a form (Statistics, Photometry; later WCS). It
+owns a :class:`myrafgui.picking.MarkPicker`, so the list and the marks on the
+image always show the same thing: a change or a selection in one shows in the
+other.
 
 - "Pick on image" picks on the viewer used last; without one, the files
   chosen in the tree are opened first.
@@ -307,7 +307,18 @@ class PositionsBox(QtWidgets.QWidget):
     def _fill(self, points: list[Point], path: Path, wcs: WCS | None) -> None:
         if self.picker.viewer is None:
             self.picker.set_image(path, wcs)
-        self.picker.replace(points)
+        self.picker.replace(points, path)
+
+    def use(self, points: list[Point], path: Path) -> None:
+        """Replace the list with ``points`` measured on the image ``path``, once its header is read (for the WCS)."""
+        def read(progress: Any, cancel: Any) -> Any:
+            return celestial_wcs(Fits.from_path(path).pure_header())
+
+        def filled(wcs: Any) -> None:
+            self._fill(points, path, wcs)
+            self.main.show_message(f"{self.form.title}: {len(points)} position(s) of {path.name}")
+
+        self.form.start(f"Positions · {path.name}", read, filled)
 
     def load(self) -> None:
         """Ask for a table file and replace the list with its positions."""

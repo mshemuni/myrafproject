@@ -349,7 +349,13 @@ src/myrafgui/
   - Forms load them lazily (`FitsArray.from_paths`) and write results with `FitsArray.save(directory)` or `save_to`. An operation that would rewrite files in place asks for confirmation once per form ("don't ask again" is the setting `gui.confirm_in_place`).
   - `import_video` saves the frames to a folder the user picks, which removes the `is_temp` workaround.
   - The display keeps an in-memory `Fits`, so a preview doesn't need a file.
-- **Photometry form:** fields for the IRAF parameters (apertures, annulus, dannulus, zmag, itime, epadu, readnoise, centering and sky algorithms) and for tracking (`track`, `reference`), passed to `photometry(...)`. The readnoise field's tooltip says it is recorded only and does not change the errors. The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
+- **Photometry form** (issue #45): fields for the IRAF parameters and for tracking, passed to `photometry(...)`. Three pages:
+  - Stars: the positions list, "Track the stars through the images" (`track`) and the reference image. Without a choice, the reference is the image the stars were marked on, not the frame the viewer shows now; for typed positions it is the first of the files. A star marked on one image and used as a position on another reference is said. Tracking without positions measures the reference's own stars.
+  - Measurement: apertures (one or more), sky ring (`annulus`, `dannulus`) and level (`salgorithm`), centring (`calgorithm`; "auto" is the library's choice, centroid when tracking, else none) and `cbox`, `zmag`, `itime` and `epadu` (a number or a header keyword), `readnoise` (its tooltip says it is recorded only and does not change the errors), `fwhm_gauss`.
+  - Header columns: the same keyword lists as Hselect.
+  - After tracking, the stars are marked where they were measured on each image, and a message says how many images were matched, placed by the WCS, not matched or skipped.
+  - Options are kept under v3's keys (`operations.photometry`, `ZMag`), new ones beside them; new files start with IRAF's defaults. v3's exposure "None" counts as 1, and its empty list of apertures as 3.
+  - The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
 - **Theme setting:** "System" or a qt-themes theme (default `one_dark_two`); v3's custom colours (`SCHEMA`) become a MYRaf theme.
 - **Analyze storage window** (Tools → Analyze storage): lists leftover temporary sessions with size, date, frames and status, with Restore (opens the finished frames) and Delete for each. It never opens on its own. At startup and before spilling, the GUI checks free disk space; only if it is low and MYRaf leftovers use space does a small notice offer to open the window.
 - **Detection form** (issue #44): one list chooses what to find, and only its options show.
@@ -360,7 +366,8 @@ src/myrafgui/
   - Marks draws the rows shown on their own image in every viewer, Compare included: the filter hides marks, the selected rows are orange, each table has its own colour. Closing the table removes them. They only show; picking is drawn over them.
   - Show (Ctrl+I, or a double-click on the row) goes to the row's frame and position, and opens a viewer if none has the image.
   - The table says when one of its images was changed since.
-  - "Use in Photometry", which copies the rows shown into the Photometry form's list, comes with that form (issue #45).
+  - "Use in Photometry" (issue #45) puts the rows shown in the Photometry form's list, in the order shown: those of the image in the viewer used last, else of the first image in the table, as a position belongs to one image. A star measured in several apertures goes in once, and is drawn as one mark.
+  - Photometry's tables name the image in `file`; the others in `image`.
 - **Astrometry form:** calls `solve_field`, with the astrometry.net API key field from the settings.
 - **Import form:** `from_image` (pictures), `from_video` and `from_cube`; the frames go to the "unsaved" group until saved.
 - **WCS form:** `skys_to_pixels` accepts typed RA/Dec in degrees or sexagesimal.
@@ -388,7 +395,7 @@ src/myrafgui/
     | Viewer, while picking | Select all (Ctrl+A), Deselect all (Esc), Remove selected (Delete), Remove all (asks when there are many), Snap to star, Add mark here, Undo (Ctrl+Z), Finish picking |
     | Viewer, otherwise | Fit (Home), Reset view, Copy position (x, y, and RA/Dec with a WCS; Ctrl+C copies the cursor's) |
     | File tree | Rename group (F2), Merge groups (Ctrl+M), Group by…, Show, Show in new viewer, Play, Compare (two selected), Remove from list (Delete), Show in folder, Save as… |
-    | Result table | Marks, Show (tables with pixel positions); Copy, Export…, Plot… |
+    | Result table | Marks, Show, Use in Photometry (tables with pixel positions); Copy, Export…, Plot… |
     | Empty MDI area | Tile, Cascade, Tabs |
 - **Settings:**
   - `settings.json` and `observatories.json` keep their current file names and structure, so existing users keep their settings.
@@ -574,10 +581,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.113**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.114**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.114 | 2026-12-23 | Photometry form described as built (issue #45): three pages, tracking with the image the stars were marked on as the reference, IRAF's defaults under v3's setting keys. "Use in Photometry" takes the rows of one image. |
 | v0.0.113 | 2026-12-23 | Detection form and marks of result tables on the images described (issue #44); phase 7e split into three parts (#44–#46). New library methods `background_level` (level and RMS as a table) and `background_map` (written to a folder), shared by the form and `myraf background`; background maps no longer go to an "unsaved" group, which v0.0.101 removed. A batch may have images without sources, and mix images with and without a WCS (`sky_centroid` is then missing for those without). |
 | v0.0.112 | 2026-12-23 | Calibration forms described (issue #39), the last part of phase 7d: CCDProc, Combine and Cosmic clean. Corrections check every image before changing any and refuse a master that is one of the images in place; default options in the settings are now IRAF's and the library's, v3 files keep their own. |
 | v0.0.111 | 2026-12-23 | Arithmetic and Align forms described (issue #38), with one field for choosing a second image (`choosing.py`). In place, an operand, reference or master that is itself one of the images is copied before the batch; crossed pairs are refused. |

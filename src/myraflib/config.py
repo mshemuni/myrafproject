@@ -47,7 +47,7 @@ DEFAULT_OBSERVATORIES: dict[str, dict[str, float]] = {RESERVED_OBSERVATORY: {"la
 # v3's settings (same structure and keys), then v4's additions. A default that differed from IRAF's or the
 # library's is now theirs; a file written by v3 keeps its own values.
 DEFAULT_SETTINGS: dict[str, Any] = {
-    "ZMag": 25,
+    "ZMag": 25.0,
     "display": {"interval": 100},
     "operations": {
         "arithmetic": {"operation": 0, "default_value": 0},
@@ -66,10 +66,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "transform": {"align": {"maximum_control_point": 50, "detection_sigma": 5.0, "minimum_area": 50}},
         "ccdproc": {"exposure": "auto", "force": False},
         "photometry": {
+            # IRAF's options. kind: v3's choice of back end, which v4 does not have.
             "kind": 0,
-            "exposure": "None",
-            "apertures": [],
+            "exposure": "1",  # itime: seconds, or a header keyword; v3's "None" counts as 1
+            "apertures": [3.0],
             "headers_to_extract": [],
+            "annulus": 10.0, "dannulus": 10.0, "salgorithm": "mode", "calgorithm": "auto", "cbox": 5.0, "epadu": "1",
+            "readnoise": 0.0, "fwhm_gauss": False, "track": False,
             "sextractor": {
                 # SExtractor's and IRAF's options. sigma: extract's threshold; maximum_area: its fewest pixels.
                 "extract": {"sigma": 1.5, "maximum_area": 5.0, "deblend": True, "n_levels": 32, "contrast": 0.005,

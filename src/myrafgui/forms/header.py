@@ -133,29 +133,35 @@ class CurrentHeader(QtCore.QObject):
             self.read()
 
 
+class HeaderKeywords(KeywordPicker):
+    """Choosing among the keywords of the file last clicked in the tree, shown with their values."""
+
+    def __init__(self, window: MainWindow, tip: str) -> None:
+        super().__init__(tip, "Order in the table", typing=True)
+        self.header = CurrentHeader(window, self)
+        self.header.changed.connect(self._list)
+        self._list()
+
+    def _list(self) -> None:
+        path, error = self.header.path, self.header.error
+        if path is None:
+            source = "Click a file to list its keywords"
+        else:
+            source = f"{path.name}: cannot be read ({error})" if error else f"Keywords of {path.name}"
+        self.set_keywords({key: show_value(value) for key, (value, _) in self.header.cards.items()}, source)
+
+
 class HselectForm(BaseForm):
     """Chosen header keywords of the files, in a result window."""
 
     title = "Hselect"
 
     def build(self) -> None:
-        self.picker = KeywordPicker("Tick the keywords to show", "Order in the table", typing=True)
+        self.picker = HeaderKeywords(self.main, "Tick the keywords to show")
         layout = QtWidgets.QVBoxLayout(self.ui.body)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.picker)
         self.ui.formLayout.setStretchFactor(self.ui.body, 1)  # the lists take the window's free height
-        self.header = CurrentHeader(self.main, self)
-        self.header.changed.connect(self._offer)
-        self._offer()
-
-    def _offer(self) -> None:
-        """List the keywords of the file last clicked in the tree, with their values."""
-        path, error = self.header.path, self.header.error
-        if path is None:
-            source = "Click a file to list its keywords"
-        else:
-            source = f"{path.name}: cannot be read ({error})" if error else f"Keywords of {path.name}"
-        self.picker.set_keywords({key: show_value(value) for key, (value, _) in self.header.cards.items()}, source)
 
     def operation(self, save_to: Path | None) -> Operation:
         keys = self.picker.chosen()

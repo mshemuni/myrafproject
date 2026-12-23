@@ -367,11 +367,12 @@ def test_marks_menu(window: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPa
                         lambda menu, position: shown.append([action.text() for action in menu.actions()]))
     table = _found(window, qtbot)
     table._context_menu(QtCore.QPoint(5, 5))
-    assert shown == [["Marks", "Show", "", "Copy", "Export…", "Plot…"]]
+    assert shown == [["Marks", "Show", "Use in Photometry", "", "Copy", "Export…", "Plot…"]]
 
 
 def test_position_columns_and_colours() -> None:
-    assert position_columns(["image", "x", "y"]) == ("x", "y")
+    assert position_columns(["image", "x", "y"]) == ("image", "x", "y")
+    assert position_columns(["file", "x", "y", "x_centroid", "y_centroid"]) == ("file", "x_centroid", "y_centroid")
     assert position_columns(["x", "y"]) is None and position_columns(["image", "x"]) is None
     layers = Layers()
     tables = [TableMarks(np.array(["a.fits"]), np.array([1.0]), np.array([np.nan]), ["1"])

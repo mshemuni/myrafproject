@@ -227,6 +227,6 @@ def test_default_is_not_the_stored_value() -> None:
     config.set(key, "None")
     assert config.get(key) == "None" and config.default(key) == "auto"
     config.default("operations.photometry.apertures").append(3)
-    assert config.default("operations.photometry.apertures") == []  # a copy
+    assert config.default("operations.photometry.apertures") == [3.0]  # a copy
     with pytest.raises(ValueError, match="key"):
         config.default("operations.nothing")

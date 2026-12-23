@@ -184,6 +184,11 @@ class MainWindow(QtWidgets.QMainWindow):
             if window.widget() is widget:
                 self.ui.mdi.setActiveSubWindow(window)
 
+    def open_tool(self, name: str) -> object:
+        """Open the tool called ``name`` (see :data:`myrafgui.tools.GROUPS`) and return its window."""
+        opener = next(tool.open for tools in GROUPS.values() for tool in tools if tool.name == name)
+        return opener(self) if opener is not None else None
+
     def open_once(self, kind: type[Window], title: str, width: int = 620, height: int = 620) -> Window:
         """Open the one window of ``kind`` (made as ``kind(self)``), or bring it to the front."""
         for window in self.ui.mdi.subWindowList():
@@ -203,7 +208,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def show_table(self, table: Any, title: str) -> ResultWindow:
         """Show a result table in a new window."""
         results = ResultWindow(self, table, title)
-        self.add_window(results, title).resize(620, 420)
+        self.add_window(results, title).resize(620 if results.marks is None else 760, 420)  # room for its buttons
         return results
 
     def viewers(self) -> list[Viewer]:

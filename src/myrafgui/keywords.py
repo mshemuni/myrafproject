@@ -9,7 +9,7 @@ the search box ticks the keyword typed, also one the list does not have.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from PySide6 import QtCore, QtWidgets
 
@@ -70,6 +70,19 @@ class KeywordPicker(QtWidgets.QWidget):
             if item.data(KEY) in keys:
                 item.setCheckState(QtCore.Qt.CheckState.Checked)
 
+    def choose(self, keys: Sequence[str]) -> None:
+        """Tick ``keys`` in this order and no others, adding those the list does not have."""
+        for index in range(self.ui.keys.count()):
+            self.ui.keys.item(index).setCheckState(QtCore.Qt.CheckState.Unchecked)
+        for key in keys:
+            self._add(key)
+
+    def _add(self, key: str) -> None:
+        """Tick ``key``, adding it when the list does not have it."""
+        if key not in [self.ui.keys.item(index).data(KEY) for index in range(self.ui.keys.count())]:
+            self._offer(key, ABSENT, False)
+        self.tick(key)
+
     def chosen(self) -> list[str]:
         """Return the ticked keywords in the chosen order."""
         return [self.ui.order.item(index).text() for index in range(self.ui.order.count())]
@@ -79,10 +92,8 @@ class KeywordPicker(QtWidgets.QWidget):
         key = self.ui.search.text().strip().upper()
         if not key:
             return
-        if key not in [self.ui.keys.item(index).data(KEY) for index in range(self.ui.keys.count())]:
-            self._offer(key, ABSENT, False)
         self.ui.search.clear()
-        self.tick(key)
+        self._add(key)
 
     def filter(self, text: str) -> None:
         """Show only the keywords containing ``text`` (case ignored)."""

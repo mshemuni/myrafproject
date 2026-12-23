@@ -241,6 +241,7 @@ class MarkPicker(Picker):
         super().__init__(title, parent)
         self.points: list[Point] = []
         self.selected: set[int] = set()
+        self.marked_on: Path | None = None  # the image shown at the last change: the viewer may have moved on
         self._drag: tuple[Point, list[Point]] | None = None  # where it started, and the marks then
         self._dragging = False
         self.select_all_action = self.action("Select all", self.select_all, "Ctrl+A")
@@ -256,18 +257,18 @@ class MarkPicker(Picker):
     # ----- the list ---------------------------------------------------------------
 
     def state(self) -> Any:
-        return list(self.points), set(self.selected)
+        return list(self.points), set(self.selected), self.marked_on
 
     def restore(self, state: Any) -> None:
-        self.points, self.selected = list(state[0]), set(state[1])
+        self.points, self.selected, self.marked_on = list(state[0]), set(state[1]), state[2]
 
     def add(self, points: Iterable[Point]) -> None:
         """Add marks at the end of the list."""
         self._set([*self.points, *points], self.selected)
 
-    def replace(self, points: Iterable[Point]) -> None:
-        """Put ``points`` in place of the whole list."""
-        self._set(list(points), set())
+    def replace(self, points: Iterable[Point], on: Path | None = None) -> None:
+        """Put ``points`` in place of the whole list; they are ``on`` this image, or on the one shown."""
+        self._set(list(points), set(), on)
 
     def set_point(self, index: int, x: float, y: float) -> None:
         """Move one mark, e.g. as typed in the form."""
@@ -296,12 +297,12 @@ class MarkPicker(Picker):
         buttons = QtWidgets.QMessageBox.StandardButton
         return QtWidgets.QMessageBox.question(QtWidgets.QApplication.activeWindow(), self.title, text) == buttons.Yes
 
-    def _set(self, points: list[Point], selected: set[int]) -> None:
+    def _set(self, points: list[Point], selected: set[int], on: Path | None = None) -> None:
         """Change the list, keeping the old one for undo (nothing happens when it is the same)."""
-        if points == self.points:
+        if points == self.points and on in (None, self.marked_on):
             return
         self.remember()
-        self.points, self.selected = points, set(selected)
+        self.points, self.selected, self.marked_on = points, set(selected), on or self.path
         self._changed()
 
     # ----- the selection ------------------------------------------------------------
@@ -387,6 +388,7 @@ class MarkPicker(Picker):
         for index in self.selected:
             old_x, old_y = points[index]
             self.points[index] = (old_x + x - from_x, old_y + y - from_y)
+        self.marked_on = self.path
         self._changed()
 
     def drop(self) -> None:
