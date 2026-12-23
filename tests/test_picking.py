@@ -1,12 +1,14 @@
 """Phase 7b: picking on the image: marks and the rectangle in the viewer, and the form's list of positions."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
-from astropy.table import MaskedColumn, QTable
+from astropy.table import MaskedColumn, QTable, Table
 
 pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
@@ -576,6 +578,35 @@ def test_save_and_load(window: MainWindow, qtbot: Any, stars: Path, tmp_path: Pa
     monkeypatch.setattr(dialogs, "getOpenFileName", lambda *args: (str(other), ""))
     box.ui.loadButton.click()
     assert "other.csv not loaded: no x/y" in _messages(window) and len(box.points()) == 3
+
+
+@pytest.mark.parametrize(("axes", "cells"), [
+    (("GLON-TAN", "GLAT-TAN"), ["00:12:32.32", "+72:38:59.8"]),
+    (("HPLN-TAN", "HPLT-TAN"), ["", ""]),  # the sun: no RA and Dec
+])
+def test_marks_on_images_with_other_axes(window: MainWindow, qtbot: Any, tmp_path: Path, axes: tuple[str, str],
+                                         cells: list[str], sky_header: Callable[..., fits.Header]) -> None:
+    path = tmp_path / "other.fits"
+    fits.PrimaryHDU(_sky((100, 100)), sky_header(*axes)).writeto(path)
+    box = _form(window, qtbot, path).positions
+    window.display([path], "other")
+    shown = window.last_viewer()
+    assert shown is not None
+    box.pick()
+    _settle(qtbot, shown)
+    box.picker.add([(30, 30)])
+    box.picker.select([0])
+    _drag(shown.canvas, (30, 30), (40, 40), (49, 49))
+    assert _near(box.points(), [(49, 49)], 0.5)
+    box.picker.set_point(0, 49.0, 49.0)
+    assert [box.model.index(0, column).data() for column in (2, 3)] == cells
+    table = box.table()
+    if cells[0]:
+        right = SkyCoord(120, 10, unit="deg", frame="galactic").icrs
+        assert (table["ra"][0].value, table["dec"][0].value) == pytest.approx((right.ra.deg, right.dec.deg))
+        assert _near(table_positions(Table(table)["ra", "dec"], box.picker.wcs), [(49, 49)], 1e-5)
+    else:
+        assert table.colnames == ["id", "x", "y"]
 
 
 def test_the_cli_reads_a_saved_list(window: MainWindow, qtbot: Any, stars: Path, tmp_path: Path,

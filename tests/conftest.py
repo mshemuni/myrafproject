@@ -2,6 +2,7 @@
 
 import tempfile
 import warnings
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -67,6 +68,24 @@ def small_header() -> fits.Header:
     header["CD1_1"], header["CD1_2"], header["CD2_1"], header["CD2_2"] = -1e-4, 0.0, 0.0, 1e-4
     header["OBJECT"] = "test"
     return header
+
+
+@pytest.fixture
+def sky_header() -> Callable[..., fits.Header]:
+    """Make a header with any axes, for example ``sky_header("GLON-TAN", "GLAT-TAN")``, and more keywords.
+
+    The 0-based pixel (49, 49) is at longitude 120°, latitude 10°.
+    """
+    def make(first: str, second: str, step: float = 0.001, **keywords: object) -> fits.Header:
+        header = fits.Header()
+        for axis, kind, sign in ((1, first, -1), (2, second, 1)):
+            header[f"CTYPE{axis}"], header[f"CRPIX{axis}"] = kind, 50.0
+            header[f"CRVAL{axis}"] = 10.0 if kind.startswith(("DEC", "GLAT", "SLAT", "ELAT", "HPLT")) else 120.0
+            header[f"CDELT{axis}"] = sign * step
+        header.update(keywords)
+        return header
+
+    return make
 
 
 @pytest.fixture

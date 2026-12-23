@@ -10,8 +10,9 @@ and color; the image; a colour bar with the limits.
   Shift+wheel rotates; right drag sets contrast. These change only the view.
   A right click without dragging opens the menu: Fit, Reset view, Copy
   position (Ctrl+C copies the cursor's).
-- Info: 0-based ``x``, ``y``, the pixel value, and α/δ when the image has
-  a celestial WCS. Dragging in the panner pans.
+- Info: 0-based ``x``, ``y``, the pixel value, and α/δ (ICRS, whatever the
+  axes and the equinox of the WCS) where the image has them. Dragging in the
+  panner pans.
 - The images are drawn in the pixels of the screen, and the zoom counts these
   (:mod:`myrafgui.canvas`). At 1:1, a pixel of the image takes one of them.
 - Several files make frames: play/pause, step, slider, fps and loop. Every
@@ -49,10 +50,11 @@ from ginga.canvas.CanvasObject import get_canvas_types
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
-from myrafgui.canvas import CanvasView, ColourBar
+from myrafgui.canvas import CanvasView, ColourBar, format_number
 from myrafgui.marks import Layers
 from myrafgui.picking import REACH, Overlay, Picker
 from myrafgui.ui.ui_viewer import Ui_Viewer
+from myraflib import _sky
 from myraflib.config import config
 from myraflib.fits import Fits
 
@@ -81,7 +83,7 @@ LIMITS: dict[str, tuple[str, dict[str, Any]]] = {
 
 @dataclass
 class Frame:
-    """One image as shown: its pixels, its celestial WCS (``None`` without one) and its OBJECT."""
+    """One image as shown: its pixels, its WCS (``None`` when it has no RA and Dec) and its OBJECT."""
 
     path: Path
     data: npt.NDArray[Any]
@@ -98,12 +100,13 @@ def load_frame(path: Path) -> Frame:
 
 
 def celestial_wcs(header: fits.Header) -> WCS | None:
-    """Return the header's celestial WCS, or ``None`` when it has none."""
+    """Return the header's WCS, or ``None`` when no RA and Dec come from it: no WCS, a broken one, a solar image."""
     try:
         wcs = WCS(header, naxis=2)
+        _sky.system(wcs)
     except Exception:
         return None
-    return wcs if wcs.has_celestial else None
+    return wcs
 
 
 class FrameCache:
@@ -162,16 +165,21 @@ class FrameCache:
 
 
 def sky_position(wcs: WCS, x: float, y: float) -> tuple[str, str]:
-    """Return the sky position of the 0-based pixel ``(x, y)`` as ``hh:mm:ss.ss`` and ``±dd:mm:ss.s``."""
-    sky = wcs.pixel_to_world(x, y)
+    """Return RA and Dec (ICRS) of the 0-based pixel ``(x, y)`` as ``hh:mm:ss.ss`` and ``±dd:mm:ss.s``.
+
+    Both are empty where the projection has no sky (the corners of an all-sky map).
+    """
+    sky = _sky.ra_dec(wcs, x, y)
+    if sky is None:
+        return "", ""
     return (sky.ra.to_string(unit=u.hourangle, sep=":", precision=2, pad=True),
             sky.dec.to_string(unit=u.deg, sep=":", precision=1, pad=True, alwayssign=True))
 
 
 def format_sky(wcs: WCS, x: float, y: float) -> str:
-    """Return ``α hh:mm:ss.ss  δ ±dd:mm:ss.s`` for the 0-based pixel ``(x, y)``."""
+    """Return ``α hh:mm:ss.ss  δ ±dd:mm:ss.s`` for the 0-based pixel ``(x, y)``, or ``""`` where there is no sky."""
     ra, dec = sky_position(wcs, x, y)
-    return f"α {ra}  δ {dec}"
+    return f"α {ra}  δ {dec}" if ra else ""
 
 
 def pixel_value(data: npt.NDArray[Any] | None, x: float, y: float) -> float | None:
@@ -935,13 +943,13 @@ class Viewer(QtWidgets.QWidget):
             return info
         value = pixel_value(self.frame.data, x, y)
         if value is not None:
-            info["value"] = f"{value:.6g}"
+            info["value"] = format_number(value)
             if self.frame.wcs is not None:
                 info["wcs"] = format_sky(self.frame.wcs, x, y)
         return info
 
     def copy_position(self, x: float | None = None, y: float | None = None) -> None:
-        """Copy a position (default: the cursor's last) as ``x y``, with ``ra dec`` when the image has a WCS."""
+        """Copy a position (default: the cursor's last) as ``x y``, with ``ra dec`` (ICRS) when it has them."""
         if x is None or y is None:
             if self.pointer is None:
                 return
@@ -949,7 +957,7 @@ class Viewer(QtWidgets.QWidget):
         parts = [f"{x:.2f}", f"{y:.2f}"]
         if self.frame is not None and self.frame.wcs is not None:
             parts += sky_position(self.frame.wcs, x, y)
-        QtWidgets.QApplication.clipboard().setText(" ".join(parts))
+        QtWidgets.QApplication.clipboard().setText(" ".join(filter(None, parts)))
 
     def _motion(self, view: Any, button: Any, data_x: float, data_y: float) -> bool:
         self.pointer = (data_x, data_y)

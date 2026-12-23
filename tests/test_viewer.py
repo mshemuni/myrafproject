@@ -198,6 +198,41 @@ def test_celestial_wcs() -> None:
     assert viewer.celestial_wcs(fits.Header({"CTYPE1": "nonsense", "NAXIS": "x"})) is None
 
 
+@pytest.mark.parametrize(("axes", "keywords", "wcs"), [
+    (("RA---TAN", "DEC--TAN"), {}, "α 08:00:00.00  δ +10:00:00.0"),
+    (("RA---TAN", "DEC--TAN"), {"RADESYS": "FK4", "EQUINOX": 1950.0}, "α 08:02:43.83  δ +09:51:33.8"),
+    (("GLON-TAN", "GLAT-TAN"), {}, "α 00:12:32.32  δ +72:38:59.8"),
+    (("ELON-TAN", "ELAT-TAN"), {}, "α 08:18:27.26  δ +29:54:19.7"),
+    (("HPLN-TAN", "HPLT-TAN"), {}, ""),  # the sun: no RA and Dec
+    (("RA---AIT", "DEC--AIT"), {"step": 4.0}, "α 08:00:00.00  δ +10:00:00.0"),
+])
+def test_ra_and_dec_are_icrs_for_every_kind_of_axes(qtbot: Any, tmp_path: Path, axes: tuple[str, str],
+                                                    keywords: dict[str, Any], wcs: str,
+                                                    sky_header: Callable[..., fits.Header]) -> None:
+    path = tmp_path / "sky.fits"
+    fits.PrimaryHDU(np.full((100, 100), 7.0), sky_header(*axes, **keywords)).writeto(path)
+    shown = _viewer(qtbot, [path])
+    assert shown.info(49, 49) == {"image": "x 49.0  y 49.0 (0-based)", "value": "7", "wcs": wcs}
+    shown.copy_position(49, 49)
+    assert QtWidgets.QApplication.clipboard().text() == " ".join(["49.00", "49.00", *wcs.split()[1::2]])
+    with qtbot.waitSignal(shown.cursor_moved) as moved:  # the other lines and the status bar in every case
+        shown._motion(shown.canvas, None, 0.0, 0.0)
+    assert moved.args == ["x 0.0  y 0.0 (0-based)", "7"] and shown.ui.valueValue.text() == "7"
+    corner = shown.ui.wcsValue.text()
+    assert "nan" not in corner and (corner == "") == (wcs == "" or "step" in keywords)  # no sky beside an all-sky map
+    shown.copy_position(0, 0)
+    assert len(QtWidgets.QApplication.clipboard().text().split()) == (4 if corner else 2)
+
+
+def test_large_values_have_every_digit(qtbot: Any, tmp_path: Path) -> None:
+    values = {1234567.0: "1234567", -1234567.25: "-1234567", 98765432109.0: "98765432109", 63.0: "63",
+              0.123456789: "0.123457", 12345.678: "12345.7", 1e20: "1e+20", np.nan: "nan", np.inf: "inf"}
+    path = tmp_path / "large.fits"
+    fits.PrimaryHDU(np.array([list(values)] * 2)).writeto(path)
+    shown = _viewer(qtbot, [path])
+    assert [shown.info(column, 1)["value"] for column in range(len(values))] == list(values.values())
+
+
 # ----- frames and animation -----------------------------------------------------------
 
 

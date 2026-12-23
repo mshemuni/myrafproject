@@ -2,7 +2,7 @@
 
 import bz2
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -136,6 +136,51 @@ def test_skys_to_pixels_with_strings(sample: Fits) -> None:
     assert table["x"][0].value == pytest.approx(100, abs=0.01)
     table = sample.skys_to_pixels(ra=sky.ra.deg, dec=sky.dec.deg)
     assert table["y"][0].value == pytest.approx(200, abs=1e-6)
+
+
+SYSTEMS = [
+    (("RA---TAN", "DEC--TAN"), {}, SkyCoord(120, 10, unit="deg")),
+    (("DEC--TAN", "RA---TAN"), {}, SkyCoord(120, 10, unit="deg")),  # Dec along the lines
+    (("RA---TAN", "DEC--TAN"), {"RADESYS": "FK4", "EQUINOX": 1950.0},
+     SkyCoord(120, 10, unit="deg", frame="fk4", equinox="B1950")),
+    (("GLON-TAN", "GLAT-TAN"), {}, SkyCoord(120, 10, unit="deg", frame="galactic")),
+    (("GLON-TAN", "GLAT-TAN"), {"RADESYS": "ICRS"}, SkyCoord(120, 10, unit="deg", frame="galactic")),
+    (("SLON-TAN", "SLAT-TAN"), {}, SkyCoord(120, 10, unit="deg", frame="supergalactic")),
+    (("ELON-TAN", "ELAT-TAN"), {}, SkyCoord(120, 10, unit="deg", frame="barycentricmeanecliptic")),
+    (("ELON-TAN", "ELAT-TAN"), {"RADESYS": "FK5", "EQUINOX": 2015.5},
+     SkyCoord(120, 10, unit="deg", frame="barycentricmeanecliptic", equinox="J2015.5")),
+    (("ELON-TAN", "ELAT-TAN"), {"RADESYS": "FK4"},
+     SkyCoord(120, 10, unit="deg", frame="barycentricmeanecliptic", equinox="B1950")),
+]
+
+
+@pytest.mark.parametrize(("axes", "keywords", "middle"), SYSTEMS)
+def test_every_kind_of_axes_gives_icrs(sky_header: Callable[..., fits.Header], axes: tuple[str, str],
+                                       keywords: dict[str, Any], middle: SkyCoord) -> None:
+    image = Fits.from_data_header(np.zeros((100, 100)), sky_header(*axes, **keywords))
+    table = image.pixels_to_skys([49, 10, 90], [49, 80, 20])
+    assert table["sky"].frame.name == "icrs"
+    assert table["sky"][0].separation(middle).arcsec < 1e-3
+    back = image.skys_to_pixels(table["sky"])
+    assert np.allclose(back["x"].value, [49, 10, 90], atol=1e-5)
+    assert np.allclose(back["y"].value, [49, 80, 20], atol=1e-5)
+    answer = Table({"main_id": ["Star"], "ra": [middle.icrs.ra.deg], "dec": [middle.icrs.dec.deg]})
+    with mock.patch("astroquery.simbad.Simbad.query_tap", return_value=answer) as query:
+        found = image.map_to_sky()
+    assert found["x"].value == pytest.approx([49], abs=1e-5) and found["y"].value == pytest.approx([49], abs=1e-5)
+    asked = query.call_args.args[0].split("POLYGON('ICRS', ")[1].rstrip(")").split(", ")
+    corner = image.pixels_to_skys(-0.5, -0.5)["sky"][0]
+    assert [float(number) for number in asked[:2]] == pytest.approx([corner.ra.deg, corner.dec.deg], abs=1e-6)
+
+
+def test_axes_without_ra_and_dec(sky_header: Callable[..., fits.Header]) -> None:
+    solar = Fits.from_data_header(np.zeros((100, 100)), sky_header("HPLN-TAN", "HPLT-TAN"))
+    for ask in (lambda: solar.pixels_to_skys(1, 1), lambda: solar.skys_to_pixels(ra=1, dec=1), solar.map_to_sky):
+        with pytest.raises(CoordinateError, match="the axes HPLN-TAN and HPLT-TAN have no RA and Dec"):
+            ask()
+    unknown = Fits.from_data_header(np.zeros((100, 100)), sky_header("RA---TAN", "DEC--TAN", RADESYS="GAPPT"))
+    with pytest.raises(CoordinateError, match="GAPPT"):
+        unknown.pixels_to_skys(1, 1)
 
 
 def test_not_solved(plain: Fits) -> None:

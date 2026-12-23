@@ -26,11 +26,10 @@ import numpy.typing as npt
 from astropy.nddata import CCDData, StdDevUncertainty
 from astropy.table import QTable
 from astropy.wcs import WCS, DistortionLookupTable, Sip
-from astropy.wcs.utils import wcs_to_celestial_frame
 from scipy import ndimage
 from scipy.signal import convolve2d
 
-from myraflib import _detection, _interp, _matching
+from myraflib import _detection, _interp, _matching, _sky
 from myraflib._storage import LOOKUP_TABLES
 from myraflib.errors import MatchError, MYRafError
 from myraflib.utils import Checker, Fixer
@@ -430,13 +429,8 @@ def _wcs_points(wcs: WCS, reference_wcs: WCS, x: npt.NDArray[np.float64],
     """Return the ``(x, y)`` on the image (``wcs``) of the 0-based reference pixels ``(x, y)``, through RA/Dec."""
     if _same_celestial(wcs, reference_wcs):
         return x, y
-    sky = reference_wcs.pixel_to_world(x.ravel(), y.ravel())
-    sky = sky.transform_to(wcs_to_celestial_frame(wcs))
-    world: list[npt.NDArray[np.float64]] = [np.empty(0), np.empty(0)]
-    world[wcs.wcs.lng] = np.asarray(sky.spherical.lon.deg, dtype=np.float64)
-    world[wcs.wcs.lat] = np.asarray(sky.spherical.lat.deg, dtype=np.float64)
-    in_x, in_y = wcs.all_world2pix(world[0], world[1], 0, quiet=True)
-    return np.asarray(in_x, dtype=np.float64).reshape(x.shape), np.asarray(in_y, dtype=np.float64).reshape(y.shape)
+    in_x, in_y = _sky.carry(reference_wcs, wcs, x.ravel(), y.ravel(), quiet=True)
+    return in_x.reshape(x.shape), in_y.reshape(y.shape)
 
 
 def align(ccd: CCDData, reference: CCDData, method: str = "stars", interpolant: str = "linear",

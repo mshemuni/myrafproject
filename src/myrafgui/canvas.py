@@ -24,6 +24,12 @@ from ginga.qtw import ImageViewQt
 from PySide6 import QtCore, QtGui
 
 
+def format_number(value: float, digits: int = 6) -> str:
+    """Return ``value`` rounded to ``digits`` digits, but with every digit it has before the decimal point."""
+    whole = len(f"{abs(value):.0f}") if abs(value) < 1e15 else 0  # more than a float holds: 1e+20; also nan, inf
+    return f"{value:.{max(digits, whole)}g}"
+
+
 class _Widget(ImageViewQt.RenderWidgetZoom):
     """ginga's widget, painted without enlarging what ginga has drawn."""
 
