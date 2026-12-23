@@ -49,6 +49,7 @@ src/myraflib/
   _detection.py      background (Background2D, box_size=64, filter_size=3), daofind, extract (SourceFinder + SourceCatalog); photutils only
   _photometry.py     one result table; IRAF apphot method (centering, annulus sky, aperture sums, IRAF errors) built on photutils apertures
   _astrometry.py     coordinate parsing, pixels<->skys, map_to_sky (Simbad), solve_field (astrometry.net)
+  _sky.py            pixels <-> RA and Dec in ICRS for every celestial WCS: galactic, supergalactic, ecliptic, B1950
   _matching.py       star-pattern matching (triangle invariants + RANSAC), taken from aafitrans/astroalign (MIT notice at the top); our own code from then on
   _plotting.py       show, coordinate_picker, animation for FitsArray.show
   _worker.py         worker process entry point (`python -m myraflib._worker`): receives task messages, runs one myraflib method per frame
@@ -304,7 +305,7 @@ src/myrafgui/
   palette.py        the Ctrl+K command palette, over the menu bar's actions
   statusbar.py      running job, segmented progress bar, Cancel, cursor position and value
   viewer.py         image window (ginga): Single and Play modes, Blink, view controls, the picking mode
-  canvas.py         the image areas of a viewer: ginga's, drawn in the pixels of the screen
+  canvas.py         the image areas of a viewer: ginga's, drawn in the pixels of the screen; the colour bar; the scale histeq
   keywords.py       choosing header keywords and their order: Group by and Hselect
   picking.py        what a form picks on the image: marks, or a rectangle; undo, actions, drawing
   marks.py          marks on the images for the rows of result tables
@@ -319,7 +320,7 @@ src/myrafgui/
     observatories.py, settings.py, about.py, log.py
   jobs.py           Worker (QRunnable) + signals: progress, result, error; runs library calls off the main thread
   settings.py       thin Qt-side wrapper around myraflib.config (the store itself is shared with the CLI)
-  widgets.py        QToaster, MultiSelectDialog, table/list helpers
+  widgets.py        messages, the dialog of a running job, a label that shortens long names in the middle, helpers for forms
   ui/               .ui files + generated Ui_* modules (pyside6-uic output, committed, never edited by hand; a test checks they match)
   assets/           myraf.png and other icons (package data)
 ```
@@ -329,7 +330,7 @@ src/myrafgui/
     - Each File → Import files… makes a new group of the chosen files. A group can be renamed (F2 or double-click) and groups can be merged (select two or more, Ctrl+M). Group by a header keyword (`group_by`) replaces the group with one group per value, named after it (e.g. "Group 1 · V", "Group 1 · R").
     - Each file is a row; under it, rows with its `imstat` values, as `myraf stat` gives them: `npix`, `mean`, `stddev`, `min`, `max`.
     - Importing reads the files and their statistics as one background job, behind a modal progress dialog that disables the window, with Cancel. Cancel keeps the files imported so far, in the new group. The statistics are computed as files are imported, so the tree never reads files later.
-  - Right, the MDI area (`QMdiArea`). Viewers, forms and result tables open as windows in it; the menu bar and the toolbar offer Tile, Cascade and Tabs (tabs for small screens).
+  - Right, the MDI area (`QMdiArea`). Viewers, forms and result tables open as windows in it; the menu bar and the toolbar offer Tile, Cascade and Tabs (tabs for small screens). A new window opens inside the area, where it covers the others least, and is no larger than the area. Tile does not change the size of MYRaf's window: where there is too little room, the area gets scroll bars (issue #87).
   - Menu bar: File, Edit, View, Calibrate, Geometry, Measure, Header, Window, Tools, Help, with keyboard shortcuts. Ctrl+K opens a command palette that finds any tool by name.
   - Status bar: the running job, the segmented progress bar (one segment per worker), Cancel, and the cursor's 0-based position and value.
   - Keeping the MDI area tidy: a form opens once (opening it again brings it to the front) and runs on the files selected when Run is pressed; double-clicking a file reuses the active viewer, Shift+double-click opens a new one; results open in a new result window; the window layout is saved and restored.
@@ -342,10 +343,10 @@ src/myrafgui/
 - **Statistics form:** `imstat` of the chosen files, or `value` at pixels typed one per line.
 - **Viewer modes:**
   - Single: one image. Double-click a file, or select it and press Space.
-  - Play: the selected files in order, with a frame slider, play/pause, fps and loop, all on one scale so changes in brightness are real; "Blink" (B) switches between the frame shown and the next one, at its own speed (2 per second to start with). Changing frames keeps the place and the zoom.
-  - Compare: two selected files side by side with pan, zoom, rotation and cursor linked; "A − B" adds the difference image beside them (same size only; for display, nothing is saved); "Swap" exchanges them. One window with one set of buttons: zoom, pan, rotation, flips, colours and scale are shared, matched pixel by pixel, not by WCS. The cursor shows as a cross on the other images, and the Value line gives A, B and A − B. Both use A's limits unless "per image" is ticked. Opened from the file tree or the View menu with exactly two files selected; a double-click in the tree never replaces a comparison. More than two images are compared by tiling viewers.
-- **Values at the top of a viewer** (issue #63): the file goes across the whole width, because names are long. Under it stand object, value, WCS, image position, view (zoom and angle) and, with several files, the frame, with the panner and the magnifier beside them. All of them can be read at the size a viewer opens with, 640 x 860.
-- **An image that cannot be read** (issue #67) leaves the view empty, so that the image before is not taken for it. The file line says why, the frame number and the slider go on, and the next image has the zoom, place and limits of the one before. In Compare only its side is empty; without A, B gives the limits. Detect works on the image the viewer is at, and so says that it cannot be read.
+  - Play: the selected files in order, with a frame slider, play/pause, fps and loop, all on one scale so changes in brightness are real; "Blink" (B) switches between the frame shown and the next one, at its own speed (2 per second to start with). Changing frames keeps the place and the zoom. On the last frame, Play starts again from the first, also without loop. The last 12 frames stay in memory, or fewer when they are large (issue #84): together with those read ahead at most a fourth of the memory budget, but always the last two and the next one.
+  - Compare: two selected files side by side with pan, zoom, rotation and cursor linked; "A − B" adds the difference image beside them (same size only; for display, nothing is saved); "Swap" exchanges them. One window with one set of buttons: zoom, pan, rotation, flips, colours and scale are shared, matched pixel by pixel, not by WCS. The cursor shows as a cross on the other images, and the Value line gives A, B and A − B; the WCS line gives the sky position on the image the mouse is on, after its letter. Fitted, both images are seen whole, whatever their shapes (issue #80). Both use A's limits, and with *histeq* A's colours, unless "per image" is ticked. Opened from the file tree or the View menu with exactly two files selected; a double-click in the tree never replaces a comparison. More than two images are compared by tiling viewers.
+- **Values at the top of a viewer** (issue #63): the file goes across the whole width, because names are long. Under it stand object, value, WCS, image position, view (zoom and angle) and, with several files, the frame, with the panner and the magnifier beside them. All of them can be read at the size a viewer opens with, 640 x 860. A name that is still too long loses its middle, so its start and its end can be read; the tooltip has all of it, and so has a copy (issue #85). The value has every digit before its decimal point. The sky position is RA and Dec in ICRS, as everywhere in MYRaf, whatever the axes and the equinox of the image's WCS; a solar image has none (issue #79).
+- **An image that cannot be read** (issue #67) leaves the view empty, so that the image before is not taken for it. The file line says why, without the path; for a cube it names the import form. The frame number and the slider go on, and the next image has the zoom, place and limits of the one before. In Compare only its side is empty; without A, B gives the limits. Detect works on the image the viewer is at, and so says that it cannot be read.
 - **Dependencies go one way:** `myrafcli` and `myrafgui` both use `myraflib`; `myraflib` imports neither of them and never imports Qt (a test checks this). The one `myraf` script points to `myrafcli:main`; `myraf gui` imports `myrafgui` only when run and calls `myrafgui.app:main`. Without the `gui` extra, `myraf gui` prints "install myraf[gui]" instead of an import traceback.
 - **`BaseForm`** holds the shared behaviour (a form that can also only show something says so in `writes()`; it then asks nothing and "Save to" is off): settings load/save, getting files from the tree, running a job, and saving results. After a run in place, the tree's statistics and the open viewers are read again; files saved to a folder become a new group. A form cannot be closed while its job runs. Each form only builds its parameters and calls one `Fits`/`FitsArray` method. This removes the 14 copied settings methods and the per-form helpers.
 - **Background jobs:** every library call runs through `jobs.Worker` on a `QThreadPool`. Progress shows in the status bar and errors in a toast. Several toasts stand above each other. The window stays responsive. Viewer updates stay on the main thread.
@@ -395,21 +396,24 @@ src/myrafgui/
   - "Server" on the Simbad page (issue #50): which Simbad server `map_to_sky` asks, kept in `edit.wcs.simbad_server` (default `simbad.cds.unistra.fr`, CDS's own). The names are astroquery's list, `astroquery.simbad.conf.servers_list`; another name raises `ValueError`. In Python it is `map_to_sky(server=...)`, on the command line `myraf map2sky --server NAME`; without them the setting is used. A batch reads the setting once, so its workers all ask the same server, and astroquery's own `Simbad` object keeps its server.
   - An image without a WCS is named in the error. When Simbad does not answer, or drops the connection, `map_to_sky` raises `SimbadError`, which names the server asked and the others that can be chosen. MYRaf never asks another server by itself.
 - **Image view controls:** these change only the view, never the data (the Rotate tool changes pixels). The cursor readout always shows the true 0-based pixel position and value.
-  - Mouse wheel: zoom, centred on the cursor.
+  - Mouse wheel, also with Ctrl: zoom by √2 a notch, so two notches are a click on "in"; the position under the cursor stays there. "+" and "-" do what "in" and "out" do. The zoom ends where only 4 pixels of the image fill the window, and at a tenth of "fit", or at 1:1 when that is smaller.
   - Left drag (not starting on a selected mark), or drag with the wheel pressed (Qt's `MiddleButton`): pan. No modifier, so a forgotten key never picks by accident.
-  - Shift+wheel: rotate. The viewer reads whichever wheel axis moved, since macOS reports Shift+wheel as a sideways scroll. Ctrl+wheel is not used (users expect it to zoom, and touchpad pinch often arrives as Ctrl+wheel).
+  - Shift+wheel: rotate by 5° a notch. The viewer reads whichever wheel axis moved, since macOS reports Shift+wheel as a sideways scroll.
+  - Touchpad: two fingers pan; a pinch zooms, which often arrives as Ctrl+wheel.
   - Right drag: contrast and brightness, as in DS9.
-  - Viewer toolbar: rotate 90°, flip X/Y, fit to window (Home) and reset.
+  - Viewer toolbar: rotate 90° clockwise, flip X/Y (the buttons stay pressed while the view is flipped), fit to window (Home) and reset. The View line gives the zoom, the angle (counter-clockwise, as in the Rotate form) and the flips. An image that is fitted is fitted again when it turns (issue #83).
+  - Keys: only those named in the viewer's tooltips and menus. ginga has some 40 more that change the image without a word; they are off (issue #82).
+  - Colours (issue #81): a number under the colour bar is the value that has the colour above it, in every scale. *histeq* is made from the whole image, not from the part of it that is seen, so a value has one colour at every zoom, and the same in the image, the panner, the magnifier and the colour bar. Infinite pixels do not count for the limits.
   - Linked views (Compare, Play) pan, zoom and rotate together.
   - Scaled screens (issue #77): ginga draws in the pixels of the screen (`canvas.py`), not in Qt's units that Qt then enlarges, so an image is sharp at 150 % too. The zoom counts these pixels as well: at 1:1, a pixel of the image takes one of the screen. Marks, lines and text keep their size in the window. A window that moves to a screen with another scale goes on showing the same part of the image.
 - **Picking positions on the image** (Photometry, WCS, Align, the coordinate picker):
   - Picking is a mode a form turns on with its "Pick on image" button; it binds the form to the viewer used last (without one, the files chosen in the tree are opened), and a bar over the image says which form is picking. The viewer's "region" buttons hold the picking actions. Esc or the button ends it and goes back to the form. A viewer has one picker at a time; closing the viewer or the form ends the picking. Outside the mode, clicks only show the pixel's value.
   - Double-click on empty sky: add a mark. With "Snap to star" on, it goes to the centroid of the nearest star (a peak 4 robust standard deviations above its surroundings, within 6 image pixels or 10 screen pixels, more of these on a scaled screen); without a star there, it stays where clicked and the bar says so. An accidental double-click is rarer than an accidental click.
   - Click on a mark: select it; click more marks to add them to the selection; click a selected mark to deselect it; click empty sky or Esc clears the selection (Esc again ends the picking). Selecting changes nothing by itself.
-  - Delete or Backspace (or the form's "Remove selected"): remove the selected marks. Dragging a selected mark moves all selected marks. Ctrl+Z undoes the last add, remove or move, one change at a time (the last 100).
+  - Delete or Backspace (or the form's "Remove selected"): remove the selected marks. Dragging a selected mark moves all selected marks. The one held stays on the image; the others keep their places around it, also outside, so that a list can be moved onto the stars of another image. Marks outside the image stay in the list, and the bar and the form say how many they are (issue #86). Ctrl+Z undoes the last add, remove or move, one change at a time (the last 100).
   - The form lists the marks (`id, x, y`, plus `ra, dec` with a WCS), kept in step with the image both ways: `x` and `y` can be typed or edited (the empty last row adds one), pasted as lines of `x y`, deleted or cleared; "Detect" replaces the list with the stars `daofind` finds; "Load"/"Save" read and write a table file (`id, x, y` and `ra, dec` in degrees, which the CLI's `--positions` reads; a table with only RA/Dec is placed with the image's WCS). The Statistics form uses it for pixel values, each position read at the pixel it is in.
   - In a batch, marks are placed on one frame (the photometry reference) and tracking follows them (phase 4e).
-  - Crop uses the same mode with a rectangle: drag to draw it, drag an edge or corner to adjust, drag inside to move it; whole pixels, never beyond the image; panning then uses the wheel-press drag. The Crop form itself comes in 7d.
+  - Crop uses the same mode with a rectangle: drag to draw it (by 10 pixels at least, so that no slip of the mouse replaces it), drag an edge or corner to adjust, drag inside to move it; whole pixels, never beyond the image; panning then uses the wheel-press drag. The Crop form itself comes in 7d.
 - **Context menus (right click):**
   - At most two levels (a menu and, only when needed, one submenu); the menus below are all flat. Nothing lives only in a context menu: every item is also in the menu bar, a form or a key, and the menu shows the key next to the item. Operations (Photometry, Combine, ...) are not in context menus; they are in the tool panel, the menu bar and Ctrl+K.
   - In the viewer, a right click without moving opens the menu; a right drag sets contrast.
@@ -417,7 +421,7 @@ src/myrafgui/
     | Where | Items |
     |---|---|
     | Viewer, while picking | Select all (Ctrl+A), Deselect all (Esc), Remove selected (Delete), Remove all (asks when there are many), Snap to star, Add mark here, Undo (Ctrl+Z), Finish picking |
-    | Viewer, otherwise | Fit (Home), Reset view, Copy position (x, y, and RA/Dec with a WCS; Ctrl+C copies the cursor's) |
+    | Viewer, otherwise | Fit (Home), Reset view, Copy position (x, y, and RA/Dec with a WCS; Ctrl+C copies the cursor's, or the text selected in the lines at the top) |
     | File tree | Rename group (F2), Merge groups (Ctrl+M), Group by…, Show, Show in new viewer, Play, Compare (two selected), Remove from list (Delete), Show in folder, Save as… |
     | Result table | Marks, Show, Use in Photometry (tables with pixel positions); Copy, Export…, Plot… |
     | Empty MDI area | Tile, Cascade, Tabs |
@@ -623,10 +627,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.123**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.124**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.124 | 2026-12-23 | A check of the whole viewer (issues #79–#87). RA and Dec are ICRS whatever the axes and the equinox of the WCS (`_sky.py` added). A value has one colour in every view and over its number in the colour bar; *histeq* is made from the whole image. Ctrl+wheel, `+` and `-` zoom, a touchpad pans, ginga's own keys are off. The View line has the flips. The frames in memory depend on their size. Long names lose their middle. A mark that is dragged stays on the image. A new window opens inside the area, all of it to be seen, and Tile does not change the size of MYRaf's window. |
 | v0.0.123 | 2026-12-23 | Images are drawn in the pixels of the screen (issue #77; `canvas.py` added), so they are sharp on a scaled screen. The zoom and 1:1 count these pixels: the same view has a larger number there than at 100 %. |
 | v0.0.122 | 2026-12-23 | A viewer shows nothing for an image that cannot be read, instead of the image before (issue #67); the frame number and the slider go on. The same on its side of Compare, where B gives the limits when A cannot be read. |
 | v0.0.121 | 2026-12-23 | The values at the top of a viewer described (issue #63): the file goes across the whole width and the frame has a line of its own, so that all can be read at 640 x 860. The panner and the magnifier are 146 pixels wide instead of 170, so the image does not get smaller. |
