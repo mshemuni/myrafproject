@@ -313,15 +313,32 @@ def test_both_images_are_fitted_whole(qtbot: Any, tmp_path: Path) -> None:
                 assert all(-1 <= place <= side + 1 for place in view.get_canvas_xy(*corner))
 
 
+def test_long_names_keep_their_letter_and_their_end(qtbot: Any, tmp_path: Path) -> None:
+    names = [f"{'a_name_that_is_much_too_long_' * 6}{index:04d}.fits" for index in range(2)]
+    shown = _compare(qtbot, [_write(tmp_path / name, np.zeros((20, 30)), OBJECT=name[-9:-5] + "x" * 50)
+                             for name in names])
+    assert _captions(shown) == [f"A · {names[0]}", f"B · {names[1]}"]
+    for index, caption in enumerate(shown.captions[:2]):
+        seen = QtWidgets.QLabel.text(caption)  # what there is room for
+        assert seen.startswith(f"{'AB'[index]} · a_name") and seen.endswith(f"{index:04d}.fits") and "…" in seen
+    first, second = QtWidgets.QLabel.text(shown.ui.fileValue).split(" | ")
+    assert first.startswith("a_name") and first.endswith("0000.fits") and second.endswith("0001.fits")
+    assert shown.ui.objectValue.toolTip() == shown.ui.objectValue.text() == f"0000{'x' * 50} | 0001{'x' * 50}"
+
+
 def test_an_image_that_cannot_be_read(qtbot: Any, pair: list[Path], tmp_path: Path) -> None:
     shown = _compare(qtbot, [pair[0], tmp_path / "gone.fits"])
     assert _captions(shown) == ["A · a.fits", "B · gone.fits (cannot be read)"]
+    why = f"{tmp_path / 'gone.fits'}\ncannot be read (does not exist)"
+    assert shown.captions[0].toolTip() == str(pair[0]) and shown.captions[1].toolTip() == why
+    assert shown.ui.fileValue.toolTip() == f"{pair[0]}\n{why}"
     assert not shown.ui.difference.isEnabled() and shown.info(5, 0)["value"] == "A 5"
     shown.set_limits("minmax")
     shown._motion(shown.canvas, None, 5.0, 0.0)
     assert shown._crosses == {}  # nothing to show it on
     shown.ui.swap.click()
     assert _captions(shown) == ["A · gone.fits (cannot be read)", "B · a.fits"] and shown.info(5, 0)["value"] == "B 5"
+    assert shown.captions[0].toolTip() == why and shown.captions[1].toolTip() == str(pair[0])
     assert shown.canvas.get_image() is None and _pixels(shown.second)[0, 5] == 5
     before = shown.second.get_scale()
     shown.resize(1200, 960)

@@ -103,12 +103,17 @@ def _has_pixels(header: fits.Header) -> bool:
     return naxis > 0 and all(int(header.get(f"NAXIS{axis}", 0)) > 0 for axis in range(1, naxis + 1))
 
 
+def _not_fits(path: Path, exc: OSError) -> FileFormatError:
+    """Return the error for a file that astropy cannot open, with its first sentence: the others are about its use."""
+    return FileFormatError(f"{path}: cannot be read as FITS ({exc.strerror or str(exc).partition('. ')[0]})")
+
+
 def read_header(path: Path, hdu: int | str | None = None) -> fits.Header:
     """Return the header ``full_header(load(path, hdu))`` gives, reading the header only, not the pixels."""
     try:
         hdul = fits.open(path, lazy_load_hdus=True)
     except OSError as exc:
-        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+        raise _not_fits(path, exc) from exc
     with hdul:
         index = _image_hdu_index(hdul, hdu)
         header = hdul[index].header.copy()
@@ -181,7 +186,7 @@ def rewrite(ccd: CCDData, path: Path, hdu: int | str | None = None) -> None:
     try:
         hdul = fits.open(path, lazy_load_hdus=True)
     except OSError as exc:
-        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+        raise _not_fits(path, exc) from exc
     with hdul:
         index = _image_hdu_index(hdul, hdu)
         others = [item.name or str(number) for number, item in enumerate(hdul)
@@ -208,7 +213,7 @@ def stored_shape(path: Path, hdu: int | str | None = None) -> tuple[tuple[int, .
     try:
         hdul = fits.open(path, lazy_load_hdus=True)
     except OSError as exc:
-        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+        raise _not_fits(path, exc) from exc
     with hdul:
         items = [hdul[hdul.index_of(hdu)]] if hdu is not None else list(hdul)
         for item in items:
@@ -299,7 +304,7 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
     try:
         hdul = fits.open(path, memmap=False)
     except OSError as exc:
-        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
+        raise _not_fits(path, exc) from exc
     with hdul:
         index = _image_hdu_index(hdul, hdu)
         image = hdul[index]

@@ -27,7 +27,7 @@
       </widget>
      </item>
      <item row="0" column="1" colspan="3">
-      <widget class="QLabel" name="fileValue">
+      <widget class="ElidedLabel" name="fileValue">
        <property name="sizePolicy">
         <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
          <horstretch>0</horstretch>
@@ -47,7 +47,7 @@
       </widget>
      </item>
      <item row="1" column="1">
-      <widget class="QLabel" name="objectValue">
+      <widget class="ElidedLabel" name="objectValue">
        <property name="textInteractionFlags">
         <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
        </property>
@@ -946,6 +946,13 @@
    </item>
   </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>ElidedLabel</class>
+   <extends>QLabel</extends>
+   <header>myrafgui.widgets</header>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections/>
 </ui>

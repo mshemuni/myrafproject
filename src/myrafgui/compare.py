@@ -25,7 +25,8 @@ from PySide6 import QtCore, QtWidgets
 
 from myrafgui import style
 from myrafgui.canvas import CanvasView, format_number
-from myrafgui.viewer import Frame, Viewer, ginga_image, pixel_value
+from myrafgui.viewer import Frame, Viewer, ginga_image, pixel_value, unreadable
+from myrafgui.widgets import ElidedLabel
 from myraflib.fits import Fits
 
 logger = logging.getLogger(__name__)
@@ -39,12 +40,13 @@ class CompareViewer(Viewer):
     """Two linked images, A and B; see the module's description."""
 
     second_frame: Frame | None = None  # a default here: the viewer shows and fits A before there is a B
+    second_problem = ""  # why there is none
 
     def __init__(self, first: str | Path, second: str | Path, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__([first], parent)
         self.second_path = Path(second)
         self.difference_data: npt.NDArray[Any] | None = None
-        self.captions: list[QtWidgets.QLabel] = []
+        self.captions: list[ElidedLabel] = []
         self._crosses: dict[int, Any] = {}  # by place in canvases
         box = self.ui.canvasHostLayout.takeAt(0)
         self.row = QtWidgets.QHBoxLayout()
@@ -68,7 +70,7 @@ class CompareViewer(Viewer):
 
     def _add_column(self, square: QtWidgets.QWidget) -> None:
         """Add an image's box to the row, under a caption."""
-        caption = QtWidgets.QLabel()
+        caption = ElidedLabel()  # so that the letter is always seen
         caption.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         caption.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         style.set_role(caption, "dim")
@@ -101,10 +103,12 @@ class CompareViewer(Viewer):
         try:
             self.second_frame = self.cache.get(self.second_path)
         except Exception as exc:
-            logger.warning("cannot display %s: %s", self.second_path, exc)
+            self.second_problem = unreadable(self.second_path, exc)
+            logger.warning("cannot display %s: %s", self.second_path, self.second_problem)
             self.second_frame = None
             self.second.clear()
         else:
+            self.second_problem = ""
             self.second.set_image(ginga_image(self.second_frame.data))
         if self.auto_fit:
             self._fit()
@@ -134,15 +138,17 @@ class CompareViewer(Viewer):
         """Write the names over the images, in the File line and in the window's title."""
         paths = (self.paths[0], self.second_path)
         frames = (self.frame, self.second_frame)
-        for letter, caption, path, frame in zip("AB", self.captions, paths, frames, strict=False):
-            caption.setText(f"{letter} · {path.name}" + ("" if frame is not None else " (cannot be read)"))
-            caption.setToolTip(str(path))
+        for letter, caption, path, problem in zip("AB", self.captions, paths, (self.problem, self.second_problem),
+                                                  strict=False):
+            caption.setText(f"{letter} · {path.name}" + (" (cannot be read)" if problem else ""))
+            caption.setToolTip("\n".join(filter(None, (str(path), problem))))
         self.captions[2].setText("A − B")
         names = " | ".join(path.name for path in paths)
         self.ui.fileValue.setText(names)
-        self.ui.fileValue.setToolTip("\n".join(map(str, paths)))
+        self.ui.fileValue.setToolTip("\n".join(caption.toolTip() for caption in self.captions[:2]))
         objects = [frame.object for frame in frames if frame is not None and frame.object]
         self.ui.objectValue.setText(" | ".join(dict.fromkeys(objects)))
+        self.ui.objectValue.setToolTip(self.ui.objectValue.text())
         self.setWindowTitle(f"Compare · {names}")
 
     def swap(self) -> None:
