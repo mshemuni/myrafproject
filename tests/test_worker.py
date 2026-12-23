@@ -180,6 +180,35 @@ def test_workers_write_save_to_and_spills(files: list[Path], tmp_path: Path, tem
     np.testing.assert_array_equal(spilled[3].data(), images[3].data() * 2)
 
 
+def test_relative_paths_after_a_change_of_folder(files: list[Path], tmp_path: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Workers stay in the folder they were started in; relative paths mean the folder this process is in now."""
+    one, two = tmp_path / "one", tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    pixels = np.asarray(fits.getdata(files[4], memmap=False))
+    images = FitsArray.from_paths(files, workers=2)
+    pool = _worker.Pool()  # workers of its own, started in ``one``
+    monkeypatch.setattr(_worker, "pool", pool)
+    try:
+        monkeypatch.chdir(one)
+        images.imarith(2, "*", save_to="first")
+        started = [worker.process.pid for worker in pool.get(2)]
+        monkeypatch.chdir(two)
+        saved = images.imarith(3, "*", save_to="out")
+        assert saved.files() == [two / "out" / path.name for path in files]
+        np.testing.assert_array_equal(saved[4].data(), pixels * 3)
+        again = FitsArray.from_pattern("out/*.fits", workers=2).imarith(2, "*", save_to="again")
+        assert again.files() == [two / "again" / path.name for path in files]
+        np.testing.assert_array_equal(again[4].data(), pixels * 6)
+        assert [worker.process.pid for worker in pool.get(2)] == started  # the same workers all the time
+        assert [path.name for path in one.iterdir()] == ["first"]
+        with pytest.raises(OverwriteError):  # the files that are there are seen, not returned as the result
+            images.imarith(4, "*", save_to="out")
+    finally:
+        pool.stop()
+
+
 def test_worker_errors_are_raised_here(files: list[Path]) -> None:
     images = FitsArray.from_paths(files, workers=2)
     with pytest.raises(ValueError):
