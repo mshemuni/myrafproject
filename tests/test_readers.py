@@ -1,5 +1,6 @@
 """Phase 4d: videos (one image per frame) and FITS cubes (one image per plane)."""
 
+import gzip
 import io
 import json
 import os
@@ -207,6 +208,15 @@ def test_a_cut_off_cube_says_so(cube: Path) -> None:
     cube.write_bytes(raw[:2900])
     with pytest.raises(FileFormatError, match=f"{cube.name}: the file is incomplete: 2900 of {len(raw)} bytes"):
         FitsArray.from_cube(cube)
+
+
+def test_a_damaged_cube_gives_no_planes(tmp_path: Path, cube: Path) -> None:
+    whole = gzip.compress(cube.read_bytes())
+    path, folder = tmp_path / "damaged.fits.gz", tmp_path / "planes"
+    path.write_bytes(whole[:-8] + bytes([whole[-8] ^ 1]) + whole[-7:])
+    with pytest.raises(FileFormatError, match=rf"{path.name}: cannot be read as FITS \(CRC check failed"):
+        FitsArray.from_cube(path, save_to=folder)
+    assert not list(folder.iterdir())
 
 
 def test_cubes_lists_the_3d_images(tmp_path: Path, cube: Path) -> None:

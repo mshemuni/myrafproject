@@ -198,12 +198,8 @@ class Cube(NamedTuple):
 
 def cubes(path: Path) -> list[Cube]:
     """Return the 3-D images of a FITS file, from its headers only; none is an empty list."""
-    try:
-        hdul = fits.open(path, lazy_load_hdus=True)
-    except OSError as exc:
-        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
-    with hdul:
-        found = [(index, item.name, item.header) for index, item in enumerate(hdul) if _is_cube(item)]
+    with _storage.opened(path, lazy_load_hdus=True) as hdul:
+        found = [(index, item.name, item.header) for index, item in enumerate(_storage.hdus(hdul)) if _is_cube(item)]
         return [Cube(index, name, int(header["NAXIS3"]), int(header["NAXIS1"]), int(header["NAXIS2"]),
                      abs(int(header["BITPIX"])) // 8) for index, name, header in found]
 
@@ -215,14 +211,11 @@ def _is_cube(item: Any) -> bool:
 
 def _cube_hdu(hdul: fits.HDUList, hdu: int | str | None) -> int:
     if hdu is not None:
-        try:
-            return hdul.index_of(hdu)
-        except (KeyError, IndexError) as exc:
-            raise FileFormatError(f"HDU {hdu!r} not found") from exc
-    for index, item in enumerate(hdul):
+        return _storage.hdu_index(hdul, hdu)
+    for index, item in enumerate(_storage.hdus(hdul)):
         if _is_cube(item):
             return index
-    raise FileFormatError("the file has no 3-D image (cube)")
+    raise FileFormatError(f"{hdul.filename()}: the file has no 3-D image (cube)")
 
 
 def plane_header(cube_header: fits.Header, path: Path, plane: int) -> fits.Header:
@@ -243,11 +236,7 @@ def cube_planes(path: Path, hdu: int | str | None = None) -> Iterator[tuple[npt.
     """Yield ``(pixels, header)`` for each plane of a FITS cube, in order (read one at a time where possible)."""
     if not path.is_file():
         raise FileNotFoundError(f"{path} does not exist")
-    try:
-        hdul = fits.open(path)
-    except OSError as exc:
-        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
-    with hdul:
+    with _storage.opened(path, whole=True) as hdul:
         item = hdul[_cube_hdu(hdul, hdu)]
         if item.header.get("NAXIS") != 3:
             raise FileFormatError(f"{path}: HDU {hdu!r} is not a 3-D image (cube)")
@@ -255,18 +244,14 @@ def cube_planes(path: Path, hdu: int | str | None = None) -> Iterator[tuple[npt.
         for keyword in _storage.STORAGE_KEYWORDS:
             header.remove(keyword, ignore_missing=True)
         data = _storage.read_pixels(path, item)
-        for plane in range(data.shape[0]):
-            pixels = np.array(data[plane])  # a copy, so the file can be closed
-            yield pixels.astype(pixels.dtype.newbyteorder("="), copy=False), plane_header(header, path, plane)
+    for plane in range(data.shape[0]):  # after the end of the reading, so that a damaged file gives no planes at all
+        pixels = np.array(data[plane])  # a copy, so that nothing holds the file in the end
+        yield pixels.astype(pixels.dtype.newbyteorder("="), copy=False), plane_header(header, path, plane)
 
 
 def cube_info(path: Path, hdu: int | str | None = None) -> tuple[int, int, int]:
     """Return ``(planes, pixels per plane, bytes per pixel)`` from the cube's header only."""
-    try:
-        hdul = fits.open(path, lazy_load_hdus=True)
-    except OSError as exc:
-        raise FileFormatError(f"{path}: cannot be read as FITS ({exc})") from exc
-    with hdul:
+    with _storage.opened(path, lazy_load_hdus=True) as hdul:
         header = hdul[_cube_hdu(hdul, hdu)].header
         if header.get("NAXIS") != 3:
             raise FileFormatError(f"{path}: HDU {hdu!r} is not a 3-D image (cube)")
