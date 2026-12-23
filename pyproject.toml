@@ -61,7 +61,6 @@ docs = [
     "nbsphinx",
     "sphinx",
     "sphinx-copybutton",
-    "sphinx-typo3-theme",
 ]
 
 [project.scripts]

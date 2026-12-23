@@ -34,7 +34,8 @@ pyenv install 3.14.2        # the version pinned in .python-version
 python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[test,docs,gui]"
-tox                         # tests with coverage, flake8 and mypy
+tox                         # tests with coverage, flake8, mypy and the docs
+tox -e docs                 # only the docs, into docs/_build/html
 pytest -m speed             # timing checks (not part of tox)
 ```
 

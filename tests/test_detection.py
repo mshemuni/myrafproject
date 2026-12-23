@@ -172,6 +172,11 @@ def test_daofind_given_sigma_and_ranges() -> None:
     assert len(image.daofind(fwhm=3.5, sharpness=(0.99, 1.0))) == 0
 
 
+def test_daofind_without_stars_has_the_same_columns() -> None:
+    image = Fits.from_data_header(_field())
+    assert image.daofind(fwhm=3.5, sigma=1e6).colnames == image.daofind(fwhm=3.5).colnames
+
+
 def test_daofind_on_sample(sample: Fits) -> None:
     assert len(sample.daofind()) > 50
 

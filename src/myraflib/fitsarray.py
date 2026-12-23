@@ -1,11 +1,10 @@
 """``FitsArray``: many images, with the same methods as ``Fits`` applied to each.
 
-Every per-image method goes through one helper, :meth:`FitsArray._each`, which
-calls the ``Fits`` method of that name on every image (with optional progress
-reporting and a cancel event). Results are gathered by kind: images become a new
-``FitsArray``, tables are stacked into one ``QTable`` with ``image`` first, and
-anything else is a list with one item per image. Operations never change a
-``FitsArray`` in place; only :meth:`FitsArray.merge` does.
+Every method goes through one helper, ``FitsArray._each``, which calls the ``Fits``
+method of that name on every image, in this process or in several, and handles the
+progress and the cancel event. The results are gathered by kind: images make a
+``FitsArray``, tables are stacked into one with ``image`` first, and anything else is a
+list with one item per image.
 """
 
 from __future__ import annotations
@@ -61,16 +60,24 @@ def _file_name(image: Fits) -> str:
 
 
 class FitsArray:
-    """Many astronomical images, handled together.
+    """Many astronomical images, with the methods of :class:`Fits` for all of them at once.
 
-    Create it with :meth:`from_paths` or :meth:`from_pattern`, or from a list
-    of ``Fits``. ``progress=True`` shows a progress bar for each operation;
-    a :class:`~myraflib.protocol.Progress` object receives the progress
-    instead (the GUI's). ``workers`` is how many worker processes a batch may
-    use (``None``: the ``workers`` setting, by default half the CPUs; ``1``:
-    this process only). ``cancel`` (such as ``threading.Event``) stops a batch
-    when set, as Ctrl+C does: the finished frames are kept, and
-    :class:`~myraflib.errors.Cancelled` is raised.
+    Make one with :meth:`from_pattern` or :meth:`from_paths`; from pictures, a video or a cube;
+    or from a list of ``Fits``: ``FitsArray([first, second])``. A method that returns an image
+    for one ``Fits`` returns a ``FitsArray`` here, tables become one table with the column
+    ``image`` first, and anything else comes as a list.
+
+    Every way to make one takes these options, and what is made from it keeps them:
+
+    - ``progress``: ``True`` shows a progress bar for every operation; an object of your own is
+      told about the progress instead (see :class:`~myraflib.protocol.Progress`).
+    - ``workers``: how many processes may share the work: ``1`` is this one only, and ``None`` the
+      setting ``workers``, at first half the CPUs.
+    - ``cancel``: an event, such as a :class:`threading.Event`. Setting it stops the work, as
+      Ctrl+C does: the images that are finished are kept, and
+      :class:`~myraflib.errors.Cancelled` is raised.
+
+    ``names`` are the file names that :meth:`save` gives the images, when not their own.
     """
 
     def __init__(self, images: Sequence[Fits], progress: bool | Progress = False,
@@ -96,7 +103,7 @@ class FitsArray:
     def from_paths(cls, paths: Sequence[str | Path], hdu: int | str | None = None,
                    progress: bool | Progress = False, workers: int | None = None,
                    cancel: CancelEvent | None = None) -> FitsArray:
-        """Return the images in ``paths`` (each read when first needed)."""
+        """Return the images in the files ``paths``, each read when first needed (see :meth:`Fits.from_path`)."""
         return cls([Fits.from_path(path, hdu=hdu) for path in paths], progress=progress, workers=workers,
                    cancel=cancel)
 
@@ -104,13 +111,13 @@ class FitsArray:
     def restore(cls, session: str, batch: int | None = None, progress: bool | Progress = False,
                 workers: int | None = None, cancel: CancelEvent | None = None, save_to: str | Path | None = None,
                 overwrite: bool = False) -> FitsArray:
-        """Return the finished frames of a leftover temporary ``session`` (a name from ``temp.analyze()``).
+        """Return the finished images of a batch that is still in the temporary files, after a crash say.
 
-        Only frames that finished are reopened; unfinished ones are not rerun.
-        The last batch is used unless ``batch`` says otherwise
-        (``temp.batches`` lists them). With ``save_to`` (a folder) the frames
-        are written there. Without it they stay in the session folder: save
-        them (``save(directory)``) before ``temp.clean`` deletes it.
+        ``session`` is a name from :func:`myraflib.temp.analyze`, and ``batch`` one from
+        :func:`myraflib.temp.batches`, or the last without it. Images that were not finished are not
+        calculated again. With ``save_to`` (a folder) they are written there; files that are there
+        already are refused unless ``overwrite``. Without it they stay where they are: save them
+        before :func:`myraflib.temp.clean` deletes them.
         """
         files = temp.finished_frames(session, batch)
         if not files:
@@ -127,11 +134,13 @@ class FitsArray:
     def from_images(cls, paths: Sequence[str | Path], progress: bool | Progress = False, workers: int | None = None,
                     cancel: CancelEvent | None = None, save_to: str | Path | None = None,
                     overwrite: bool = False) -> FitsArray:
-        """Return one grey image per picture (PNG, JPEG, TIFF...; see ``Fits.from_image``).
+        """Return one grey image for each picture (PNG, JPEG, TIFF...; see :meth:`Fits.from_image`).
 
-        They are named ``<picture name>.fits`` for :meth:`save`. With
-        ``save_to`` (a folder) each is written there as soon as it is read;
-        without it they spill to temporary files over the memory budget.
+        An image is named after its picture: ``<name>.fits``.
+
+        With ``save_to`` (a folder) each image is written there as soon as it is read, and files
+        that are there already are refused unless ``overwrite``. Without it the images are in
+        memory, or in temporary files when they are too many for it.
         """
         files = [Path(path) for path in paths]
         if not files:
@@ -147,16 +156,17 @@ class FitsArray:
     def from_video(cls, path: str | Path, start_time: Any = None, progress: bool | Progress = False,
                    workers: int | None = None, cancel: CancelEvent | None = None,
                    save_to: str | Path | None = None, overwrite: bool = False) -> FitsArray:
-        """Return one grey image per frame of a video (read with OpenCV), with generated headers.
+        """Return one grey image for each frame of a video, with the time of the frame in its header.
 
-        Each frame gets ``DATE-OBS`` (and ``EXPTIME`` = 1 / frame rate when the
-        rate is known). Frame N is at start + N / frame rate, or start + N days
-        without a frame rate. The start is ``start_time`` (a ``Time``, an ISO
-        date or a JD) if given, else the creation date stored in the file
-        (MP4/QuickTime), else the file's modification time. Frames are named
-        ``<video name>_00000.fits``, ... for :meth:`save`. With ``save_to`` (a
-        folder) each is written there as soon as it is read; without it they
-        spill to temporary files over the memory budget.
+        ``DATE-OBS`` is the start of the video plus the time of the frame, and ``EXPTIME`` is
+        1 / frame rate. The start is ``start_time`` (a ``Time``, a date such as
+        ``"2026-12-09T21:30:00"``, or a JD) if given, else the date stored in an MP4 or QuickTime
+        file, else the time the file was last changed. Without a frame rate the frames are one
+        day apart, and have no ``EXPTIME``. They are named ``<video name>_00000.fits`` and so on.
+
+        With ``save_to`` (a folder) each image is written there as soon as it is read, and files
+        that are there already are refused unless ``overwrite``. Without it the images are in
+        memory, or in temporary files when they are too many for it.
         """
         file = Path(path)
         count, fps, width, height = _readers.video_info(file)
@@ -175,13 +185,14 @@ class FitsArray:
     def from_cube(cls, path: str | Path, hdu: int | str | None = None, progress: bool | Progress = False,
                   workers: int | None = None, cancel: CancelEvent | None = None,
                   save_to: str | Path | None = None, overwrite: bool = False) -> FitsArray:
-        """Return one image per plane of a FITS cube (the first 3-D image, or ``hdu``).
+        """Return one image for each plane of a FITS cube: the first 3-D image, or the extension ``hdu``.
 
-        Each plane keeps the cube's header without its third axis, and a
-        history entry naming the plane. Planes are named ``<cube name>_00000.fits``,
-        ... for :meth:`save`. With ``save_to`` (a folder) each is written there
-        as soon as it is read; without it they spill to temporary files over
-        the memory budget.
+        Each has the cube's header without the third axis, and an entry in its history that says
+        which plane it is. They are named ``<cube name>_00000.fits`` and so on.
+
+        With ``save_to`` (a folder) each image is written there as soon as it is read, and files
+        that are there already are refused unless ``overwrite``. Without it the images are in
+        memory, or in temporary files when they are too many for it.
         """
         file = Path(path)
         planes, pixels, size = _readers.cube_info(file, hdu) if file.is_file() else (0, 0, 0)
@@ -248,7 +259,11 @@ class FitsArray:
     @classmethod
     def from_pattern(cls, pattern: str | Path, hdu: int | str | None = None, progress: bool | Progress = False,
                      workers: int | None = None, cancel: CancelEvent | None = None) -> FitsArray:
-        """Return the images whose paths match ``pattern`` (``*``, ``?``, ``[...]``, ``**``), sorted by path."""
+        """Return the images in the files that match ``pattern``, sorted by path.
+
+        ``*``, ``?`` and ``[...]`` match as in a shell, and ``**`` any number of folders. Each file is
+        read when first needed (see :meth:`Fits.from_path`).
+        """
         paths = sorted(Path(path) for path in glob.glob(str(Path(pattern).expanduser()), recursive=True)
                        if Path(path).is_file())
         if not paths:
@@ -296,20 +311,20 @@ class FitsArray:
         return self._new([self._images[i] for i in positions], [self._names[i] for i in positions])
 
     def files(self) -> list[Path | None]:
-        """Return each image's file (``None`` for images not saved)."""
+        """Return the file of each image, as a list; ``None`` for one that is only in memory."""
         return [image.path for image in self._images]
 
     def labels(self) -> list[str]:
-        """Return each image's label, as in the ``image`` column of tables."""
+        """Return the label of each image, as a list: its name in the ``image`` column of tables."""
         return [image.label for image in self._images]
 
     def merge(self, other: FitsArray) -> None:
-        """Add ``other``'s images to the end of this ``FitsArray``, in place (``other`` is unchanged)."""
+        """Add the images of ``other`` to the end of this ``FitsArray``, which changes; ``other`` does not."""
         self._images.extend(other._images)
         self._names.extend(other._names)
 
     def append(self, image: Fits) -> FitsArray:
-        """Return a new ``FitsArray`` with ``image`` added at the end."""
+        """Return a new ``FitsArray`` with ``image``, a ``Fits``, added at the end."""
         return self._new([*self._images, image], [*self._names, _file_name(image)])
 
     # ----- applying a method to every image -----------------------------
@@ -439,9 +454,10 @@ class FitsArray:
         return estimate
 
     def estimate_bytes(self) -> int:
-        """Return about how many bytes this array's images take as results (float32 or wider).
+        """Return about how much memory a new image made from each of these takes, in bytes.
 
-        Pixels are not read: images not yet loaded are measured from their file's header.
+        It is what decides whether the results of an operator stay in memory or go to temporary
+        files (see :func:`myraflib.temp.budget_bytes`). No pixels are read for it.
         """
         return sum(image._pixel_count() * max(image._bytes_per_pixel(), 4) for image in self._images)
 
@@ -458,34 +474,41 @@ class FitsArray:
     # ----- reading ------------------------------------------------------
 
     def data(self) -> list[npt.NDArray[Any]]:
-        """Return each image's pixels (read-only arrays)."""
+        """Return the pixels of every image, as a list of read-only arrays (see :meth:`Fits.data`).
+
+        All of them are in memory at once: for many large images go through them one by one
+        (``for image in images``).
+        """
         self._in_process("data", "it hands back the pixels themselves")
         return self._each("data")
 
     def ccd(self) -> list[Any]:
-        """Return a copy of each image as ``CCDData``."""
+        """Return a copy of every image as an astropy ``CCDData``, as a list (see :meth:`Fits.ccd`)."""
         self._in_process("ccd", "it hands back the images themselves")
         return self._each("ccd")
 
     def pure_header(self) -> list[Any]:
-        """Return each image's header (``astropy.io.fits.Header``)."""
+        """Return the header of every image as an astropy ``Header``, as a list (see :meth:`Fits.pure_header`)."""
         return self._each("pure_header", parallel=True)
 
     def header(self) -> QTable:
-        """Return every image's header as one ``QTable`` of ``image, key, value, comment``, one row per card."""
+        """Return the headers of all the images as one table, one row per card (see :meth:`Fits.header`)."""
         return self._table_of("header")
 
     def history(self, myraf_only: bool = True) -> QTable:
-        """Return the history as a ``QTable`` of ``image`` and ``history``, one row per entry."""
+        """Return the history of all the images as a table of ``image`` and ``history``, one row per entry.
+
+        ``myraf_only`` is as for :meth:`Fits.history`.
+        """
         histories = self._each("history", myraf_only, parallel=True)
         rows = [(image.label, entry) for image, entries in zip(self._images, histories) for entry in entries]
         return QTable(rows=rows, names=("image", "history"), dtype=(str, str))
 
     def value(self, x: npt.ArrayLike, y: npt.ArrayLike) -> QTable:
-        """Return the pixel values at column ``x``, row ``y`` (0-based) as a ``QTable`` of ``image, x, y, value``.
+        """Return the pixel values at column ``x``, row ``y`` as a table of ``image``, ``x``, ``y`` and ``value``.
 
-        ``x`` and ``y`` are one position or lists of them; there is one row per
-        image and position, in the images' order.
+        ``x`` and ``y`` are counted from 0: one position, or two lists of them. There is one row for
+        every image and position.
         """
         xs, ys = np.broadcast_arrays(np.atleast_1d(x), np.atleast_1d(y))
         self._in_process("value", "it reads a few pixels, so workers would cost more than they save")
@@ -499,24 +522,25 @@ class FitsArray:
         })
 
     def imstat(self) -> QTable:
-        """Return IRAF ``imstatistics``-style statistics, one row per image."""
+        """Return the statistics of the images as a table, one row for each (see :meth:`Fits.imstat`)."""
         return self._table_of("imstat")
 
     def hselect(self, keys: str | Sequence[str]) -> QTable:
-        """Return the header keywords ``keys`` of every image as one ``QTable`` of ``image, key, value, comment``.
+        """Return the header keywords ``keys`` of all the images as one table, one row per image and keyword.
 
-        One row per image and keyword; a keyword an image lacks keeps its row
-        with ``value`` and ``comment`` masked (see ``Fits.hselect``).
+        A keyword an image lacks keeps its row, with the value masked (see :meth:`Fits.hselect`).
         """
         return self._table_of("hselect", keys)
 
     def group_by(self, keys: str | Sequence[str]) -> dict[tuple[Any, ...], FitsArray]:
-        """Return the images grouped by the values of ``keys``: ``{values: FitsArray}``.
+        """Return the images in groups that have the same values of the header keywords ``keys``.
 
-        ``values`` is the tuple of values the group's images share, in key
-        order (``None`` for a missing keyword); groups keep the order they
-        first appear in, and images their order in this array. E.g. combine
-        flats per filter: ``for (band,), flats in array.group_by("FILTER").items(): ...``.
+        It is a dictionary: each key is a tuple of the values, in the order of ``keys`` (``None`` for a
+        keyword that is missing), and each value a ``FitsArray``. A master flat for each filter
+        is made with::
+
+            for (band,), flats in images.group_by("FILTER").items():
+                flats.flat_combine(f"flat_{band}.fits")
         """
         count = 1 if isinstance(keys, str) else len(keys)
         return {values: self._subset(positions)
@@ -526,11 +550,11 @@ class FitsArray:
 
     def save(self, directory: str | Path, overwrite: bool = False,
              dtype: npt.DTypeLike | None = None) -> FitsArray:
-        """Write every image into ``directory`` and return a ``FitsArray`` of the written files.
+        """Write every image into the folder ``directory`` and return a ``FitsArray`` of the new files.
 
-        Each image keeps the name of the file it came from, through every
-        operation; an image that never had a file is ``memory_N.fits``. Two
-        images with the same name are refused. See ``Fits.save`` for ``dtype``.
+        An image keeps the name of the file it came from, whatever was done to it; one that never
+        had a file is ``memory_N.fits``. Two images with the same name are refused, and so are
+        files that are there already, unless ``overwrite``. ``dtype`` is as for :meth:`Fits.save`.
         """
         Checker.unique("output file names", self._names)
         folder = Path(directory)
@@ -543,12 +567,11 @@ class FitsArray:
 
     def hedit(self, keys: str | Sequence[str], values: Any = None, comments: str | Sequence[str] | None = None,
               delete: bool = False, value_is_key: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Set or remove header keywords of every image (see ``Fits.hedit``).
+        """Set or remove header keywords in every image (see :meth:`Fits.hedit`).
 
-        Without ``save_to`` every image is edited in place (its file's header,
-        or the image itself if it has no file) and this ``FitsArray`` is
-        returned. With ``save_to`` edited copies are written to that folder and
-        returned as a new ``FitsArray``; these images are unchanged.
+        Without ``save_to`` the images change in place and this ``FitsArray`` is returned; in their
+        files only the headers are written. With ``save_to`` (a folder) changed copies are written
+        there and returned instead, and these images are unchanged.
         """
         if save_to is None:
             self._in_process("hedit", "without save_to the edits must reach these images")
@@ -557,13 +580,15 @@ class FitsArray:
         return self._copies_of("_hedit", save_to, keys, values, comments, delete, value_is_key)
 
     def imarith(self, other: Any, operator: str, reverse: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return ``image <operator> other`` for every image.
+        """Calculate ``image <operator> other`` for every image (see :meth:`Fits.imarith`).
 
-        ``other`` is a number, an array, a ``Fits``, or a ``FitsArray`` of the
-        same length (images paired one to one). A ``Fits`` that is one of these
-        images is used as it was before the batch. A ``FitsArray`` holding one
-        of them at another position is refused in place, as it would be read
-        before or after it changed.
+        ``other`` is a number, an array or a ``Fits``, used for every image; or a ``FitsArray`` of the
+        same length, whose images are used one for each. A ``Fits`` that is one of these images is
+        used as it was before any of them changed.
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
         """
         if isinstance(other, FitsArray):
             mine = [self._identity(image) for image in self._images]
@@ -614,9 +639,13 @@ class FitsArray:
     # ----- geometry -----------------------------------------------------
 
     def crop(self, x: int, y: int, width: int, height: int, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image cropped (see ``Fits.crop``).
+        """Cut the same part out of every image (see :meth:`Fits.crop`).
 
         An image the part does not fit on is refused before any image has changed.
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
         """
         for image in self._images:
             try:
@@ -627,28 +656,46 @@ class FitsArray:
 
     def bin(self, factor: int | tuple[int, int], method: str = "average",
             save_to: str | Path | None = None) -> FitsArray:
-        """Return every image binned (see ``Fits.bin``)."""
+        """Make one pixel of every ``factor`` x ``factor`` pixels in every image (see :meth:`Fits.bin`).
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
+        """
         return self._images_of("bin", save_to, factor, method)
 
     def shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: str = "linear", boundary: str = "nearest",
               constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image shifted by the same amount (see ``Fits.shift``)."""
+        """Move every image by the same ``x_shift`` columns and ``y_shift`` rows (see :meth:`Fits.shift`).
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
+        """
         return self._images_of("shift", save_to, x_shift, y_shift, interpolant, boundary, constant, match_iraf)
 
     def rotate(self, angle: float, interpolant: str = "linear", boundary: str = "nearest",
                constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image turned ``angle`` degrees counter-clockwise about its centre (see ``Fits.rotate``)."""
+        """Turn every image ``angle`` degrees counter-clockwise about its centre (see :meth:`Fits.rotate`).
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
+        """
         return self._images_of("rotate", save_to, angle, interpolant, boundary, constant, match_iraf)
 
     def align(self, reference: int | Fits = 0, method: str = "stars", interpolant: str = "linear",
               boundary: str = "nearest", constant: float = 0.0, match_iraf: bool = False,
               save_to: str | Path | None = None) -> FitsArray:
-        """Resample every image onto ``reference``'s pixel grid (see ``Fits.align``).
+        """Put every image on the pixels of ``reference``, so that every star is at the same place on all.
 
-        ``reference`` is a position in this ``FitsArray`` (default 0, the first
-        image) or any ``Fits``. When it is one of these images and they change
-        in place, they are aligned onto a copy of it taken before the batch, so
-        every image is aligned onto the same, unchanged reference.
+        ``reference`` is the position of one of these images, at first 0, or any ``Fits``. When it is one
+        of these images, all are aligned to it as it was before any of them changed. The options
+        are as for :meth:`Fits.align`.
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
         """
         if isinstance(reference, Fits):
             chosen = reference
@@ -683,27 +730,53 @@ class FitsArray:
                 raise type(exc)(f"{image.label}: {exc.args[0]}") from None
 
     def zero_correction(self, zero: Fits, force: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image minus the master zero (see ``Fits.zero_correction``)."""
+        """Subtract the master zero (bias) from every image (see :meth:`Fits.zero_correction`).
+
+        Every image is checked before any has changed, as for :meth:`ccdproc`.
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
+        """
         self._check_masters(save_to, zero=zero, force=force)
         return self._images_of("zero_correction", save_to, zero, force)
 
     def dark_correction(self, dark: Fits, exposure: str | None = "auto", force: bool = False,
                         save_to: str | Path | None = None) -> FitsArray:
-        """Return every image minus the scaled master dark (see ``Fits.dark_correction``)."""
+        """Subtract the master dark, scaled to its exposure, from every image (see :meth:`Fits.dark_correction`).
+
+        Every image is checked before any has changed, as for :meth:`ccdproc`.
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
+        """
         self._check_masters(save_to, dark=dark, exposure=exposure, force=force)
         return self._images_of("dark_correction", save_to, dark, exposure, force)
 
     def flat_correction(self, flat: Fits, force: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image divided by the normalised master flat (see ``Fits.flat_correction``)."""
+        """Divide every image by the master flat, brought to a mean of 1 (see :meth:`Fits.flat_correction`).
+
+        Every image is checked before any has changed, as for :meth:`ccdproc`.
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
+        """
         self._check_masters(save_to, flat=flat, force=force)
         return self._images_of("flat_correction", save_to, flat, force)
 
     def ccdproc(self, zero: Fits | None = None, dark: Fits | None = None, flat: Fits | None = None,
                 exposure: str | None = "auto", force: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image with zero, dark and flat corrections applied (see ``Fits.ccdproc``).
+        """Apply the zero, dark and flat corrections given to every image (see :meth:`Fits.ccdproc`).
 
-        Every image is checked first, from its header: when one has another
-        size, was corrected before or lacks the exposure keyword, none changes.
+        Every image is checked first, from its header. If one has another size than a master, has
+        the correction already, or lacks the exposure keyword, none of them changes. In place, a
+        master that is one of the images is refused too: it would be corrected with itself.
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
         """
         self._check_masters(save_to, zero, dark, flat, exposure, force)
         return self._images_of("ccdproc", save_to, zero, dark, flat, exposure, force)
@@ -716,7 +789,12 @@ class FitsArray:
         gain_apply: bool = True,
         save_to: str | Path | None = None,
     ) -> FitsArray:
-        """Return every image with cosmic rays removed (see ``Fits.cosmic_clean``)."""
+        """Remove cosmic rays from every image (see :meth:`Fits.cosmic_clean` for the options).
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
+        """
         return self._images_of(
             "cosmic_clean", save_to, sigclip=sigclip, sigfrac=sigfrac, objlim=objlim, gain=gain,
             readnoise=readnoise, satlevel=satlevel, niter=niter, sepmed=sepmed, cleantype=cleantype, fsmode=fsmode,
@@ -726,11 +804,24 @@ class FitsArray:
     def combine(self, save_to: str | Path, method: str = "average", reject: str = "none", scale: str = "none",
                 nlow: int = 1, nhigh: int = 1, nkeep: int = 1, lsigma: float = 3.0, hsigma: float = 3.0,
                 blank: float = 0.0, exposure: str = "EXPTIME", overwrite: bool = False) -> Fits:
-        """Combine the images pixel by pixel into one, as IRAF ``combine`` (see ``_calibration.combine``).
+        """Combine the images pixel by pixel into one, like IRAF ``imcombine``, and return it.
 
-        Many images make one, so this cannot work in place: the result is
-        written to the file ``save_to`` (an existing file is refused unless
-        ``overwrite``) and returned read from it.
+        It is written to the file ``save_to``; one that is there already is refused unless
+        ``overwrite``. The images must have the same size, and they do not change.
+
+        - ``method``: the ``average``, ``median`` or ``sum`` of the values of each pixel.
+        - ``reject``: which values to leave out: ``none``; ``minmax``, the ``nlow`` lowest and the ``nhigh``
+          highest; ``avsigclip``, IRAF's averaged sigma clipping, the values more than ``lsigma``
+          below or ``hsigma`` above the median; or ``sigclip``, ccdproc's sigma clipping, which gives
+          other results than IRAF's.
+        - ``nkeep``: how many values ``avsigclip`` keeps at least; a negative number is how many it
+          may leave out at most.
+        - ``scale``: bring the images to the same level first, by their ``mode``, ``median`` or ``mean``,
+          or by the ``exposure`` keyword (``scale="exposure"``); ``none`` takes them as they are.
+        - ``blank``: the value of a pixel with nothing to combine, which is masked as well.
+
+        The result is float32, with the header and the WCS of the first image, the number of
+        images in ``NCOMBINE``, and the mean ``EXPTIME`` and ``DARKTIME``. Masked pixels are left out.
         """
         return self._combine("combine", save_to, overwrite, {
             "method": method, "reject": reject, "scale": scale, "nlow": nlow, "nhigh": nhigh, "nkeep": nkeep,
@@ -738,28 +829,28 @@ class FitsArray:
         })
 
     def zero_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
-        """Return the master zero, as IRAF ``zerocombine``: average, minmax rejection of the highest value.
+        """Combine zero (bias) images into a master zero, like IRAF ``zerocombine``, and return it.
 
-        ``options`` override the preset (any :meth:`combine` parameter). The
-        master is written to the file ``save_to`` (see :meth:`combine`).
+        It is the average of each pixel without its highest value. ``options`` are options of
+        :meth:`combine` that change this; ``save_to`` and ``overwrite`` are as there.
         """
         return self._combine("zero_combine", save_to, overwrite, self._preset("zero", options))
 
     def dark_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
-        """Return the master dark, as IRAF ``darkcombine``: average, minmax rejection of the highest value,
-        scaled by exposure.
+        """Combine dark images into a master dark, like IRAF ``darkcombine``, and return it.
 
-        ``options`` override the preset (any :meth:`combine` parameter). The
-        master is written to the file ``save_to`` (see :meth:`combine`).
+        It is the average of each pixel without its highest value, after the images are scaled to
+        the same exposure. ``options`` are options of :meth:`combine` that change this; ``save_to`` and
+        ``overwrite`` are as there.
         """
         return self._combine("dark_combine", save_to, overwrite, self._preset("dark", options))
 
     def flat_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
-        """Return the master flat, as IRAF ``flatcombine``: average, avsigclip rejection, scaled by the mode,
-        ``blank`` 1.
+        """Combine flat images into a master flat, like IRAF ``flatcombine``, and return it.
 
-        ``options`` override the preset (any :meth:`combine` parameter). The
-        master is written to the file ``save_to`` (see :meth:`combine`).
+        It is the average of each pixel with ``avsigclip`` rejection, after the images are scaled to
+        the same mode; ``blank`` is 1. ``options`` are options of :meth:`combine` that change this;
+        ``save_to`` and ``overwrite`` are as there.
         """
         return self._combine("flat_combine", save_to, overwrite, self._preset("flat", options))
 
@@ -785,19 +876,20 @@ class FitsArray:
     # ----- detection and photometry -------------------------------------
 
     def background(self, box_size: int = 64, filter_size: int = 3) -> list[Any]:
-        """Return each image's 2-D background (photutils ``Background2D``)."""
+        """Return the sky background of every image as a map, as a list (see :meth:`Fits.background`)."""
         self._in_process("background", "it hands back the background maps themselves")
         return self._each("background", box_size, filter_size)
 
     def background_level(self, box_size: int = 64, filter_size: int = 3) -> QTable:
-        """Return the sky's level and noise of every image, one row each (see ``Fits.background_level``)."""
+        """Return the level and the noise of the sky, one row per image (see :meth:`Fits.background_level`)."""
         return self._table_of("background_level", box_size, filter_size)
 
     def background_map(self, save_to: str | Path, box_size: int = 64, filter_size: int = 3, rms: bool = False,
                        overwrite: bool = False) -> FitsArray:
-        """Return every image's 2-D background, written to the folder ``save_to`` (see ``Fits.background_map``).
+        """Write the sky background of every image to the folder ``save_to`` (see :meth:`Fits.background_map`).
 
-        ``overwrite`` replaces files that are there, but never one of these images.
+        Files that are there already are refused unless ``overwrite``; the files of these images are
+        never replaced.
         """
         targets = {(Path(save_to) / name).resolve() for name in self._names}
         if targets & {self._identity(image) for image in self._images}:
@@ -806,13 +898,13 @@ class FitsArray:
 
     def extract(self, threshold: float = 1.5, n_pixels: int = 5, deblend: bool = True, n_levels: int = 32,
                 contrast: float = 0.005, box_size: int = 64, filter_size: int = 3) -> QTable:
-        """Return the sources of every image in one table (see ``Fits.extract``)."""
+        """Return the sources in all the images as one table, found as SExtractor does (see :meth:`Fits.extract`)."""
         return self._table_of("extract", threshold, n_pixels, deblend, n_levels, contrast, box_size, filter_size)
 
     def daofind(self, fwhm: float = 2.5, threshold: float = 4.0, sigma: float | None = None, ratio: float = 1.0,
                 theta: float = 0.0, sigma_radius: float = 1.5, sharpness: tuple[float, float] = (0.2, 1.0),
                 roundness: tuple[float, float] = (-1.0, 1.0), exclude_border: bool = False) -> QTable:
-        """Return the DAOFIND stars of every image in one table (see ``Fits.daofind``)."""
+        """Return the stars in all the images as one table, found as DAOFIND does (see :meth:`Fits.daofind`)."""
         return self._table_of("daofind", fwhm, threshold, sigma, ratio, theta, sigma_radius, sharpness, roundness,
                               exclude_border)
 
@@ -823,24 +915,22 @@ class FitsArray:
         salgorithm: str = "mode", headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
         track: bool = False, reference: int | Fits = 0,
     ) -> QTable:
-        """Return the photometry of every image, one table (see ``Fits.photometry``).
+        """Measure the brightness of stars in every image; return one table (see :meth:`Fits.photometry`).
 
-        ``order`` is the image's position in this array, from 1.
+        The options and the columns are as there; ``order`` is the number of the image, from 1.
 
-        Without ``track``, the same positions are measured on every image (sky
-        positions are placed with each image's own WCS); ``calgorithm``
-        defaults to ``"none"``, as in IRAF.
+        Without ``track``, the same positions are measured on every image. Sky positions are placed
+        with the WCS of each.
 
-        With ``track=True``, positions are given once, on ``reference`` (a
-        position in this array, or any ``Fits``); without ``xs``, the
-        reference's clean sources are tracked, ``id`` numbered from the
-        brightest. Every frame is matched against the reference and the
-        positions carried through that match, then centred (``calgorithm``
-        defaults to ``"centroid"``), so frames need not be aligned. A frame that
-        cannot be matched falls back to its WCS, then to an unmatched
-        measurement (``id`` empty, flagged "frame not matched"); a frame where
-        no star can be measured is skipped. ``table.meta["tracking"]`` says,
-        per image, ``"match"``, ``"wcs"``, ``"none"`` or ``"skipped"``.
+        With ``track=True`` the stars are followed from image to image, so the images need not be
+        aligned. The positions are those on ``reference``, the number of one of these images (from
+        0) or any ``Fits``; without ``xs``, all the reference's clean sources are measured, the
+        brightest first. Each image is matched to the reference by the pattern of its stars, and
+        each star is then centred (``calgorithm`` is ``centroid`` unless given). An image that cannot be
+        matched is placed by its WCS; without one, the positions are measured as given, with no
+        ``id`` and with the flag ``frame not matched``. An image on which no star can be measured is
+        left out. ``table.meta["tracking"]`` says how each image was placed: ``match``, ``wcs``, ``none`` or
+        ``skipped``.
         """
         options: dict[str, Any] = {
             "apertures": apertures, "annulus": annulus, "dannulus": dannulus, "zmag": zmag, "itime": itime,
@@ -895,38 +985,46 @@ class FitsArray:
     # ----- astrometry ---------------------------------------------------
 
     def pixels_to_skys(self, xs: Any, ys: npt.ArrayLike | None = None) -> QTable:
-        """Return ``image, x, y, sky`` for the same pixel positions on every image."""
+        """Return where the same pixels of every image are on the sky (see :meth:`Fits.pixels_to_skys`)."""
         return self._table_of("pixels_to_skys", xs, ys)
 
     def skys_to_pixels(self, skys: Any = None, ra: Any = None, dec: Any = None) -> QTable:
-        """Return ``image, x, y, sky`` for the same sky positions on every image."""
+        """Return the pixels of the same sky positions on every image (see :meth:`Fits.skys_to_pixels`)."""
         return self._table_of("skys_to_pixels", skys, ra, dec)
 
     def map_to_sky(self, server: str | None = None) -> QTable:
-        """Return the Simbad objects inside every image (see ``Fits.map_to_sky``); all from one ``server``."""
+        """Return the objects Simbad knows inside every image, as one table (see :meth:`Fits.map_to_sky`)."""
         return self._table_of("map_to_sky", _astrometry.simbad_server(server))
 
     def solve_field(self, api_key: str | None = None, timeout: int = 120,
                     force_image_upload: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image with a WCS from astrometry.net (see ``Fits.solve_field``)."""
+        """Find the WCS of every image with astrometry.net (see :meth:`Fits.solve_field`).
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
+        """
         return self._images_of("solve_field", save_to, api_key, timeout, force_image_upload)
 
     # ----- display ------------------------------------------------------
 
     def show(self, scale: bool = True, sources: Any = None, output: str | Path | None = None,
              interval: int = 200) -> Path | None:
-        """Play the images one after another, or write them as a GIF to ``output`` and return the path.
+        """Play the images one after another, or draw them to the GIF ``output`` and return its path.
 
-        Display limits come from the first image. ``sources`` (as for
-        ``Fits.show``) is circled on every image; sky positions are placed with
-        each image's WCS. ``interval`` is the time per image in milliseconds.
+        ``interval`` is the time for each image in milliseconds. The grey levels are chosen on the
+        first image. ``scale`` and ``sources`` are as for :meth:`Fits.show`; sky positions are placed
+        with the WCS of each image.
         """
         positions = None if sources is None else [image._pixels(sources) for image in self._images]
         return _plotting.animate(self.data(), titles=self.labels(), scale=scale, interval=interval, output=output,
                                  positions=positions)
 
     def coordinate_picker(self, scale: bool = True) -> QTable:
-        """Show each image in turn and return the points clicked, as a table of ``image, x, y``."""
+        """Show the images in turn, and return the points clicked as a table of ``image``, ``x`` and ``y``.
+
+        The next image comes when the window is closed (see :meth:`Fits.coordinate_picker`).
+        """
         self._in_process("coordinate_picker", "the clicks happen in this window")
         return self._table_of("coordinate_picker", scale, parallel=False)
 
@@ -934,20 +1032,30 @@ class FitsArray:
 
     def shift_time(self, amount: Any, unit: str | None = None, key: str = "DATE-OBS",
                    output_key: str = _timing.KEYS["time"], save_to: str | Path | None = None) -> FitsArray:
-        """Return every image with its time moved (see ``Fits.shift_time``)."""
+        """Write the header's time, moved by ``amount``, to the header of every image (see :meth:`Fits.shift_time`).
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
+        """
         return self._images_of("shift_time", save_to, amount, unit, key, output_key)
 
     def timing(self, target: Any = None, location: Any = None, time: str = "mid",
                exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
                airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE) -> list[_timing.Timing]:
-        """Return JD, HJD, BJD, airmass and altitude of every image (see ``Fits.timing``)."""
+        """Return the JD, HJD, BJD, airmass and altitude of every image, as a list (see :meth:`Fits.timing`)."""
         return self._each("timing", target, location, time, exposure, west_longitude, airmass, scale, parallel=True)
 
     def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
                    airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE,
                    iraf_keys: bool = False, save_to: str | Path | None = None) -> FitsArray:
-        """Return every image with JD, HJD, BJD and airmass in its header (see ``Fits.set_timing``)."""
+        """Write the JD, HJD, BJD and airmass to the header of every image (see :meth:`Fits.set_timing`).
+
+        Without ``save_to`` the images change in place, in their files too, and this
+        ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
+        and returned instead, and these images are unchanged.
+        """
         return self._images_of("set_timing", save_to, target, location, time, exposure, west_longitude, airmass, scale,
                                iraf_keys)
 

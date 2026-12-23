@@ -1,69 +1,69 @@
-"""Exceptions raised by MYRaf."""
+"""The errors MYRaf raises. Each is also of the built-in kind it is closest to, such as ``ValueError``."""
 
 
 class MYRafError(Exception):
-    """Base class of every MYRaf error."""
+    """The kind all the others are of: ``except MYRafError`` catches every one of them."""
 
 
 class FileFormatError(MYRafError, ValueError):
-    """A file cannot be read as an image (no image data, unknown format)."""
+    """A file does not hold an image MYRaf can read, or is of a kind that cannot be changed in place."""
 
 
 class OverwriteError(MYRafError, FileExistsError):
-    """``save()`` was asked to write over an existing file without ``overwrite=True``."""
+    """A file is there already: only ``overwrite=True`` replaces it."""
 
 
 class ShapeMismatchError(MYRafError, ValueError):
-    """Two images (or an image and an array) do not have the same shape."""
+    """Two images, or an image and an array, do not have the same size."""
 
 
 class UnitMismatchError(MYRafError, ValueError):
-    """An operation needs equal units but got different ones."""
+    """Two images to add or subtract do not have the same unit."""
 
 
 class OperatorError(MYRafError, ValueError):
-    """An arithmetic operator is not supported."""
+    """The operator is none of ``+ - * / **``, or ``**`` got something else than a number."""
 
 
 class OverCorrectionError(MYRafError, ValueError):
-    """The image already had this correction; pass ``force=True`` to apply it again."""
+    """The image has this correction already; ``force=True`` applies it again."""
 
 
 class HeaderKeyError(MYRafError, KeyError):
-    """A header keyword the operation needs is missing or unusable."""
+    """The header lacks a keyword that is needed, or its value cannot be used."""
 
 
 class MatchError(MYRafError, RuntimeError):
-    """Two star lists could not be matched (too few stars, or no transform found)."""
+    """Two images could not be matched by their stars: too few of them, or no pattern in common."""
 
 
 class CoordinateError(MYRafError, ValueError):
-    """Sky coordinates could not be read."""
+    """A sky position cannot be read, or an object's name was not found."""
 
 
 class NotSolvedError(MYRafError, ValueError):
-    """The image has no celestial WCS (it is not plate solved)."""
+    """The image has no WCS; ``solve_field`` finds it."""
 
 
 class SolveError(MYRafError, RuntimeError):
-    """astrometry.net could not solve the image (or timed out)."""
+    """astrometry.net could not solve the image, or did not do so in time."""
 
 
 class SimbadError(MYRafError, RuntimeError):
-    """Simbad did not answer, or refused the query."""
+    """Simbad did not answer, or refused the question."""
 
 
 class ApiKeyError(MYRafError, ValueError):
-    """No astrometry.net API key was given or set."""
+    """There is no astrometry.net API key, neither given nor in the settings."""
 
 
 class DisplayError(MYRafError, RuntimeError):
-    """No window can be opened to show an image (headless system or no GUI toolkit)."""
+    """No window can be opened to show an image: there is no display, or neither Qt nor Tk."""
 
 
 class ConfigError(MYRafError, ValueError):
-    """A setting or an observatory cannot be read, set or removed."""
+    """A setting or an observatory does not exist, or cannot take this value."""
 
 
 class Cancelled(MYRafError, RuntimeError):
-    """A batch was stopped through its cancel event; the frames that finished were kept."""
+    """The work was stopped through its cancel event; the images that were finished are kept."""

@@ -1,7 +1,7 @@
 """MYRaf: astronomical image reduction and photometry, built on astropy.
 
 ``Fits`` and ``FitsArray`` are imported on first use, so ``import myraflib`` stays light (the
-``im`` command's tab completion imports it on every key press).
+``myraf`` command's tab completion imports it on every key press).
 """
 
 from typing import TYPE_CHECKING, Any

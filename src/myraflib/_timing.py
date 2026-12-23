@@ -265,7 +265,7 @@ def resolve_location(location: Any, header: fits.Header | None = None, west_long
 
 @dataclass(frozen=True)
 class Timing:
-    """Times and airmass of one observation."""
+    """The times of one observation: JD and HJD (UTC) and BJD (TDB), with its airmass and altitude (degrees)."""
 
     jd: float
     hjd: float
