@@ -45,12 +45,12 @@ from astropy import units as u
 from astropy.io import fits
 from astropy.wcs import WCS
 from ginga import ColorDist, cmap
-from ginga.AstroImage import AstroImage
+from ginga.AutoCuts import get_autocuts
 from ginga.canvas.CanvasObject import get_canvas_types
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
-from myrafgui.canvas import CanvasView, ColourBar, format_number
+from myrafgui.canvas import CanvasView, ColourBar, Image, format_number
 from myrafgui.marks import Layers
 from myrafgui.picking import REACH, Overlay, Picker
 from myrafgui.ui.ui_viewer import Ui_Viewer
@@ -191,11 +191,18 @@ def pixel_value(data: npt.NDArray[Any] | None, x: float, y: float) -> float | No
     return float(data[row, column]) if 0 <= column < width and 0 <= row < height else None
 
 
-def ginga_image(data: npt.NDArray[Any]) -> AstroImage:
+def find_limits(name: str, data: npt.NDArray[Any]) -> tuple[float, float]:
+    """Return the display limits (low, high) that ``name`` of :data:`LIMITS` finds in the finite pixels of an image."""
+    method, params = LIMITS[name]
+    if 1 in data.shape:  # ginga leaves the last row and column out of what it looks at
+        data = np.pad(data, ((0, 1), (0, 1)), mode="edge")
+    low, high = get_autocuts(method)(_quiet_logger(), **params).calc_cut_levels_data(data)
+    return float(low), float(high)
+
+
+def ginga_image(data: npt.NDArray[Any]) -> Image:
     """Return pixels as ginga shows them."""
-    image = AstroImage(logger=_quiet_logger())
-    image.set_data(data)
-    return image
+    return Image(data, _quiet_logger())
 
 
 def _quiet_logger() -> logging.Logger:
@@ -238,10 +245,11 @@ class Viewer(QtWidgets.QWidget):
         self.paths: list[Path] = []
         self.index = 0
         self.frame: Frame | None = None
-        self.image: AstroImage | None = None
+        self.image: Image | None = None
         self.cache = FrameCache()
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._tick)
+        self.limits = "zscale"  # how the display limits are found: one of LIMITS
         self.auto_fit = True  # fit the image until the user zooms
         self._fitting = False
         self.running = ""  # "play" or "blink" while the timer runs
@@ -287,7 +295,7 @@ class Viewer(QtWidgets.QWidget):
         view = CanvasView(logger=_quiet_logger())
         view.enable_autozoom("off")  # fitted by _fit (ginga's "once" runs before the window has a size)
         view.enable_autocenter("off")  # ginga would centre every new frame, losing the user's view
-        view.enable_autocuts("off")
+        view.enable_autocuts("off")  # found by find_limits
         view.set_bg(0.1, 0.1, 0.1)
         bindings = view.get_bindings()
         bindings.enable(pan=True, zoom=True, cut=True, cmap=True, flip=True, rotate=True)  # all start off
@@ -323,7 +331,8 @@ class Viewer(QtWidgets.QWidget):
         view = CanvasView(logger=_quiet_logger())
         view.get_bindmap().clear_event_map()
         self.canvas.copy_attributes(view, ["cutlevels", "rgbmap"], share=True)
-        self.bar = ColourBar(side="bottom", offset=0)
+        view.equalised_by = self.canvases  # the list itself: Compare adds B to it, for when A cannot be read
+        self.bar = ColourBar()
         view.get_canvas().add(self.bar)
         self.ui.colorbarHostLayout.addWidget(view.get_widget())
         return view
@@ -486,13 +495,15 @@ class Viewer(QtWidgets.QWidget):
             return
         self.frame = frame
         self.image = ginga_image(frame.data)
-        self.canvas.set_image(self.image)
-        if self.auto_fit:
-            self._fit()
+        with self.canvas.suppress_redraw:  # drawn once, with its own limits
+            self.canvas.set_image(self.image)
+            if self.auto_fit:
+                self._fit()
+            if self.ui.perFrame.isChecked() or not self._levels_set:
+                self._auto_levels()
         if not self.timer.isActive():
             self._update_panels()
-        if not self._levels_set and not self.ui.perFrame.isChecked():
-            self._auto_levels()
+        self._update_bar()
         self.ui.fileValue.setText(path.name)
         self.ui.fileValue.setToolTip(str(path))
         self.ui.objectValue.setText(frame.object)
@@ -509,6 +520,7 @@ class Viewer(QtWidgets.QWidget):
         self.canvas.clear()
         if not self.timer.isActive():
             self._update_panels()
+        self._update_bar()
         self.ui.objectValue.clear()
         self._update_info()
 
@@ -579,9 +591,11 @@ class Viewer(QtWidgets.QWidget):
     def set_color_map(self, name: str) -> None:
         """Use the colour map ``name`` (any of ginga's; the buttons hold the DS9-like ones)."""
         self.canvas.set_color_map(name)
+        group = self.color_buttons["grey"].group()
+        group.setExclusive(False)  # a map without a button: none is pressed
         for label, button in self.color_buttons.items():
-            if COLOR_BUTTONS[label] == name:
-                button.setChecked(True)
+            button.setChecked(COLOR_BUTTONS[label] == name)
+        group.setExclusive(True)
         self.ui.colorMap.setCurrentText(name)
 
     def _apply_invert(self, inverted: bool) -> None:
@@ -594,8 +608,7 @@ class Viewer(QtWidgets.QWidget):
 
     def set_limits(self, name: str) -> None:
         """Set the display limits by ``name`` (zscale, minmax, 99.5%, ...) from the frame shown."""
-        method, params = LIMITS[name]
-        self.canvas.set_autocut_params(method, **params)
+        self.limits = name
         self._auto_levels()
         self.limit_buttons[name].setChecked(True)
 
@@ -603,10 +616,13 @@ class Viewer(QtWidgets.QWidget):
         """Take the limits from the image shown; in an empty view, the next image gives them."""
         self._levels_set = self.image is not None
         if self._levels_set:
-            self.canvas.auto_levels()
+            self._take_limits(self.canvas)
+
+    def _take_limits(self, view: CanvasView) -> None:
+        """Give ``view`` the limits found in its image."""
+        view.cut_levels(*find_limits(self.limits, view.get_image().pixels))
 
     def _per_frame(self, on: bool) -> None:
-        self.canvas.enable_autocuts("on" if on else "off")
         if on:
             self._auto_levels()
 
@@ -614,6 +630,13 @@ class Viewer(QtWidgets.QWidget):
         """Return the display limits in use (low, high)."""
         low, high = self.canvas.get_cut_levels()
         return float(low), float(high)
+
+    def _update_bar(self) -> None:
+        """Another image is shown, or none: the colour bar has no numbers then, and other ones in the scale histeq."""
+        empty = self._extent() is None
+        if empty != self.bar.empty or self.scale_buttons["histeq"].isChecked():
+            self.bar.empty = empty
+            self.colorbar.redraw(whence=3)
 
     # ----- panner, magnifier and info ---------------------------------------
 

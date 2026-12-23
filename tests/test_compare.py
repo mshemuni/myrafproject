@@ -226,6 +226,33 @@ def test_limits_are_shared_unless_per_image(qtbot: Any, pair: list[Path]) -> Non
     assert levels(shown.second) == levels(shown.canvas)
 
 
+def test_the_scale_histeq_is_shared_unless_per_image(qtbot: Any, tmp_path: Path) -> None:
+    values = np.random.default_rng(1).normal(100, 10, (20, 30))
+    paths = [_write(tmp_path / "a.fits", values), _write(tmp_path / "b.fits", np.sort(values * 1.1, axis=None).reshape(
+        20, 30))]
+    shown = _compare(qtbot, paths)
+    shown.set_scale("histeq")
+
+    def curves() -> list[Any]:
+        for view in (shown.canvas, shown.second, shown.colorbar):
+            view.redraw_now(whence=0)
+        return [view.get_rgbmap().get_dist().hash for view in (shown.canvas, shown.second, shown.colorbar)]
+
+    first, second, bar = curves()
+    assert second is first and bar is first  # a value has the same colour on both, and in the bar
+    shown.ui.perFrame.click()
+    first, second, bar = curves()
+    assert bar is first and not np.array_equal(first, second)
+    shown.ui.perFrame.click()
+    first, second, bar = curves()
+    assert second is first
+    gone = _compare(qtbot, [tmp_path / "gone.fits", paths[1]])
+    gone.set_scale("histeq")
+    shown = gone
+    _, second, bar = curves()
+    assert bar is second and len(gone.bar.numbers(gone.colorbar)) > 2  # B's own, when A cannot be read
+
+
 def test_images_of_different_sizes(qtbot: Any, pair: list[Path], tmp_path: Path) -> None:
     large = _write(tmp_path / "large.fits", np.ones((60, 90), dtype=np.float32))
     shown = _compare(qtbot, [pair[0], large])
