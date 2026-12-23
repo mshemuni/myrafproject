@@ -738,9 +738,13 @@ class Fits:
         """
         return _astrometry.skys_to_pixels(self._loaded(), skys, ra, dec, self._label)
 
-    def map_to_sky(self) -> QTable:
-        """Return the Simbad objects inside the image: ``image, name, x, y, sky`` (needs a network)."""
-        return _astrometry.map_to_sky(self._loaded(), self._label)
+    def map_to_sky(self, server: str | None = None) -> QTable:
+        """Return the Simbad objects inside the image: ``image, name, x, y, sky`` (needs a network).
+
+        ``server`` is the Simbad server to ask, a name of ``astroquery.simbad.conf.servers_list``;
+        without it the one in the settings (``edit.wcs.simbad_server``, by default CDS's own).
+        """
+        return _astrometry.map_to_sky(self._loaded(), self._label, server)
 
     def solve_field(self, api_key: str | None = None, timeout: int = 120, force_image_upload: bool = False,
                     save_to: str | Path | None = None) -> Fits:

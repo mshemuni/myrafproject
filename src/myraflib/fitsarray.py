@@ -20,7 +20,9 @@ import numpy as np
 import numpy.typing as npt
 from astropy.table import QTable, vstack
 
-from myraflib import _calibration, _geometry, _header, _photometry, _plotting, _readers, _timing, _worker, temp
+from myraflib import (
+    _astrometry, _calibration, _geometry, _header, _photometry, _plotting, _readers, _timing, _worker, temp,
+)
 from myraflib.errors import (
     Cancelled, FileFormatError, HeaderKeyError, OverCorrectionError, OverwriteError, ShapeMismatchError,
 )
@@ -831,9 +833,9 @@ class FitsArray:
         """Return ``image, x, y, sky`` for the same sky positions on every image."""
         return self._table_of("skys_to_pixels", skys, ra, dec)
 
-    def map_to_sky(self) -> QTable:
-        """Return the Simbad objects inside every image (needs a network)."""
-        return self._table_of("map_to_sky")
+    def map_to_sky(self, server: str | None = None) -> QTable:
+        """Return the Simbad objects inside every image (see ``Fits.map_to_sky``); all from one ``server``."""
+        return self._table_of("map_to_sky", _astrometry.simbad_server(server))
 
     def solve_field(self, api_key: str | None = None, timeout: int = 120,
                     force_image_upload: bool = False, save_to: str | Path | None = None) -> FitsArray:

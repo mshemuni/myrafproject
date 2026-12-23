@@ -378,7 +378,8 @@ src/myrafgui/
   - RA and Dec of pixels (`pixels_to_skys`), from the same positions list as Statistics and Photometry.
   - Pixels of RA and Dec (`skys_to_pixels`), typed or pasted one position per line, in degrees or sexagesimal (`05:41:00 -02:27:00`, `05 41 00 -02 27 00`, `5h41m00s -2d27m00s`), one way for all lines. The positions are marked on the images.
   - Objects in the images (`map_to_sky`, Simbad), marked with their names; "Use in Photometry" can measure them.
-  - An image without a WCS is named in the error. When Simbad does not answer, `map_to_sky` raises `SimbadError`, which names the server asked (astroquery's setting `astroquery.simbad.conf.server`).
+  - "Server" on the Simbad page (issue #50): which Simbad server `map_to_sky` asks, kept in `edit.wcs.simbad_server` (default `simbad.cds.unistra.fr`, CDS's own). The names are astroquery's list, `astroquery.simbad.conf.servers_list`; another name raises `ValueError`. In Python it is `map_to_sky(server=...)`, on the command line `myraf map2sky --server NAME`; without them the setting is used. A batch reads the setting once, so its workers all ask the same server, and astroquery's own `Simbad` object keeps its server.
+  - An image without a WCS is named in the error. When Simbad does not answer, or drops the connection, `map_to_sky` raises `SimbadError`, which names the server asked and the others that can be chosen. MYRaf never asks another server by itself.
 - **Image view controls:** these change only the view, never the data (the Rotate tool changes pixels). The cursor readout always shows the true 0-based pixel position and value.
   - Mouse wheel: zoom, centred on the cursor.
   - Left drag (not starting on a selected mark), or drag with the wheel pressed (Qt's `MiddleButton`): pan. No modifier, so a forgotten key never picks by accident.
@@ -589,10 +590,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.115**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.116**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.116 | 2026-12-23 | The Simbad server can be chosen (issue #50), because CDS's own is offline: new setting `edit.wcs.simbad_server`, `map_to_sky(server=...)`, `myraf map2sky --server` and a list in the WCS form. `SimbadError` says that another server can be chosen; there is no automatic change of server. |
 | v0.0.115 | 2026-12-23 | WCS and Astrometry forms described as built (issue #46). The API key is stored only when asked to, as in v3; new settings `edit.wcs.timeout` and `edit.wcs.upload_image`. Sky positions may also be written with spaces (`05 41 00 -02 27 00`) or a comma between RA and Dec. Errors about a missing WCS or a failed solve name the image; new error `SimbadError`. |
 | v0.0.114 | 2026-12-23 | Photometry form described as built (issue #45): three pages, tracking with the image the stars were marked on as the reference, IRAF's defaults under v3's setting keys. "Use in Photometry" takes the rows of one image. |
 | v0.0.113 | 2026-12-23 | Detection form and marks of result tables on the images described (issue #44); phase 7e split into three parts (#44–#46). New library methods `background_level` (level and RMS as a table) and `background_map` (written to a folder), shared by the form and `myraf background`; background maps no longer go to an "unsaved" group, which v0.0.101 removed. A batch may have images without sources, and mix images with and without a WCS (`sky_centroid` is then missing for those without). |

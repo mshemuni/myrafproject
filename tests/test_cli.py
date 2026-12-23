@@ -604,7 +604,8 @@ def test_map2sky_and_solve_call_the_library(capsys: pytest.CaptureFixture[str], 
                                             monkeypatch: pytest.MonkeyPatch) -> None:
     calls: dict[str, Any] = {}
 
-    def map_to_sky(self: FitsArray) -> QTable:
+    def map_to_sky(self: FitsArray, server: str | None) -> QTable:
+        calls["server"] = server
         return QTable({"image": self.labels(), "name": ["M42"], "x": [1.0], "y": [2.0]})
 
     def solve_field(self: FitsArray, api_key: str | None, timeout: int, force: bool,
@@ -615,11 +616,20 @@ def test_map2sky_and_solve_call_the_library(capsys: pytest.CaptureFixture[str], 
     monkeypatch.setattr(FitsArray, "map_to_sky", map_to_sky)
     monkeypatch.setattr(FitsArray, "solve_field", solve_field)
     code, out, _ = run(capsys, "map2sky", str(star_file), "-f", "json")
-    assert code == 0 and rows(out)[0]["name"] == "M42"
+    assert code == 0 and rows(out)[0]["name"] == "M42" and calls.pop("server") is None
+    code, _, _ = run(capsys, "map2sky", str(star_file), "--server", "simbad.idia.ac.za")
+    assert code == 0 and calls.pop("server") == "simbad.idia.ac.za"
     code, _, _ = run(capsys, "solve", str(star_file), "--api-key", "abc", "--timeout", "5", "--force-image-upload",
                      "-o", str(tmp_path / "solved"))
     assert code == 0 and calls == {"api_key": "abc", "timeout": 5, "force": True}
     assert fits.getheader(tmp_path / "solved" / "stars.fits")["SOLVED"] is True
+
+
+def test_map2sky_refuses_an_unknown_server(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, out, err = run(capsys, "map2sky", str(star_file), "--server", "simbad.example.org")
+    assert code == 1 and out == "" and "use one of 'simbad.cds.unistra.fr'" in err
+    assert len(err.strip().splitlines()) == 1
+    assert "simbad.idia.ac.za" in _complete.simbad_servers()
 
 
 # ----- show ---------------------------------------------------------------------------

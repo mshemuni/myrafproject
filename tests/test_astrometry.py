@@ -1,6 +1,9 @@
 """Astrometry: coordinates, pixels <-> sky, Simbad and plate solving (network mocked)."""
 
 import bz2
+import os
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -12,12 +15,14 @@ from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.table import QTable, Table
 from astropy.wcs import WCS
-from pyvo.dal.exceptions import DALQueryError, DALServiceError
+from pyvo.dal.exceptions import DALFormatError, DALQueryError, DALServiceError
 
 from myraflib import _astrometry as A
-from myraflib import temp
+from myraflib import _worker, temp
+from myraflib.config import config
 from myraflib.errors import ApiKeyError, CoordinateError, NotSolvedError, ShapeMismatchError, SimbadError, SolveError
 from myraflib.fits import Fits
+from myraflib.fitsarray import FitsArray
 
 
 def copy(image: Fits) -> Fits:
@@ -172,16 +177,117 @@ def test_map_to_sky_nothing_found(sample: Fits) -> None:
         assert len(sample.map_to_sky()) == 0
 
 
+MIRROR = "simbad.idia.ac.za"
+NO_ANSWER = (r"Simbad \(simbad\.idia\.ac\.za\) does not answer; .* choose another server: "
+             r"simbad\.cds\.unistra\.fr, simbad\.harvard\.edu$")
+
+
 @pytest.mark.parametrize(("error", "message"), [
-    (requests.ConnectionError("Max retries exceeded"), r"Simbad \(simbad.*\) does not answer"),
-    (DALServiceError("Unable to access the capabilities endpoint at:\n- https..."), "does not answer"),
-    (DALQueryError("bad polygon"), "refused the query: bad polygon"),
+    (requests.ConnectionError("Max retries exceeded"), NO_ANSWER),
+    (DALServiceError("Unable to access the capabilities endpoint at:\n- https..."), NO_ANSWER),
+    (DALFormatError(requests.ConnectionError("Connection aborted")), NO_ANSWER),  # dropped while it answered
+    (DALQueryError("bad polygon"), r"Simbad \(simbad\.idia\.ac\.za\) refused the query: bad polygon"),
 ])
 def test_map_to_sky_failures(sample: Fits, error: Exception, message: str) -> None:
-    with mock.patch("astroquery.simbad.Simbad.query_tap", side_effect=error), \
+    with mock.patch("astroquery.simbad.Simbad.query_tap", side_effect=error) as query, \
             pytest.raises(SimbadError, match=message) as raised:
-        sample.map_to_sky()
+        sample.map_to_sky(MIRROR)
     assert "\n" not in str(raised.value)
+    assert query.call_count == 1  # no other server is asked instead
+
+
+# ----- the Simbad server ------------------------------------------------------------
+
+
+@pytest.fixture
+def asked() -> Iterator[list[str]]:
+    """The servers asked, in order; every one of them finds nothing."""
+    servers: list[str] = []
+    client = A._simbad
+
+    def recorded(server: str) -> Any:
+        servers.append(server)
+        return client(server)
+
+    nothing = Table(names=("main_id", "ra", "dec"))
+    with mock.patch.object(A, "_simbad", recorded), \
+            mock.patch("astroquery.simbad.Simbad.query_tap", return_value=nothing):
+        yield servers
+
+
+def test_the_server_is_the_argument_or_the_setting(sample: Fits, asked: list[str]) -> None:
+    images = FitsArray([sample, sample])
+    sample.map_to_sky()
+    config.set(A.SIMBAD_SERVER, MIRROR)
+    sample.map_to_sky()
+    sample.map_to_sky("simbad.harvard.edu")
+    assert asked == ["simbad.cds.unistra.fr", MIRROR, "simbad.harvard.edu"]
+    asked.clear()
+    images.map_to_sky()
+    images.map_to_sky(server="simbad.harvard.edu")
+    assert asked == [MIRROR] * 2 + ["simbad.harvard.edu"] * 2
+    assert config.get(A.SIMBAD_SERVER) == MIRROR  # an argument is not stored
+
+
+def test_the_default_server_is_the_first_of_astroquery_s() -> None:
+    assert A.simbad_servers()[0] == config.default(A.SIMBAD_SERVER) == "simbad.cds.unistra.fr"
+    assert MIRROR in A.simbad_servers()
+
+
+def test_an_unknown_server_is_refused(sample: Fits, asked: list[str]) -> None:
+    for images in (sample, FitsArray([sample])):
+        with pytest.raises(ValueError, match="server='simbad.example.org' is not valid; use one of 'simbad.cds"):
+            images.map_to_sky("simbad.example.org")
+    config.set(A.SIMBAD_SERVER, "simbad.example.org")
+    with pytest.raises(ValueError, match="edit.wcs.simbad_server='simbad.example.org' is not valid"):
+        sample.map_to_sky()
+    assert not asked
+
+
+def test_astroquery_s_own_client_keeps_its_server() -> None:
+    from astroquery.simbad import Simbad, conf
+
+    before = Simbad.server, conf.server
+    client = A._simbad(MIRROR)
+    assert client.server == MIRROR and client.tap.baseurl == f"https://{MIRROR}/simbad/sim-tap"
+    assert (Simbad.server, conf.server) == before and client is not Simbad
+    assert A._simbad(MIRROR).tap is client.tap  # so its capabilities are read once
+    assert A._simbad("simbad.harvard.edu").tap is not client.tap
+
+
+# Stands in for astroquery in the worker processes, which a mock does not reach: names the server asked.
+FAKE_ASTROQUERY = """
+from types import SimpleNamespace
+from astropy.table import Table
+
+conf = SimpleNamespace(servers_list=["simbad.cds.unistra.fr", "simbad.harvard.edu", "simbad.idia.ac.za"])
+
+class Client:
+    server, tap = conf.servers_list[0], None
+
+    def query_tap(self, query):
+        ra, dec = query.split("POLYGON('ICRS', ")[1].split(", ")[:2]
+        return Table({"main_id": [self.server], "ra": [float(ra) - 0.01], "dec": [float(dec) + 0.01]})
+
+Simbad = Client()
+"""
+
+
+def test_the_server_reaches_the_workers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    package = tmp_path / "fake" / "astroquery"
+    package.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    (package / "simbad.py").write_text(FAKE_ASTROQUERY)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(package.parent), os.environ.get("PYTHONPATH", "")]))
+    monkeypatch.setenv("https_proxy", "http://127.0.0.1:9")  # nothing answers there: no way to the network
+    monkeypatch.setattr(_worker, "pool", _worker.Pool())  # workers of its own, with this environment
+    images = FitsArray.from_paths([Fits.sample().save(tmp_path / f"{name}.fits").path for name in "ab"], workers=2)
+    try:
+        assert images.map_to_sky("simbad.harvard.edu")["name"].tolist() == ["simbad.harvard.edu"] * 2
+        config.set(A.SIMBAD_SERVER, MIRROR)  # read here: the workers do not see the settings of the tests
+        assert images.map_to_sky()["name"].tolist() == [MIRROR] * 2
+    finally:
+        _worker.pool.stop()
 
 
 # ----- plate solving ----------------------------------------------------------------

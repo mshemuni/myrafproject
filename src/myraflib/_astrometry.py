@@ -3,7 +3,8 @@
 - ``parse_coords`` reads ``SkyCoord``, numbers in degrees and sexagesimal
   strings (RA in hours, Dec in degrees).
 - ``pixels_to_skys`` / ``skys_to_pixels`` use the image's WCS (0-based pixels).
-- ``map_to_sky`` lists Simbad objects inside the image.
+- ``map_to_sky`` lists Simbad objects inside the image; ``simbad_server``
+  says which of astroquery's Simbad servers it asks.
 - ``solve_field`` asks astrometry.net (API key required). It uploads only the
   brightest clean sources (1-based x/y, as astrometry.net expects) when there
   are at least :data:`MIN_SOURCES`; otherwise the image, bzip2-compressed. Only
@@ -15,6 +16,7 @@ Network calls go through astroquery, imported when needed.
 from __future__ import annotations
 
 import bz2
+import copy
 import logging
 from collections.abc import Sequence
 from pathlib import Path
@@ -37,6 +39,9 @@ logger = logging.getLogger(__name__)
 
 MIN_SOURCES = 10
 MAX_UPLOADED_SOURCES = 200
+SIMBAD_SERVER = "edit.wcs.simbad_server"  # the setting
+
+_simbad_services: dict[str, Any] = {}  # by server, so that a process reads its capabilities only once
 
 type CoordInput = SkyCoord | str | float | int | Sequence[Any] | npt.NDArray[Any]
 
@@ -144,15 +149,42 @@ def _position_table(label: str, xs: npt.NDArray[np.float64], ys: npt.NDArray[np.
 # ----- Simbad -----------------------------------------------------------------------
 
 
-def map_to_sky(ccd: CCDData, label: str = "") -> QTable:
+def simbad_servers() -> list[str]:
+    """Return the names of the Simbad servers that can be asked: astroquery's list, which starts with CDS's own."""
+    from astroquery.simbad import conf
+
+    return list(conf.servers_list)
+
+
+def simbad_server(name: str | None = None) -> str:
+    """Return the Simbad server to ask: ``name``, or the one in the settings; ``ValueError`` if it is not known."""
+    from myraflib.config import config
+
+    server = config.get(SIMBAD_SERVER) if name is None else name
+    Checker.choice(SIMBAD_SERVER if name is None else "server", server, simbad_servers())
+    return server
+
+
+def _simbad(server: str) -> Any:
+    """Return a Simbad client that asks ``server``: a copy, so astroquery's own ``Simbad`` keeps its server."""
+    from astroquery.simbad import Simbad
+
+    client = copy.copy(Simbad)
+    client.server = server
+    client._tap = _simbad_services.get(server)  # with ``None``, ``client.tap`` makes a new one
+    _simbad_services[server] = client.tap
+    return client
+
+
+def map_to_sky(ccd: CCDData, label: str = "", server: str | None = None) -> QTable:
     """Return the Simbad objects inside the image: ``image, name, x, y, sky``.
 
-    Raises :class:`SimbadError` when the server does not answer. astroquery's
-    configuration (``astroquery.simbad.conf.server``) says which one is asked.
+    ``server`` is the Simbad server to ask (see :func:`simbad_server`). Raises
+    :class:`SimbadError` when it does not answer; no other one is asked instead.
     """
-    from astroquery.simbad import Simbad
-    from pyvo.dal.exceptions import DALAccessError, DALServiceError
+    from pyvo.dal.exceptions import DALAccessError, DALQueryError
 
+    server = simbad_server(server)
     wcs = _celestial(ccd, label)
     height, width = ccd.shape
     corners = wcs.pixel_to_world(np.array([-0.5, -0.5, width - 0.5, width - 0.5]),
@@ -161,12 +193,14 @@ def map_to_sky(ccd: CCDData, label: str = "") -> QTable:
     query = ("SELECT main_id, ra, dec FROM basic "
              f"WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), POLYGON('ICRS', {polygon}))")
     try:
-        result = Simbad.query_tap(query)
-    except (OSError, DALServiceError) as exc:  # their texts are long, and name neither Simbad nor what to do
+        result = _simbad(server).query_tap(query)
+    except DALQueryError as exc:
+        raise SimbadError(f"Simbad ({server}) refused the query: {exc}") from exc
+    except (OSError, DALAccessError) as exc:  # their texts are long, and name neither Simbad nor what to do
         logger.info("Simbad: %s", exc)
-        raise SimbadError(f"Simbad ({Simbad.server}) does not answer; check the network, or try again later") from exc
-    except DALAccessError as exc:
-        raise SimbadError(f"Simbad refused the query: {exc}") from exc
+        others = ", ".join(name for name in simbad_servers() if name != server)
+        raise SimbadError(f"Simbad ({server}) does not answer; check the network, try again later, "
+                          f"or choose another server: {others}") from exc
     names = [str(name) for name in result["main_id"]] if len(result) else []
     sky = SkyCoord(np.asarray(result["ra"], dtype=np.float64), np.asarray(result["dec"], dtype=np.float64),
                    unit=u.deg, frame="icrs") if len(result) else SkyCoord([], [], unit=u.deg, frame="icrs")

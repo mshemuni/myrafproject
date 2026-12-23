@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from myrafgui.forms.base import BaseForm, Operation
 from myrafgui.positions import PositionsBox
 from myrafgui.ui.ui_wcs import Ui_Wcs
-from myraflib._astrometry import parse_coords
+from myraflib._astrometry import SIMBAD_SERVER, parse_coords, simbad_servers
+from myraflib.config import config
 from myraflib.errors import CoordinateError
 
 PIXELS, SKYS, SIMBAD = range(3)  # the entries of the list, and their pages
@@ -44,6 +46,7 @@ class WcsForm(BaseForm):
         self.ui.formLayout.setStretchFactor(self.ui.body, 1)  # the lists take the window's free height
         self.positions = PositionsBox(self)
         self.form.positionsLayout.addWidget(self.positions)
+        self.form.server.addItems(simbad_servers())
         self.form.convert.currentIndexChanged.connect(self._show_page)
 
     def _show_page(self, row: int) -> None:
@@ -51,10 +54,19 @@ class WcsForm(BaseForm):
         if row != PIXELS:
             self.positions.finish()
 
+    def load_settings(self, read: Callable[[str], Any] | None = None) -> None:
+        super().load_settings(read)
+        self.form.server.setCurrentText((read or config.get)(SIMBAD_SERVER))  # a name not in the list changes nothing
+
+    def save_settings(self) -> None:
+        super().save_settings()
+        config.set(SIMBAD_SERVER, self.form.server.currentText())
+
     def operation(self, save_to: Path | None) -> Operation:
         self.found = self.form.convert.currentIndex()
         if self.found == SIMBAD:
-            return lambda images: images.map_to_sky()
+            server = self.form.server.currentText()
+            return lambda images: images.map_to_sky(server)
         if self.found == SKYS:
             skys = read_skys(self.form.skys.toPlainText())
             return lambda images: images.skys_to_pixels(skys)

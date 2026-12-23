@@ -52,6 +52,13 @@ def settings_keys(**_: Any) -> list[str]:
     return config.keys()
 
 
+def simbad_servers(**_: Any) -> list[str]:
+    """Complete the names of the Simbad servers."""
+    from myraflib import _astrometry
+
+    return _astrometry.simbad_servers()
+
+
 def header_keys(parsed_args: Any = None, **_: Any) -> list[str]:
     """Complete header keywords, read from the first file the command line names."""
     patterns = list(getattr(parsed_args, "file", None) or [])

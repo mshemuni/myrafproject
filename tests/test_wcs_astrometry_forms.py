@@ -23,6 +23,7 @@ from myrafgui.forms.wcs import PIXELS, SIMBAD, SKYS, WcsForm, read_skys  # noqa:
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.results import ResultWindow  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
+from myraflib._astrometry import SIMBAD_SERVER, simbad_servers  # noqa: E402
 from myraflib.config import DEFAULT_SETTINGS, config  # noqa: E402
 from myraflib.fits import Fits  # noqa: E402
 from myraflib.fitsarray import FitsArray  # noqa: E402
@@ -220,6 +221,28 @@ def test_simbad_finds_nothing_or_cannot_be_reached(window: MainWindow, qtbot: An
     with mock.patch("astroquery.simbad.Simbad.query_tap", side_effect=ConnectionError("no network")):
         _run(form, qtbot)
     assert "WCS failed: Simbad (simbad.cds.unistra.fr) does not answer" in _messages(window) and not _tables(window)
+
+
+def test_the_simbad_server_is_chosen_and_kept(window: MainWindow, qtbot: Any, files: list[Path]) -> None:
+    _import(window, qtbot, files)
+    form = _wcs_form(window, SIMBAD)
+    servers = form.form.server
+    assert [servers.itemText(row) for row in range(servers.count())] == simbad_servers()
+    assert servers.currentText() == "simbad.cds.unistra.fr"
+    with mock.patch("astroquery.simbad.Simbad.query_tap", side_effect=ConnectionError("no network")):
+        _run(form, qtbot)
+        assert "does not answer" in _messages(window) and "or choose another server: simbad." in _messages(window)
+        servers.setCurrentText("simbad.idia.ac.za")
+        _run(form, qtbot)
+    assert "WCS failed: Simbad (simbad.idia.ac.za) does not answer" in _messages(window)
+    assert config.get(SIMBAD_SERVER) == "simbad.idia.ac.za"
+    form.close()
+    again = WcsForm(window)
+    qtbot.addWidget(again)
+    assert again.form.server.currentText() == "simbad.idia.ac.za"
+    config.set(SIMBAD_SERVER, "simbad.example.org")  # by hand; not one of the list
+    again.load_settings()
+    assert again.form.server.currentText() == "simbad.idia.ac.za"
 
 
 def test_an_image_without_a_wcs_is_named(window: MainWindow, qtbot: Any, files: list[Path],
