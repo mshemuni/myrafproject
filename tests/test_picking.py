@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.table import MaskedColumn, QTable, Table
@@ -655,6 +656,25 @@ def test_save_and_load(window: MainWindow, qtbot: Any, stars: Path, tmp_path: Pa
     monkeypatch.setattr(dialogs, "getOpenFileName", lambda *args: (str(other), ""))
     box.ui.loadButton.click()
     assert "other.csv not loaded: no x/y" in _messages(window) and len(box.points()) == 3
+
+
+def test_load_reads_tables_with_units(window: MainWindow, qtbot: Any, stars: Path, tmp_path: Path,
+                                      sky_tables: Callable[[SkyCoord], list[Path]],
+                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    box = _form(window, qtbot, stars).positions
+    window.display([stars], "stars")
+    box.pick()
+    metres = tmp_path / "metres.ecsv"
+    QTable({"ra": [1.0] * u.m, "dec": [1.0] * u.deg}).write(metres)
+    for path in (*sky_tables(Fits.from_path(stars).pixels_to_skys(*np.transpose(STARS))["sky"]), metres):
+        monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args, path=path: (str(path), ""))
+        box.picker.replace([])
+        box.ui.loadButton.click()
+        if path is metres:
+            assert "metres.ecsv not loaded: RA is in m, which is not a unit of angle" in _messages(window)
+        else:
+            assert _near(box.points(), STARS, 1e-3), path.name
+            assert f"Loaded 3 position(s) from {path.name}; 1 row(s) have none" in _messages(window)
 
 
 @pytest.mark.parametrize(("axes", "cells"), [

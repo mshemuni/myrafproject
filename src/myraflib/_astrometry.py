@@ -1,7 +1,7 @@
 """Astrometry: reading coordinates, pixels <-> sky, Simbad objects, plate solving.
 
-- ``parse_coords`` reads ``SkyCoord``, numbers in degrees and sexagesimal
-  strings (RA in hours, Dec in degrees).
+- ``parse_coords`` reads ``SkyCoord``, values with a unit, numbers in degrees
+  and sexagesimal strings (RA in hours, Dec in degrees).
 - ``pixels_to_skys`` / ``skys_to_pixels`` use the image's WCS (0-based pixels),
   whatever its axes and equinox; the sky is always RA and Dec in ICRS.
 - ``map_to_sky`` lists Simbad objects inside the image; ``simbad_server``
@@ -26,7 +26,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 from astropy import units as u
-from astropy.coordinates import SkyCoord
+from astropy.coordinates import Angle, SkyCoord
 from astropy.io import fits
 from astropy.nddata import CCDData
 from astropy.table import QTable
@@ -34,7 +34,7 @@ from astropy.wcs import WCS
 
 from myraflib import _detection, _sky, _storage, temp
 from myraflib.errors import CoordinateError, SimbadError, SolveError
-from myraflib.utils import Checker
+from myraflib.utils import Checker, Fixer
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +56,10 @@ def parse_coords(skys: CoordInput | None = None, ra: CoordInput | None = None,
 
     ``skys``: a ``SkyCoord`` (one or many), a list of them, or strings holding
     both values (``"05:41:00 -02:27:00"``, ``"05 41 00 -02 27 00"``, ``"85.25 -2.45"``).
-    ``ra``/``dec``: numbers in degrees, or strings: plain numbers are degrees,
-    sexagesimal RA is in hours (``"05:41:00"``, ``"5h41m"``), Dec in degrees.
+    ``ra``/``dec``: quantities or a table's columns in any unit of angle; numbers in
+    degrees; or strings: plain numbers are degrees, sexagesimal RA is in hours
+    (``"05:41:00"``, ``"5h41m"``), Dec in degrees. Where a column has no value, the
+    position is NaN.
     """
     if skys is not None and (ra is not None or dec is not None):
         raise CoordinateError("give either skys, or ra and dec, not both")
@@ -66,20 +68,63 @@ def parse_coords(skys: CoordInput | None = None, ra: CoordInput | None = None,
             return _parse_skys(skys)
         if ra is None or dec is None:
             raise CoordinateError("give skys, or both ra and dec")
-        ras, decs = np.atleast_1d(np.asarray(ra, dtype=object)), np.atleast_1d(np.asarray(dec, dtype=object))
-        if ras.shape != decs.shape:
+        ras, decs = _values(ra, "RA"), _values(dec, "Dec")
+        if len(ras) != len(decs):
             raise CoordinateError(f"{len(ras)} RA values but {len(decs)} Dec values")
-        ra_in_degrees = [not isinstance(value, str) or _is_number(value) for value in ras]
-        if any(ra_in_degrees) and not all(ra_in_degrees):
-            raise CoordinateError("RA values mix degrees and sexagesimal")
-        ra_unit = u.deg if all(ra_in_degrees) else u.hourangle
-        values_ra = [float(v) if ra_unit == u.deg else str(v).strip() for v in ras]
-        values_dec = [float(v) if not isinstance(v, str) or _is_number(v) else str(v).strip() for v in decs]
-        return SkyCoord(values_ra, values_dec, unit=(ra_unit, u.deg), frame="icrs")
+        rows = [row for row, pair in enumerate(zip(ras, decs, strict=True)) if None not in pair]
+        coords = _parse_pairs([ras[row] for row in rows], [decs[row] for row in rows])
+        if len(rows) == len(ras):
+            return coords
+        places = np.full((2, len(ras)), np.nan)
+        places[:, rows] = coords.ra.deg, coords.dec.deg
+        return SkyCoord(*places, unit=u.deg, frame="icrs")
     except CoordinateError:
         raise
     except (ValueError, TypeError, u.UnitsError) as exc:
         raise CoordinateError(f"cannot read the coordinates: {exc}") from exc
+
+
+def _values(given: Any, name: str) -> list[Any]:
+    """Return the RA or Dec values ``given``, one or many, as a list.
+
+    Numbers are in degrees, whatever unit they had. Strings stay as they are.
+    ``None`` stands where a column has no value: it is masked, or an empty string.
+    """
+    if isinstance(given, (list, tuple)) or getattr(given, "dtype", None) == object:
+        plain = (str, int, float)
+        return [value for item in given for value in ([item] if isinstance(item, plain) else _values(item, name))]
+    array = np.asarray(given)
+    if array.dtype.kind in "iuf":
+        array = _degrees(array, getattr(given, "unit", None), name)
+    elif array.dtype.kind == "S":  # the text columns of a FITS table
+        array = np.char.decode(array, "utf-8")
+    values = np.atleast_1d(array).ravel().tolist()
+    masked = np.atleast_1d(np.broadcast_to(Fixer.masked(given), array.shape)).ravel().tolist()
+    return [None if gone or (value == "" and array.ndim) else value for value, gone in zip(values, masked, strict=True)]
+
+
+def _degrees(values: npt.NDArray[Any], unit: Any, name: str) -> npt.NDArray[Any]:
+    """Return ``values`` in ``unit`` as degrees; without a unit they are in degrees. Hours are hours of angle."""
+    if unit is None or unit == u.dimensionless_unscaled:
+        return values
+    known = unit
+    if isinstance(unit, u.UnrecognizedUnit):  # tables also say "degrees", "DEG" or "hrs"
+        known = u.Unit(str(unit).lower().removesuffix("s"), parse_strict="silent")
+    try:
+        return np.asarray(Angle(values, known).to_value(u.deg))
+    except (u.UnitsError, TypeError) as exc:
+        raise CoordinateError(f"{name} is in {unit}, which is not a unit of angle") from exc
+
+
+def _parse_pairs(ras: list[Any], decs: list[Any]) -> SkyCoord:
+    """Return the sky positions of RA and Dec values: numbers in degrees, or strings."""
+    ra_in_degrees = [not isinstance(value, str) or _is_number(value) for value in ras]
+    if any(ra_in_degrees) and not all(ra_in_degrees):
+        raise CoordinateError("RA values mix degrees and sexagesimal")
+    ra_unit = u.deg if all(ra_in_degrees) else u.hourangle
+    values_ra = [float(v) if ra_unit == u.deg else str(v).strip() for v in ras]
+    values_dec = [float(v) if not isinstance(v, str) or _is_number(v) else str(v).strip() for v in decs]
+    return SkyCoord(np.array(values_ra), np.array(values_dec), unit=(ra_unit, u.deg), frame="icrs")  # fast for numbers
 
 
 def _is_number(text: str) -> bool:

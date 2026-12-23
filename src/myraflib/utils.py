@@ -235,7 +235,14 @@ class Fixer:
 
     @staticmethod
     def _floats(values: Any) -> npt.NDArray[np.float64]:
-        return np.atleast_1d(np.asarray(getattr(values, "value", values), dtype=np.float64)).ravel()
+        """Return ``values`` as numbers without their unit, and NaN where they are masked."""
+        numbers = np.asarray(getattr(values, "value", values), dtype=np.float64)
+        return np.atleast_1d(np.where(Fixer.masked(values), np.nan, numbers)).ravel()
+
+    @staticmethod
+    def masked(values: Any) -> Any:
+        """Return where ``values``, an array or a table's column, are masked (False: they cannot be)."""
+        return values.mask if isinstance(values, np.ma.MaskedArray) or hasattr(values, "unmasked") else False
 
     @staticmethod
     def like(value: Any, example: Any) -> Any:
