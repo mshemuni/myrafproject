@@ -50,6 +50,8 @@ class Ui_MainWindow(object):
         self.actionAbout.setObjectName(u"actionAbout")
         self.mdi = QMdiArea(MainWindow)
         self.mdi.setObjectName(u"mdi")
+        self.mdi.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.mdi.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.mdi.setActivationOrder(QMdiArea.WindowOrder.ActivationHistoryOrder)
         MainWindow.setCentralWidget(self.mdi)
         self.menubar = QMenuBar(MainWindow)

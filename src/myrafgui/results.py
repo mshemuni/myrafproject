@@ -471,7 +471,7 @@ class ResultWindow(QtWidgets.QWidget):
         current = self.ui.table.currentIndex().column()
         window = PlotWindow(self.model.table[self.model.rows],
                             self.model.names[current] if current >= 0 and self.model.numeric(current) else None)
-        self.main.add_window(window, f"Plot · {self.title}").resize(640, 480)
+        self.main.add_window(window, f"Plot · {self.title}", 640, 480)
         return window
 
     def _context_menu(self, position: QtCore.QPoint) -> None:

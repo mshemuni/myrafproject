@@ -1149,6 +1149,14 @@ def wide_font(qapp: QtWidgets.QApplication, monkeypatch: pytest.MonkeyPatch) -> 
         QtGui.QFontDatabase.removeApplicationFont(number)
 
 
+@pytest.fixture(params=[1000, 800])
+def normal(request: pytest.FixtureRequest, window: MainWindow, qtbot: Any) -> tuple[MainWindow, QtCore.QSize]:
+    """The main window, and the size of a new viewer in it: 640 x 860, or less in the window as MYRaf opens it."""
+    window.resize(1280, request.param)
+    qtbot.waitUntil(lambda: window.height() == request.param and window.ui.mdi.height() > 600, timeout=5000)
+    return window, QtCore.QSize(640, min(860, window.ui.mdi.viewport().height()))
+
+
 def _go_through_groups(shown: Viewer) -> tuple[dict[str, list[str]], set[tuple[int, ...]]]:
     """Open each group on offer; return its buttons that are too narrow for their text, and where the image was."""
     cut, places, image = {}, set(), shown.canvas.get_widget()
@@ -1163,11 +1171,12 @@ def _go_through_groups(shown: Viewer) -> tuple[dict[str, list[str]], set[tuple[i
     return cut, places
 
 
-def test_every_button_can_be_read_at_the_normal_size(wide_font: None, window: MainWindow, qtbot: Any,
-                                                     frames: list[Path]) -> None:
+def test_every_button_can_be_read_at_the_normal_size(wide_font: None, normal: tuple[MainWindow, QtCore.QSize],
+                                                     qtbot: Any, frames: list[Path]) -> None:
+    window, size = normal
     shown = window.display(frames, "frames")
     (sub,) = window.ui.mdi.subWindowList()
-    assert sub.size() == QtCore.QSize(640, 860)
+    assert sub.size() == size
     cut, places = _go_through_groups(shown)
     assert cut == {"frame": [], "zoom": [], "scale": [], "color": []}
     ((_, _, width, height),) = places  # the image does not move when another group is chosen
@@ -1253,14 +1262,15 @@ def _cut_values(shown: Viewer) -> list[str]:
             if value.width() < value.sizeHint().width()]
 
 
-def test_every_value_can_be_read_at_the_normal_size(wide_font: None, window: MainWindow, qtbot: Any,
-                                                    small_header: fits.Header, tmp_path: Path) -> None:
+def test_every_value_can_be_read_at_the_normal_size(wide_font: None, normal: tuple[MainWindow, QtCore.QSize],
+                                                    qtbot: Any, small_header: fits.Header, tmp_path: Path) -> None:
+    window, size = normal
     paths = [tmp_path / f"a_file_name_of_35_letters_{index:04d}.fits" for index in range(12)]
     for path in paths:
         fits.PrimaryHDU(np.zeros((20, 30)), small_header).writeto(path)
     shown = window.display(paths, "frames")
     (sub,) = window.ui.mdi.subWindowList()
-    assert sub.size() == QtCore.QSize(640, 860)
+    assert sub.size() == size
     shown.ui.last.click()
     shown.rotate(-175)
     shown.ui.flipX.click()

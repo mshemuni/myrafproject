@@ -166,9 +166,20 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ----- the MDI area -----------------------------------------------------
 
-    def add_window(self, widget: QtWidgets.QWidget, title: str) -> QtWidgets.QMdiSubWindow:
-        """Show ``widget`` as a window in the MDI area and return it."""
-        window = self.ui.mdi.addSubWindow(widget)
+    def add_window(self, widget: QtWidgets.QWidget, title: str, width: int = 0,
+                   height: int = 0) -> QtWidgets.QMdiSubWindow:
+        """Show ``widget`` as a window in the MDI area and return it. Without a size, it gets the one it asks for.
+
+        It is no larger than the area, unless it needs more, and stands where it covers the others least.
+        """
+        window = QtWidgets.QMdiSubWindow()
+        window.setWidget(widget)
+        if width and height:
+            size = QtCore.QSize(width, height)
+            if self.ui.mdi.isVisible():
+                size = size.boundedTo(self.ui.mdi.viewport().size()).expandedTo(window.minimumSizeHint())
+            window.resize(size)
+        self.ui.mdi.addSubWindow(window)  # it gets its place here, so its size comes before
         window.setWindowTitle(title)
         window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         style.flatten_title(window)
@@ -189,8 +200,7 @@ class MainWindow(QtWidgets.QMainWindow):
         viewer.show_layers(self.layers)
         viewer.cursor_moved.connect(self.status.show_cursor)
         viewer.value_changed.connect(self.status.show_value)
-        window = self.add_window(viewer, title)
-        window.resize(640, 860)  # tall enough for a square image under the info and buttons
+        self.add_window(viewer, title, 640, 860)  # tall enough for a square image under the info and buttons
         return viewer
 
     def compare(self, first: str | Path, second: str | Path) -> CompareViewer:
@@ -199,7 +209,7 @@ class MainWindow(QtWidgets.QMainWindow):
         viewer.show_layers(self.layers)
         viewer.cursor_moved.connect(self.status.show_cursor)
         viewer.value_changed.connect(self.status.show_value)
-        self.add_window(viewer, viewer.windowTitle()).resize(960, 720)
+        self.add_window(viewer, viewer.windowTitle(), 960, 720)
         return viewer
 
     def last_viewer(self) -> Viewer | None:
@@ -234,7 +244,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.ui.mdi.setActiveSubWindow(window)
                 return widget
         made = kind(self)
-        self.add_window(made, title).resize(width, height)
+        self.add_window(made, title, width, height)
         return made
 
     def open_hedit(self) -> HeditWindow:
@@ -244,7 +254,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def show_table(self, table: Any, title: str) -> ResultWindow:
         """Show a result table in a new window."""
         results = ResultWindow(self, table, title)
-        self.add_window(results, title).resize(620 if results.marks is None else 760, 420)  # room for its buttons
+        self.add_window(results, title, 620 if results.marks is None else 760, 420)  # room for its buttons
         return results
 
     def viewers(self) -> list[Viewer]:
@@ -253,7 +263,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return [widget for widget in widgets if isinstance(widget, Viewer)]
 
     def tile(self) -> None:
-        """Lay the windows out side by side (leaving the tabs)."""
+        """Lay the windows out side by side (leaving the tabs), with scroll bars where there is too little room."""
         self.ui.actionTabs.setChecked(False)
         self.ui.mdi.tileSubWindows()
 
