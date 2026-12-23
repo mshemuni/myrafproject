@@ -311,6 +311,10 @@ class ResultWindow(QtWidgets.QWidget):
         self.ui.filter.returnPressed.connect(self.apply_filter)
         self._summary()
 
+    def retheme(self) -> None:
+        """Fit the columns to the text as the theme now in use writes it."""
+        self.ui.table.resizeColumnsToContents()
+
     def _action(self, text: str, keys: str, slot: Any, button: QtWidgets.QPushButton) -> QtGui.QAction:
         """Return an action of this window, also run by ``button``."""
         action = QtGui.QAction(text, self)

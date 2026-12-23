@@ -243,13 +243,18 @@ def clear(app: QtWidgets.QApplication) -> None:
 
 
 def flatten_title(window: QtWidgets.QMdiSubWindow) -> None:
-    """Give an MDI window's title bar the flat colours (Fusion paints it with the selection colour)."""
-    theme = colours()
-    palette = window.palette()
+    """Give an MDI window's title bar the flat colours (Fusion paints it with the selection colour).
+
+    What is selected inside the window keeps the application's selection colour.
+    """
+    theme, usual, role = colours(), QtWidgets.QApplication.palette(), QtGui.QPalette.ColorRole
+    title, content = window.palette(), window.widget().palette()
     for group in (QtGui.QPalette.ColorGroup.Active, QtGui.QPalette.ColorGroup.Inactive):
-        palette.setColor(group, QtGui.QPalette.ColorRole.Highlight, QtGui.QColor(theme.hover))
-        palette.setColor(group, QtGui.QPalette.ColorRole.HighlightedText, QtGui.QColor(theme.text))
-    window.setPalette(palette)
+        for which, colour in ((role.Highlight, theme.hover), (role.HighlightedText, theme.text)):
+            title.setColor(group, which, QtGui.QColor(colour))
+            content.setColor(group, which, usual.color(group, which))
+    window.setPalette(title)
+    window.widget().setPalette(content)
 
 
 def link(buttons: Sequence[QtWidgets.QAbstractButton], spacing_layout: QtWidgets.QLayout | None = None) -> None:

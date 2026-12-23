@@ -458,6 +458,17 @@ def test_flat_style_helpers(qtbot: Any, window: MainWindow) -> None:
     settings.apply_theme("flat-dark")
 
 
+def test_an_unknown_log_level_counts_as_the_default(caplog: pytest.LogCaptureFixture) -> None:
+    config.set("log.level", "chatty")
+    try:
+        app.apply_log_level()
+        assert logging.getLogger("myraflib").level == logging.getLogger("myrafgui").level == logging.INFO
+        assert "unknown log level 'CHATTY'" in caplog.text
+    finally:
+        for name in app.PACKAGES:
+            logging.getLogger(name).setLevel(logging.NOTSET)
+
+
 def test_logging_goes_to_the_settings_folder(config_folder: Path) -> None:
     config.set("log.level", "DEBUG")
     handler = app.setup_logging()

@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Log</class>
+ <widget class="QWidget" name="Log">
+  <layout class="QVBoxLayout" name="logLayout">
+   <item>
+    <layout class="QHBoxLayout" name="filterLayout">
+     <item>
+      <widget class="QComboBox" name="level">
+       <property name="toolTip">
+        <string>Show only the serious ones; how much is written at all is a setting (Tools → Settings)</string>
+       </property>
+       <item>
+        <property name="text">
+         <string>Everything</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>Warnings and errors</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>Errors</string>
+        </property>
+       </item>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="filter">
+       <property name="toolTip">
+        <string>Show only the entries with these words</string>
+       </property>
+       <property name="placeholderText">
+        <string>Filter: words</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QPlainTextEdit" name="text">
+     <property name="readOnly">
+      <bool>true</bool>
+     </property>
+     <property name="lineWrapMode">
+      <enum>QPlainTextEdit::LineWrapMode::NoWrap</enum>
+     </property>
+     <property name="placeholderText">
+      <string>Nothing to show</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="buttonLayout">
+     <item>
+      <widget class="QLabel" name="summary"/>
+     </item>
+     <item>
+      <spacer name="buttonSpacer">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="copyButton">
+       <property name="text">
+        <string>Copy</string>
+       </property>
+       <property name="toolTip">
+        <string>Copy the selected text, or all that is shown</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="saveButton">
+       <property name="text">
+        <string>Save…</string>
+       </property>
+       <property name="toolTip">
+        <string>Write what is shown to a text file</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="folderButton">
+       <property name="text">
+        <string>Open folder</string>
+       </property>
+       <property name="toolTip">
+        <string>Open the folder the log is kept in</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="clearButton">
+       <property name="text">
+        <string>Clear</string>
+       </property>
+       <property name="toolTip">
+        <string>Empty the log</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

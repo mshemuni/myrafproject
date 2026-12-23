@@ -58,8 +58,8 @@ class StorageForm(BaseForm):
         self.ui.runButton.setText("Restore")
         header = ui.sessions.header()
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
-        ui.autoClean.setChecked(bool(config.get("temp.auto_clean")))
-        ui.autoClean.toggled.connect(lambda on: config.set("temp.auto_clean", on))
+        ui.autoClean.clicked.connect(lambda on: self.change_setting("temp.auto_clean", on))
+        self.main.settings_changed.connect(self._setting_changed)
         self.delete_action = self._action("Delete", "Del", self.delete)
         self.refresh_action = self._action("Refresh", "F5", self.refresh)
         self.refresh_action.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -83,6 +83,7 @@ class StorageForm(BaseForm):
     def refresh(self) -> StorageForm:
         """List the sessions on disk again, keeping the one selected (else the first leftover); return this form."""
         ui, chosen = self.form, self.session()
+        ui.autoClean.setChecked(bool(config.get("temp.auto_clean")))
         ui.sessions.blockSignals(True)
         ui.sessions.clear()
         for row in _rows(temp.analyze()):
@@ -100,6 +101,11 @@ class StorageForm(BaseForm):
         ui.sessions.blockSignals(False)
         self.update_summary()
         return self
+
+    def _setting_changed(self, key: str) -> None:
+        """The Settings window has the box too, and the folder."""
+        if key in ("temp.auto_clean", "temp.folder"):
+            self.refresh()
 
     @staticmethod
     def _add(parent: QtWidgets.QTreeWidget | QtWidgets.QTreeWidgetItem, row: dict[str, Any], name: str,

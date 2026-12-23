@@ -13,7 +13,8 @@
   shown in a result window (``timing``) and, when asked, written to the
   headers (``set_timing``); or a header time moved into another keyword
   (``shift_time``). An empty field means the default it shows in grey. The
-  lists offer keywords of the file last clicked, and observatories.
+  lists offer keywords of the file last clicked, and observatories (the user's
+  own are kept in Tools → Observatories).
 
 Header and Hselect only read. Editing headers is the Hedit window's (:mod:`myrafgui.hedit`).
 """
@@ -31,6 +32,7 @@ from PySide6 import QtCore, QtWidgets
 
 from myrafgui import style
 from myrafgui.forms.base import BaseForm, Operation, read_number
+from myrafgui.forms.observatories import read_sites
 from myrafgui.hedit import Cards, read_cards, show_value
 from myrafgui.keywords import KeywordPicker
 from myrafgui.ui.ui_header import Ui_Header
@@ -208,10 +210,10 @@ class HeaderCalculatorForm(BaseForm):
         self.header = CurrentHeader(self.main, self)
         self.header.changed.connect(self._offer)
         self._offer()
-        self._offer_places(config.own_observatories())
-        # astropy may download its list of sites: not on the main thread
-        self.main.jobs.submit("Reading observatory names", lambda progress, cancel: config.observatories(),
-                              on_result=self._offer_places)
+        self.sites: list[str] = []  # astropy's
+        self._offer_places()
+        self.main.observatories_changed.connect(self._offer_places)
+        self.main.jobs.submit("Reading observatory names", read_sites, on_result=self._sites_read)
         self._update_fields()
 
     def writes(self) -> bool:
@@ -234,8 +236,12 @@ class HeaderCalculatorForm(BaseForm):
                                    and not isinstance(value, bool) and ("EXP" in key or "TIME" in key)])
         self._update_note()
 
-    def _offer_places(self, names: list[str]) -> None:
-        offer(self.form.location, names)
+    def _sites_read(self, sites: list[str]) -> None:
+        self.sites = sites
+        self._offer_places()
+
+    def _offer_places(self) -> None:
+        offer(self.form.location, config.own_observatories() + self.sites)
 
     def _update_note(self) -> None:
         """Say when the file last clicked lacks the exposure keyword: the library then takes 0 seconds."""

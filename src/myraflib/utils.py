@@ -259,7 +259,7 @@ class Fixer:
             return words[text.lower()]
         if kind is int:
             number = float(text)
-            if number != int(number):
+            if not number.is_integer():  # nor are inf and nan
                 raise ValueError(f"{value!r} is not a whole number")
             return int(number)
         if kind is float:

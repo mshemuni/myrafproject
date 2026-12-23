@@ -1,8 +1,4 @@
-"""Every tool of the window, by group: the one list behind the tool panel, the menu bar and Ctrl+K.
-
-A tool whose form is not built yet has no ``open``: it is shown disabled,
-with a tooltip saying so. Building its form means giving it one here.
-"""
+"""Every tool of the window, by group: the one list behind the tool panel, the menu bar and Ctrl+K."""
 
 from __future__ import annotations
 
@@ -19,14 +15,15 @@ from myrafgui.forms.detection import DetectionForm
 from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
 from myrafgui.forms.header import HeaderCalculatorForm, HeaderForm, HselectForm
 from myrafgui.forms.importing import ImportForm
+from myrafgui.forms.log import LogWindow
+from myrafgui.forms.observatories import ObservatoriesWindow
 from myrafgui.forms.photometry import PhotometryForm
+from myrafgui.forms.settings import SettingsWindow
 from myrafgui.forms.statistics import StatisticsForm
 from myrafgui.forms.wcs import WcsForm
 
 if TYPE_CHECKING:
     from myrafgui.main_window import MainWindow
-
-NOT_YET = "Not available yet"
 
 
 @dataclass(frozen=True)
@@ -35,7 +32,7 @@ class Tool:
 
     name: str
     about: str
-    open: Callable[[MainWindow], object] | None = None
+    open: Callable[[MainWindow], object]
     shortcut: str = ""
 
 
@@ -85,8 +82,10 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
              lambda window: window.open_once(ImportForm, "Import", 520, 340)),
         Tool("Analyze storage", "Restore or delete leftover temporary files",
              lambda window: window.open_once(StorageForm, "Analyze storage", 680, 400).refresh()),
-        Tool("Observatories", "Your observatories"),
-        Tool("Settings", "Theme, workers, memory, API key"),
-        Tool("Log", "MYRaf's log"),
+        Tool("Observatories", "Your observatories",
+             lambda window: window.open_once(ObservatoriesWindow, "Observatories", 640, 420)),
+        Tool("Settings", "Theme, workers, memory, API key",
+             lambda window: window.open_once(SettingsWindow, "Settings", 560, 580), "Ctrl+,"),
+        Tool("Log", "MYRaf's log", lambda window: window.open_once(LogWindow, "Log", 860, 480)),
     ),
 }

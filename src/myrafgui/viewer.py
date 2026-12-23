@@ -251,6 +251,7 @@ class Viewer(QtWidgets.QWidget):
         self.panner = self._make_panel(self.ui.pannerHostLayout)
         self.magnifier = self._make_panel(self.ui.magnifierHostLayout)
         self.colorbar = self._make_colorbar()
+        self.retheme()
         self._pan_box: Any = None
         self.groups = [self.ui.groupFrame, self.ui.groupZoom, self.ui.groupScale, self.ui.groupColor,
                        self.ui.groupRegion, self.ui.groupAnalysis, self.ui.groupCompare]
@@ -307,13 +308,18 @@ class Viewer(QtWidgets.QWidget):
         view = CanvasView(logger=_quiet_logger(), render="widget")
         view.get_bindmap().clear_event_map()
         self.canvas.copy_attributes(view, ["cutlevels", "rgbmap"], share=True)
-        theme = style.colours()
-        background = QtGui.QColor(theme.window)
-        view.set_bg(background.redF(), background.greenF(), background.blueF())
-        view.get_canvas().add(get_canvas_types().ColorBar(side="bottom", offset=0, height=40, color=theme.text,
-                                                          bgcolor=theme.window))
+        self.bar = get_canvas_types().ColorBar(side="bottom", offset=0, height=40)
+        view.get_canvas().add(self.bar)
         self.ui.colorbarHostLayout.addWidget(view.get_widget())
         return view
+
+    def retheme(self) -> None:
+        """Draw the colour bar in the colours of the theme in use (the rest follows a theme by itself)."""
+        theme = style.colours()
+        background = QtGui.QColor(theme.window)
+        self.bar.color, self.bar.bgcolor = theme.text, theme.window
+        self.colorbar.set_bg(background.redF(), background.greenF(), background.blueF())
+        self.colorbar.redraw()
 
     def _buttons(self, layout: QtWidgets.QHBoxLayout, names: Sequence[str], slot: Any,
                  tip: str) -> dict[str, QtWidgets.QToolButton]:

@@ -18,7 +18,7 @@ from myrafgui.hedit import HeditWindow  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.palette import plain  # noqa: E402
 from myrafgui.statusbar import SegmentedBar  # noqa: E402
-from myrafgui.tools import GROUPS, NOT_YET  # noqa: E402
+from myrafgui.tools import GROUPS  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
 from myraflib.config import config  # noqa: E402
 from myraflib.errors import Cancelled  # noqa: E402
@@ -118,7 +118,7 @@ def test_menus_and_tool_panel_show_the_same_tools(window: MainWindow) -> None:
         assert [action.text() for action in button.menu().actions()] == [tool.name for tool in tools]
         for tool in tools:
             action = window.tools[tool.name]
-            assert action.isEnabled() == (tool.open is not None) == (NOT_YET not in action.toolTip())
+            assert action.isEnabled() and action.toolTip() == tool.about
 
 
 def test_shortcuts_are_unique(window: MainWindow) -> None:
@@ -145,9 +145,9 @@ def test_palette_finds_and_runs_a_tool(window: MainWindow, qtbot: Any) -> None:
     assert {"Hedit", "Photometry", "Import files", "Tile"} <= set(names) and "Find a tool" not in names
     palette.search.setText("zero dark")  # found by what it does
     assert "CCDProc" in [entry.name for entry in palette.shown]
-    palette.search.setText("your observatories")
-    assert not palette.shown[0].action.isEnabled()
-    palette.run()  # not available: nothing happens
+    palette.search.setText("compare")
+    assert palette.shown[0].name == "Compare" and not palette.shown[0].action.isEnabled()
+    palette.run()  # not without two images: nothing happens
     assert palette.isVisible()
     palette.search.setText("no such tool")
     assert palette.shown == []
@@ -171,11 +171,7 @@ def test_palette_keys_move_among_what_can_run(window: MainWindow, qtbot: Any) ->
     assert palette.list.currentRow() == enabled - 2
 
 
-def test_about_and_quit(window: MainWindow, monkeypatch: pytest.MonkeyPatch) -> None:
-    shown: list[str] = []
-    monkeypatch.setattr(QtWidgets.QMessageBox, "about", lambda parent, title, text: shown.append(text))
-    window.ui.actionAbout.trigger()
-    assert "Arf" in shown[0]
+def test_quit(window: MainWindow) -> None:
     window.ui.actionQuit.trigger()
     assert not window.isVisible()
 

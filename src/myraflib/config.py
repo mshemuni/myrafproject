@@ -23,6 +23,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 import os
 import platform
 import tempfile
@@ -114,6 +115,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 ALIASES = {"api_key": "edit.wcs.astrometry_apikey"}
+SHARES = ("memory.fraction", "temp.low_free", "temp.min_share")  # finite numbers; others may be inf or nan
 
 
 def _default_folder() -> Path:
@@ -153,14 +155,29 @@ class Config:
         if not path.exists():
             return copy.deepcopy(default)
         try:
-            content = json.loads(path.read_text(encoding="utf-8"))
+            return self._load(path)
         except (OSError, ValueError) as exc:
             logger.warning("cannot read %s (%s): using the defaults", path, exc)
             return copy.deepcopy(default)
+
+    @staticmethod
+    def _load(path: Path) -> dict[str, Any]:
+        """Return what the file holds; raise ``ValueError`` when that is not a JSON object."""
+        content = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(content, dict):
-            logger.warning("%s does not hold a JSON object: using the defaults", path)
-            return copy.deepcopy(default)
+            raise ValueError("it does not hold a JSON object")
         return content
+
+    def _keep_broken(self, path: Path) -> None:
+        """Rename a file that cannot be read, so that a slip made in it by hand does not cost all it held."""
+        if not path.exists():
+            return
+        try:
+            self._load(path)
+        except (OSError, ValueError):
+            kept = path.with_name(f"{path.name}.broken")
+            os.replace(path, kept)
+            logger.warning("%s could not be read: it is kept as %s", path, kept.name)
 
     def _write(self, name: str, content: dict[str, Any]) -> None:
         folder = self.folder
@@ -169,6 +186,7 @@ class Config:
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as stream:
                 json.dump(content, stream, indent=2)
+            self._keep_broken(folder / name)
             os.replace(temporary, folder / name)
         except BaseException:
             Path(temporary).unlink(missing_ok=True)
@@ -208,6 +226,8 @@ class Config:
             converted = Fixer.like(value, default)
         except (TypeError, ValueError) as exc:
             raise ConfigError(f"{key}: {exc} (expected {type(default).__name__})") from exc
+        if key in SHARES and not math.isfinite(converted):
+            raise ConfigError(f"{key}: {value} is not a finite number")
         stored = self.settings()
         node = stored
         *parents, last = key.split(".")
@@ -263,7 +283,10 @@ class Config:
             raise ConfigError(f"unknown observatory {name!r}; add it with config.add_observatory") from exc
 
     def add_observatory(self, name: str, lat: float, lon: float, height: float = 0.0) -> None:
-        """Add or update one of the user's observatories (degrees, east-positive; metres)."""
+        """Add or update one of the user's observatories (degrees; metres).
+
+        ``lon`` counts to the east: -180..180, or 0..360.
+        """
         name = name.strip()
         if not name:
             raise ConfigError("an observatory needs a name")
@@ -273,6 +296,10 @@ class Config:
             raise ConfigError(f"{name!r} is an astropy site and cannot be changed")
         if not -90 <= lat <= 90:
             raise ConfigError(f"latitude {lat} is outside -90..90")
+        if not -180 <= lon <= 360:
+            raise ConfigError(f"longitude {lon} is outside -180..360")
+        if not math.isfinite(height):
+            raise ConfigError(f"height {height} is not a number of metres")
         own = self._own()
         east = float(lon) if -180 <= lon <= 180 else float((lon + 180) % 360 - 180)
         own[name] = {"lat": float(lat), "lon": east, "height": float(height)}

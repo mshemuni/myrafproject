@@ -15,8 +15,11 @@ INSTALL_HINT = 'The MYRaf GUI needs extra packages. Install them with: pip insta
 
 REQUIRED_MODULES = ("PySide6", "ginga", "qt_themes")
 
+PACKAGES = ("myraflib", "myrafgui")  # whose loggers write to the log
 LOG_FILE = "myraf.log"
-LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+LOG_BACKUPS = 2  # full logs kept, as myraf.log.1 (the newest) and myraf.log.2
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"  # the Log window finds the entries by it
+DEFAULT_LEVEL = "INFO"
 
 logger = logging.getLogger(__name__)
 
@@ -35,15 +38,25 @@ def setup_logging() -> logging.Handler:
     from myraflib.config import config
 
     config.folder.mkdir(parents=True, exist_ok=True)
-    handler = logging.handlers.RotatingFileHandler(config.folder / LOG_FILE, maxBytes=2_000_000, backupCount=2,
-                                                   encoding="utf-8")
+    handler = logging.handlers.RotatingFileHandler(config.folder / LOG_FILE, maxBytes=2_000_000,
+                                                   backupCount=LOG_BACKUPS, encoding="utf-8")
     handler.setFormatter(logging.Formatter(LOG_FORMAT))
-    level = str(config.get("log.level")).upper()
-    for name in ("myraflib", "myrafgui"):
-        package = logging.getLogger(name)
-        package.setLevel(level)
-        package.addHandler(handler)
+    for name in PACKAGES:
+        logging.getLogger(name).addHandler(handler)
+    apply_log_level()
     return handler
+
+
+def apply_log_level() -> None:
+    """Make MYRaf's loggers follow the ``log.level`` setting; one that is not a level counts as the default."""
+    from myraflib.config import config
+
+    level = str(config.get("log.level")).upper()
+    known = level in logging.getLevelNamesMapping()
+    for name in PACKAGES:
+        logging.getLogger(name).setLevel(level if known else DEFAULT_LEVEL)
+    if not known:
+        logger.warning("unknown log level %r: using %s", level, DEFAULT_LEVEL)
 
 
 def create_window() -> MainWindow:

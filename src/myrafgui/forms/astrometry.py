@@ -38,6 +38,7 @@ class AstrometryForm(BaseForm):
         self.form.keyHelp.setOpenExternalLinks(True)
         self.form.showKey.toggled.connect(self._show_key)
         self.form.uploadImage.toggled.connect(self._update_note)
+        self.main.settings_changed.connect(self._setting_changed)
         self._update_note()
 
     def _show_key(self, on: bool) -> None:
@@ -58,15 +59,23 @@ class AstrometryForm(BaseForm):
     def load_settings(self, read: Callable[[str], Any] | None = None) -> None:
         read = read or config.get
         super().load_settings(read)
+        self._load_key(read)
+
+    def _load_key(self, read: Callable[[str], Any]) -> None:
         self.form.apiKey.setText(read(KEY))
         self.form.remember.setChecked(bool(read(KEY) or read(REMEMBER)))  # a key set by the CLI is kept too
+
+    def _setting_changed(self, key: str) -> None:
+        """Take a key given in the Settings window while the form is open."""
+        if key == KEY:
+            self._load_key(config.get)
 
     def save_settings(self) -> None:
         """Store the options, and the key only when asked to."""
         super().save_settings()
         remember = self.form.remember.isChecked()
         config.set(REMEMBER, remember)
-        config.set(KEY, self.form.apiKey.text().strip() if remember else "")
+        self.change_setting(KEY, self.form.apiKey.text().strip() if remember else "")
 
     # ----- running ------------------------------------------------------------
 
