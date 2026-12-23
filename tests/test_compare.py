@@ -93,6 +93,7 @@ def test_the_values_follow_the_images(qtbot: Any, pair: list[Path]) -> None:
     assert shown.ui.valueValue.text() == "A 5  B 11  A − B -6"
     shown.ui.swap.click()  # the mouse has not moved over the images
     assert shown.ui.valueValue.text() == "A 11  B 5  A − B 6"
+    assert shown.magnifier.get_pan() == (5.0, 0.0)
     _write(pair[0], np.full((20, 30), 7, dtype=np.uint16))  # it is B now
     shown.reload([pair[0]])
     assert shown.ui.valueValue.text() == "A 11  B 7  A − B 4"

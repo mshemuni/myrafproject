@@ -102,6 +102,33 @@ def test_panner_and_magnifier(qtbot: Any, solved: Path) -> None:
     assert shown.canvas.get_pan() == pytest.approx((x, y))  # only the left button pans
 
 
+def test_the_magnifier_stays_with_the_mouse(qtbot: Any, frames: list[Path]) -> None:
+    """Also when another image comes, or the view is zoomed, while the mouse is held still."""
+    def place() -> tuple[float, float]:
+        assert shown.magnifier.get_image() is shown.image
+        return shown.magnifier.get_pan()
+
+    shown = _viewer(qtbot, frames)
+    shown.step(1)
+    assert place() == (14.5, 9.5)  # the middle: the mouse has not been here yet
+    shown._motion(shown.canvas, None, 5.0, 6.0)
+    shown.step(1)
+    assert place() == (5.0, 6.0)
+    for button in (shown.ui.play, shown.ui.blink):
+        button.click()
+        shown._tick()
+        button.click()
+        assert place() == (5.0, 6.0)
+    shown.reload([shown.paths[shown.index]])
+    assert place() == (5.0, 6.0)
+    shown.ui.zoomIn.click()
+    qtbot.waitUntil(lambda: shown.magnifier.get_scale() == pytest.approx(shown.canvas.get_scale() * viewer.PANEL_ZOOM),
+                    timeout=5000)
+    shown._motion(shown.canvas, None, -4.0, 6.0)  # beside the image: nothing to stay with
+    shown.step(1)
+    assert place() == (14.5, 9.5)
+
+
 def test_colours_scales_limits_and_view(qtbot: Any, frames: list[Path]) -> None:
     shown = _viewer(qtbot, frames[:1])
     shown.color_buttons["he"].click()

@@ -619,7 +619,7 @@ class Viewer(QtWidgets.QWidget):
         self._redrawn(self.canvas, 0)
 
     def _redrawn(self, view: Any, whence: Any) -> None:
-        """The main view moved: redraw the panner's box and the View line."""
+        """The main view moved or has another image: redraw the panner's box, the View line and the magnifier."""
         self._show_view()
         if self.timer.isActive():
             return
@@ -627,11 +627,13 @@ class Viewer(QtWidgets.QWidget):
         if self._pan_box is not None:
             canvas.delete_object(self._pan_box, redraw=self.image is None)
             self._pan_box = None
-        if self.image is None:
+        if self.image is None or self.frame is None:
             return
         points = [tuple(point) for point in self.canvas.get_pan_rect()]
         self._pan_box = get_canvas_types().Polygon(points, color="lightgreen", linewidth=2)
         canvas.add(self._pan_box)
+        if self.pointer is not None and pixel_value(self.frame.data, *self.pointer) is not None:
+            self._magnify(*self.pointer)  # ginga shows the middle of a new image there
 
     def _show_view(self) -> None:
         self.ui.viewValue.setText(f"Zoom {self.canvas.get_scale():.3g}  Angle {self.canvas.get_rotation():.0f}°")
