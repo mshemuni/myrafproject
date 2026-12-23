@@ -13,7 +13,7 @@ pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
-from myrafgui import app, viewer  # noqa: E402
+from myrafgui import app, style, viewer  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.picking import MarkPicker  # noqa: E402
 from myrafgui.viewer import FrameCache, Viewer  # noqa: E402
@@ -61,7 +61,7 @@ def test_one_image_opens_on_the_scale_buttons(qtbot: Any, solved: Path) -> None:
     assert shown.ui.buttons.currentWidget() is shown.ui.colorPage and shown.ui.groupColor.isChecked()
     assert not shown.ui.groupRegion.isEnabled() and not shown.ui.groupAnalysis.isEnabled()  # nothing there yet
     assert shown.ui.groupRegion.toolTip() == "For forms that pick on the image: press their Pick on image"
-    assert shown.ui.viewValue.text().startswith("Zoom ")  # no frame number for one file
+    assert shown.ui.viewValue.text().startswith("Zoom ") and not shown.ui.frameValue.isVisible()  # one file: no number
 
 
 def test_info_panel(qtbot: Any, solved: Path, frames: list[Path]) -> None:
@@ -173,7 +173,7 @@ def test_frames_step_and_loop(qtbot: Any, frames: list[Path]) -> None:
     assert shown.ui.buttons.currentWidget() is shown.ui.framePage and shown.ui.frameLabel.text() == "1 / 4"
     shown.ui.next.click()
     assert shown.index == 1 and shown.ui.fileValue.text() == "frame1.fits" and shown.ui.frame.value() == 1
-    assert shown.ui.viewValue.text().startswith("Frame 2/4  Zoom ")
+    assert shown.ui.frameValue.isVisible() and shown.ui.frameValue.text() == "2/4"
     shown.ui.last.click()
     assert shown.ui.frameLabel.text() == "4 / 4"
     shown.ui.next.click()  # Loop is on: back to the first
@@ -459,17 +459,21 @@ def test_square_view_fits_until_the_user_zooms(qtbot: Any, solved: Path) -> None
     assert shown.auto_fit
 
 
-# ----- the buttons at the normal size -----------------------------------------------------
+# ----- the buttons and the values at the normal size ----------------------------------------
 
 
 @pytest.fixture
-def wide_font(qapp: QtWidgets.QApplication) -> Iterator[None]:
-    """DejaVu Sans, from matplotlib: wider than most, and the same on every system (a CI machine may have no fonts)."""
+def wide_font(qapp: QtWidgets.QApplication, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """DejaVu Sans, from matplotlib: wider than most, and the same on every system (a CI machine may have no fonts).
+
+    The values get DejaVu Sans Mono by its name: "monospace" is another font on some systems, and none on others.
+    """
     usual, folder = qapp.font(), Path(matplotlib.get_data_path()) / "fonts" / "ttf"
     added = [QtGui.QFontDatabase.addApplicationFont(str(folder / name))
-             for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf")]
+             for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf")]
     assert -1 not in added
     qapp.setFont(QtGui.QFont("DejaVu Sans"))
+    monkeypatch.setattr(style, "STYLE_SHEET", style.STYLE_SHEET.replace("monospace", "DejaVu Sans Mono"))
     yield
     qapp.setFont(usual)
     for number in added:
@@ -506,3 +510,43 @@ def test_every_button_can_be_read_at_the_normal_size(wide_font: None, window: Ma
     assert cut == {"frame": [], "zoom": [], "scale": [], "color": [], "region": []} and len(places) == 1
     cut, places = _go_through_groups(window.compare(*frames[:2]))
     assert cut == {"compare": [], "zoom": [], "scale": [], "color": []} and len(places) == 1
+
+
+def _cut_values(shown: Viewer) -> list[str]:
+    """Return the values at the top that are too narrow for their text."""
+    QtWidgets.QApplication.processEvents()  # lays them out
+    names = ("file", "object", "value", "wcs", "image", "view", "frame")
+    values = [value for name in names if (value := getattr(shown.ui, f"{name}Value")).isVisible()]
+    assert {QtGui.QFontInfo(value.font()).family() for value in values} == {"DejaVu Sans Mono"}
+    return [f"{value.text()}: {value.width()} of {value.sizeHint().width()}" for value in values
+            if value.width() < value.sizeHint().width()]
+
+
+def test_every_value_can_be_read_at_the_normal_size(wide_font: None, window: MainWindow, qtbot: Any,
+                                                    small_header: fits.Header, tmp_path: Path) -> None:
+    paths = [tmp_path / f"a_file_name_of_35_letters_{index:04d}.fits" for index in range(12)]
+    for path in paths:
+        fits.PrimaryHDU(np.zeros((20, 30)), small_header).writeto(path)
+    shown = window.display(paths, "frames")
+    (sub,) = window.ui.mdi.subWindowList()
+    assert sub.size() == QtCore.QSize(640, 860)
+    shown.ui.last.click()
+    shown.canvas.rotate(355)
+
+    def zoomed() -> bool:
+        shown.canvas.scale_to(0.0536, 0.0536)  # once more, if the new window was fitted since
+        return shown.ui.viewValue.text() == "Zoom 0.0536  Angle 355°"
+
+    qtbot.waitUntil(zoomed, timeout=5000)
+    shown._motion(None, None, 3.0, 4.0)
+    assert shown.ui.frameValue.text() == "12/12" and shown.ui.wcsValue.text() == "α 00:40:00.03  δ +20:00:00.0"
+    assert _cut_values(shown) == []
+    shown._motion(None, None, 4095.5, 4095.5)  # as in a large image
+    assert _cut_values(shown) == []
+    top, panner = shown.ui.info.geometry(), shown.ui.pannerHost.geometry()
+    assert top.bottom() == panner.bottom()  # the lines fit beside the panner, so they take no height from the image
+    shown.ui.fileValue.setText("a" * 200)  # too long for any viewer: only the name is cut, and the viewer gets no wider
+    assert len(_cut_values(shown)) == 1 and shown.minimumSizeHint().width() <= shown.width()
+    both = window.compare(*paths[:2])
+    both._motion(None, None, 3.0, 4.0)
+    assert both.ui.fileValue.text() == f"{paths[0].name} | {paths[1].name}" and _cut_values(both) == []

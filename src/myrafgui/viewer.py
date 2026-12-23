@@ -1,10 +1,10 @@
 """The image viewer (ginga), laid out like DS9 (close, not exact).
 
-From top to bottom: an info panel (file, object, value, WCS, image position,
-frame/zoom/angle) with a panner and a magnifier beside it; a row that picks a
-group of buttons (frame, zoom, scale, color, region, analysis) and under it the
-group's buttons, in two rows for scale and color; the image; a colour bar with
-the limits.
+From top to bottom: an info panel (the file over the whole width; under it
+object, value, WCS, image position, zoom/angle and frame, with a panner and a
+magnifier beside them); a row that picks a group of buttons (frame, zoom, scale,
+color, region, analysis) and under it the group's buttons, in two rows for scale
+and color; the image; a colour bar with the limits.
 
 - Mouse: the wheel zooms at the cursor; left or wheel-press drag pans;
   Shift+wheel rotates; right drag sets contrast. These change only the view.
@@ -364,9 +364,10 @@ class Viewer(QtWidgets.QWidget):
         style.link(list(self.scale_buttons.values()), ui.scaleButtons)
         style.link(list(self.limit_buttons.values()), ui.limitButtons)
         style.link(list(self.color_buttons.values()), ui.colorButtons)
-        ui.info.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
-        for name in ("file", "object", "value", "wcs", "image", "view"):
-            style.set_role(getattr(ui, f"{name}ValueLabel"), "dim")
+        for name in ("file", "object", "value", "wcs", "image", "view", "frame"):
+            label = getattr(ui, f"{name}ValueLabel")
+            label.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
+            style.set_role(label, "dim")
             style.set_role(getattr(ui, f"{name}Value"), "value")
         style.set_role(ui.analysisNote, "dim")
         for name in ("frame", "zoom", "scale", "color", "region", "analysis", "compare"):
@@ -434,6 +435,8 @@ class Viewer(QtWidgets.QWidget):
             raise ValueError("nothing to display")
         several = len(self.paths) > 1
         self.ui.groupFrame.setEnabled(several)
+        self.ui.frameValueLabel.setVisible(several)
+        self.ui.frameValue.setVisible(several)
         self.show_group(0 if several else 2)
         self.ui.frame.blockSignals(True)
         self.ui.frame.setRange(0, len(self.paths) - 1)
@@ -606,9 +609,8 @@ class Viewer(QtWidgets.QWidget):
         canvas.add(self._pan_box)
 
     def _show_view(self) -> None:
-        frame = f"Frame {self.index + 1}/{len(self.paths)}  " if len(self.paths) > 1 else ""
-        self.ui.viewValue.setText(f"{frame}Zoom {self.canvas.get_scale():.3g}  "
-                                  f"Angle {self.canvas.get_rotation():.0f}°")
+        self.ui.viewValue.setText(f"Zoom {self.canvas.get_scale():.3g}  Angle {self.canvas.get_rotation():.0f}°")
+        self.ui.frameValue.setText(f"{self.index + 1}/{len(self.paths)}")
 
     def pan_from_panner(self, x: float, y: float) -> None:
         """Centre the main view on the image position ``(x, y)`` picked in the panner."""
