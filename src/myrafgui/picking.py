@@ -201,10 +201,10 @@ class Picker(QtCore.QObject):
         """A double-click at ``(x, y)``."""
 
 
-def _place(view: Any, points: npt.ArrayLike) -> tuple[npt.NDArray[np.float64], float]:
-    """Return image positions as drawing coordinates of ``view``, and how many of these a screen pixel has."""
+def _place(view: Any, points: npt.ArrayLike) -> npt.NDArray[np.float64]:
+    """Return image positions as drawing coordinates of ``view`` (Qt's pixels, also on a scaled screen)."""
     canvas = np.asarray(view.get_coordmap("native").data_to(np.asarray(points, dtype=np.float64)), dtype=np.float64)
-    return canvas[:, :2], float(view.get_widget().devicePixelRatioF())
+    return canvas[:, :2]
 
 
 def draw_marks(view: Any, context: Any, points: npt.ArrayLike, names: Sequence[str],
@@ -212,24 +212,22 @@ def draw_marks(view: Any, context: Any, points: npt.ArrayLike, names: Sequence[s
     """Draw a circle and a name at each position, those ``selected`` in orange, all at one size on the screen."""
     if not len(names):
         return
-    places, ratio = _place(view, points)
+    places = _place(view, points)
     width, height = view.get_window_size()
-    radius = MARK_SIZE * ratio
-    margin = 2 * radius
+    margin = 2 * MARK_SIZE
     seen = np.flatnonzero(np.all((places > -margin) & (places < np.array([width, height]) + margin), axis=1))
-    shadow = context.get_line(SHADOW, alpha=0.6, linewidth=3.5 * ratio)
-    lines = {False: context.get_line(colour, linewidth=1.5 * ratio),
-             True: context.get_line(SELECTED, linewidth=2.5 * ratio)}
+    shadow = context.get_line(SHADOW, alpha=0.6, linewidth=3.5)
+    lines = {False: context.get_line(colour, linewidth=1.5), True: context.get_line(SELECTED, linewidth=2.5)}
     fills = {False: context.get_fill(colour), True: context.get_fill(SELECTED)}
     font = context.get_font("sans", fontsize=9)
     for index in seen.tolist():
         x, y = places[index].tolist()
         chosen = index in selected
         if len(seen) <= NUMBERED:
-            context.draw_circle(x, y, radius, line=shadow)
-        context.draw_circle(x, y, radius, line=lines[chosen])
+            context.draw_circle(x, y, MARK_SIZE, line=shadow)
+        context.draw_circle(x, y, MARK_SIZE, line=lines[chosen])
         if len(seen) <= NUMBERED:
-            context.draw_text(x + 1.2 * radius, y - 0.8 * radius, names[index], font=font, fill=fills[chosen])
+            context.draw_text(x + 1.2 * MARK_SIZE, y - 0.8 * MARK_SIZE, names[index], font=font, fill=fills[chosen])
 
 
 class MarkPicker(Picker):
@@ -502,9 +500,9 @@ class RectanglePicker(Picker):
             return
         x, y, width, height = self.rectangle
         left, bottom, right, top = x - 0.5, y - 0.5, x + width - 0.5, y + height - 0.5  # the pixels' outer edges
-        corners, ratio = _place(view, [(left, bottom), (right, bottom), (right, top), (left, top)])
-        context.draw_polygon(corners, line=context.get_line(SHADOW, alpha=0.6, linewidth=3.5 * ratio))
-        context.draw_polygon(corners, line=context.get_line(COLOUR, linewidth=1.5 * ratio))
+        corners = _place(view, [(left, bottom), (right, bottom), (right, top), (left, top)])
+        context.draw_polygon(corners, line=context.get_line(SHADOW, alpha=0.6, linewidth=3.5))
+        context.draw_polygon(corners, line=context.get_line(COLOUR, linewidth=1.5))
 
 
 def _span(one: float, other: float, size: int) -> tuple[int, int]:

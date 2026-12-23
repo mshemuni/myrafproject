@@ -68,8 +68,7 @@ def _settle(qtbot: Any, shown: Viewer) -> None:
         widget = shown.canvas.get_widget()
         assert shown.frame is not None
         side = max(shown.frame.data.shape)
-        return bool(shown.canvas.get_scale() == pytest.approx(widget.width() * widget.devicePixelRatioF() / side,
-                                                              rel=0.01))
+        return bool(shown.canvas.get_scale() == pytest.approx(widget.width() / side, rel=0.01))
     qtbot.waitUntil(fitted, timeout=5000)
 
 
@@ -83,9 +82,8 @@ def _picking(qtbot: Any, path: Path, kind: Any = MarkPicker) -> tuple[Viewer, An
 
 def _at(view: Any, x: float, y: float) -> QtCore.QPoint:
     """Where the image position ``(x, y)`` is on the view's widget."""
-    ratio = view.get_widget().devicePixelRatioF()
     place = view.get_canvas_xy(x, y)
-    return QtCore.QPoint(round(place[0] / ratio), round(place[1] / ratio))
+    return QtCore.QPoint(round(place[0]), round(place[1]))
 
 
 def _click(view: Any, x: float, y: float) -> None:
@@ -217,7 +215,7 @@ def test_marks_stay_on_the_image(qtbot: Any, stars: Path) -> None:
         """Whether a mark's circle is drawn around ``(x, y)``."""
         for v in shown.canvases:
             v.redraw_now(whence=3)
-        ratio = widget.devicePixelRatioF()
+        ratio = widget.devicePixelRatioF()  # the picture has the pixels of the screen
         picture, place = widget.grab().toImage(), _at(view, x, y)
         found = 0
         for angle in np.linspace(0, 2 * np.pi, 24, endpoint=False):
