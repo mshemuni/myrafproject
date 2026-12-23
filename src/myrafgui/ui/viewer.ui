@@ -15,126 +15,126 @@
   </property>
   <layout class="QVBoxLayout" name="layout">
    <item>
-    <layout class="QHBoxLayout" name="topLayout">
-     <property name="leftMargin">
-      <number>0</number>
+    <layout class="QGridLayout" name="info" columnstretch="0,1,0,0">
+     <property name="verticalSpacing">
+      <number>2</number>
      </property>
-     <property name="topMargin">
-      <number>0</number>
-     </property>
-     <property name="rightMargin">
-      <number>0</number>
-     </property>
-     <property name="bottomMargin">
-      <number>0</number>
-     </property>
-     <item>
-      <layout class="QFormLayout" name="info">
-       <item row="0" column="0">
-        <widget class="QLabel" name="fileValueLabel">
-         <property name="text">
-          <string>File</string>
-         </property>
-        </widget>
-       </item>
-       <item row="0" column="1">
-        <widget class="QLabel" name="fileValue">
-         <property name="textInteractionFlags">
-          <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
-         </property>
-        </widget>
-       </item>
-       <item row="1" column="0">
-        <widget class="QLabel" name="objectValueLabel">
-         <property name="text">
-          <string>Object</string>
-         </property>
-        </widget>
-       </item>
-       <item row="1" column="1">
-        <widget class="QLabel" name="objectValue">
-         <property name="textInteractionFlags">
-          <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
-         </property>
-        </widget>
-       </item>
-       <item row="2" column="0">
-        <widget class="QLabel" name="valueValueLabel">
-         <property name="text">
-          <string>Value</string>
-         </property>
-        </widget>
-       </item>
-       <item row="2" column="1">
-        <widget class="QLabel" name="valueValue">
-         <property name="textInteractionFlags">
-          <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
-         </property>
-        </widget>
-       </item>
-       <item row="3" column="0">
-        <widget class="QLabel" name="wcsValueLabel">
-         <property name="text">
-          <string>WCS</string>
-         </property>
-        </widget>
-       </item>
-       <item row="3" column="1">
-        <widget class="QLabel" name="wcsValue">
-         <property name="textInteractionFlags">
-          <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
-         </property>
-        </widget>
-       </item>
-       <item row="4" column="0">
-        <widget class="QLabel" name="imageValueLabel">
-         <property name="text">
-          <string>Image</string>
-         </property>
-        </widget>
-       </item>
-       <item row="4" column="1">
-        <widget class="QLabel" name="imageValue">
-         <property name="textInteractionFlags">
-          <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
-         </property>
-        </widget>
-       </item>
-       <item row="5" column="0">
-        <widget class="QLabel" name="viewValueLabel">
-         <property name="text">
-          <string>View</string>
-         </property>
-        </widget>
-       </item>
-       <item row="5" column="1">
-        <widget class="QLabel" name="viewValue">
-         <property name="textInteractionFlags">
-          <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
-         </property>
-        </widget>
-       </item>
-      </layout>
-     </item>
-     <item>
-      <spacer name="topSpacer">
-       <property name="orientation">
-        <enum>Qt::Orientation::Horizontal</enum>
+     <item row="0" column="0">
+      <widget class="QLabel" name="fileValueLabel">
+       <property name="text">
+        <string>File</string>
        </property>
-      </spacer>
+      </widget>
      </item>
-     <item>
+     <item row="0" column="1" colspan="3">
+      <widget class="QLabel" name="fileValue">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="textInteractionFlags">
+        <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="objectValueLabel">
+       <property name="text">
+        <string>Object</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <widget class="QLabel" name="objectValue">
+       <property name="textInteractionFlags">
+        <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="0">
+      <widget class="QLabel" name="valueValueLabel">
+       <property name="text">
+        <string>Value</string>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="1">
+      <widget class="QLabel" name="valueValue">
+       <property name="textInteractionFlags">
+        <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="0">
+      <widget class="QLabel" name="wcsValueLabel">
+       <property name="text">
+        <string>WCS</string>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="1">
+      <widget class="QLabel" name="wcsValue">
+       <property name="textInteractionFlags">
+        <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+       </property>
+      </widget>
+     </item>
+     <item row="4" column="0">
+      <widget class="QLabel" name="imageValueLabel">
+       <property name="text">
+        <string>Image</string>
+       </property>
+      </widget>
+     </item>
+     <item row="4" column="1">
+      <widget class="QLabel" name="imageValue">
+       <property name="textInteractionFlags">
+        <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+       </property>
+      </widget>
+     </item>
+     <item row="5" column="0">
+      <widget class="QLabel" name="viewValueLabel">
+       <property name="text">
+        <string>View</string>
+       </property>
+      </widget>
+     </item>
+     <item row="5" column="1">
+      <widget class="QLabel" name="viewValue">
+       <property name="textInteractionFlags">
+        <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+       </property>
+      </widget>
+     </item>
+     <item row="6" column="0">
+      <widget class="QLabel" name="frameValueLabel">
+       <property name="text">
+        <string>Frame</string>
+       </property>
+      </widget>
+     </item>
+     <item row="6" column="1">
+      <widget class="QLabel" name="frameValue">
+       <property name="textInteractionFlags">
+        <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="2" rowspan="6" alignment="Qt::AlignmentFlag::AlignTop">
       <widget class="QFrame" name="pannerHost">
        <property name="minimumSize">
         <size>
-         <width>170</width>
-         <height>170</height>
+         <width>146</width>
+         <height>146</height>
         </size>
        </property>
        <property name="maximumSize">
         <size>
-         <width>170</width>
-         <height>170</height>
+         <width>146</width>
+         <height>146</height>
         </size>
        </property>
        <property name="frameShape">
@@ -156,18 +156,18 @@
        </layout>
       </widget>
      </item>
-     <item>
+     <item row="1" column="3" rowspan="6" alignment="Qt::AlignmentFlag::AlignTop">
       <widget class="QFrame" name="magnifierHost">
        <property name="minimumSize">
         <size>
-         <width>170</width>
-         <height>170</height>
+         <width>146</width>
+         <height>146</height>
         </size>
        </property>
        <property name="maximumSize">
         <size>
-         <width>170</width>
-         <height>170</height>
+         <width>146</width>
+         <height>146</height>
         </size>
        </property>
        <property name="frameShape">

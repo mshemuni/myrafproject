@@ -15,8 +15,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout,
-    QFrame, QHBoxLayout, QLabel, QSizePolicy,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
+    QGridLayout, QHBoxLayout, QLabel, QSizePolicy,
     QSlider, QSpacerItem, QSpinBox, QStackedWidget,
     QToolButton, QVBoxLayout, QWidget)
 
@@ -27,108 +27,116 @@ class Ui_Viewer(object):
         Viewer.resize(820, 720)
         self.layout = QVBoxLayout(Viewer)
         self.layout.setObjectName(u"layout")
-        self.topLayout = QHBoxLayout()
-        self.topLayout.setObjectName(u"topLayout")
-        self.topLayout.setContentsMargins(0, 0, 0, 0)
-        self.info = QFormLayout()
+        self.info = QGridLayout()
         self.info.setObjectName(u"info")
+        self.info.setVerticalSpacing(2)
         self.fileValueLabel = QLabel(Viewer)
         self.fileValueLabel.setObjectName(u"fileValueLabel")
 
-        self.info.setWidget(0, QFormLayout.ItemRole.LabelRole, self.fileValueLabel)
+        self.info.addWidget(self.fileValueLabel, 0, 0, 1, 1)
 
         self.fileValue = QLabel(Viewer)
         self.fileValue.setObjectName(u"fileValue")
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.fileValue.sizePolicy().hasHeightForWidth())
+        self.fileValue.setSizePolicy(sizePolicy)
         self.fileValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-        self.info.setWidget(0, QFormLayout.ItemRole.FieldRole, self.fileValue)
+        self.info.addWidget(self.fileValue, 0, 1, 1, 3)
 
         self.objectValueLabel = QLabel(Viewer)
         self.objectValueLabel.setObjectName(u"objectValueLabel")
 
-        self.info.setWidget(1, QFormLayout.ItemRole.LabelRole, self.objectValueLabel)
+        self.info.addWidget(self.objectValueLabel, 1, 0, 1, 1)
 
         self.objectValue = QLabel(Viewer)
         self.objectValue.setObjectName(u"objectValue")
         self.objectValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-        self.info.setWidget(1, QFormLayout.ItemRole.FieldRole, self.objectValue)
+        self.info.addWidget(self.objectValue, 1, 1, 1, 1)
 
         self.valueValueLabel = QLabel(Viewer)
         self.valueValueLabel.setObjectName(u"valueValueLabel")
 
-        self.info.setWidget(2, QFormLayout.ItemRole.LabelRole, self.valueValueLabel)
+        self.info.addWidget(self.valueValueLabel, 2, 0, 1, 1)
 
         self.valueValue = QLabel(Viewer)
         self.valueValue.setObjectName(u"valueValue")
         self.valueValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-        self.info.setWidget(2, QFormLayout.ItemRole.FieldRole, self.valueValue)
+        self.info.addWidget(self.valueValue, 2, 1, 1, 1)
 
         self.wcsValueLabel = QLabel(Viewer)
         self.wcsValueLabel.setObjectName(u"wcsValueLabel")
 
-        self.info.setWidget(3, QFormLayout.ItemRole.LabelRole, self.wcsValueLabel)
+        self.info.addWidget(self.wcsValueLabel, 3, 0, 1, 1)
 
         self.wcsValue = QLabel(Viewer)
         self.wcsValue.setObjectName(u"wcsValue")
         self.wcsValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-        self.info.setWidget(3, QFormLayout.ItemRole.FieldRole, self.wcsValue)
+        self.info.addWidget(self.wcsValue, 3, 1, 1, 1)
 
         self.imageValueLabel = QLabel(Viewer)
         self.imageValueLabel.setObjectName(u"imageValueLabel")
 
-        self.info.setWidget(4, QFormLayout.ItemRole.LabelRole, self.imageValueLabel)
+        self.info.addWidget(self.imageValueLabel, 4, 0, 1, 1)
 
         self.imageValue = QLabel(Viewer)
         self.imageValue.setObjectName(u"imageValue")
         self.imageValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-        self.info.setWidget(4, QFormLayout.ItemRole.FieldRole, self.imageValue)
+        self.info.addWidget(self.imageValue, 4, 1, 1, 1)
 
         self.viewValueLabel = QLabel(Viewer)
         self.viewValueLabel.setObjectName(u"viewValueLabel")
 
-        self.info.setWidget(5, QFormLayout.ItemRole.LabelRole, self.viewValueLabel)
+        self.info.addWidget(self.viewValueLabel, 5, 0, 1, 1)
 
         self.viewValue = QLabel(Viewer)
         self.viewValue.setObjectName(u"viewValue")
         self.viewValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-        self.info.setWidget(5, QFormLayout.ItemRole.FieldRole, self.viewValue)
+        self.info.addWidget(self.viewValue, 5, 1, 1, 1)
 
+        self.frameValueLabel = QLabel(Viewer)
+        self.frameValueLabel.setObjectName(u"frameValueLabel")
 
-        self.topLayout.addLayout(self.info)
+        self.info.addWidget(self.frameValueLabel, 6, 0, 1, 1)
 
-        self.topSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.frameValue = QLabel(Viewer)
+        self.frameValue.setObjectName(u"frameValue")
+        self.frameValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-        self.topLayout.addItem(self.topSpacer)
+        self.info.addWidget(self.frameValue, 6, 1, 1, 1)
 
         self.pannerHost = QFrame(Viewer)
         self.pannerHost.setObjectName(u"pannerHost")
-        self.pannerHost.setMinimumSize(QSize(170, 170))
-        self.pannerHost.setMaximumSize(QSize(170, 170))
+        self.pannerHost.setMinimumSize(QSize(146, 146))
+        self.pannerHost.setMaximumSize(QSize(146, 146))
         self.pannerHost.setFrameShape(QFrame.Shape.StyledPanel)
         self.pannerHostLayout = QVBoxLayout(self.pannerHost)
         self.pannerHostLayout.setObjectName(u"pannerHostLayout")
         self.pannerHostLayout.setContentsMargins(0, 0, 0, 0)
 
-        self.topLayout.addWidget(self.pannerHost)
+        self.info.addWidget(self.pannerHost, 1, 2, 6, 1, Qt.AlignmentFlag.AlignTop)
 
         self.magnifierHost = QFrame(Viewer)
         self.magnifierHost.setObjectName(u"magnifierHost")
-        self.magnifierHost.setMinimumSize(QSize(170, 170))
-        self.magnifierHost.setMaximumSize(QSize(170, 170))
+        self.magnifierHost.setMinimumSize(QSize(146, 146))
+        self.magnifierHost.setMaximumSize(QSize(146, 146))
         self.magnifierHost.setFrameShape(QFrame.Shape.StyledPanel)
         self.magnifierHostLayout = QVBoxLayout(self.magnifierHost)
         self.magnifierHostLayout.setObjectName(u"magnifierHostLayout")
         self.magnifierHostLayout.setContentsMargins(0, 0, 0, 0)
 
-        self.topLayout.addWidget(self.magnifierHost)
+        self.info.addWidget(self.magnifierHost, 1, 3, 6, 1, Qt.AlignmentFlag.AlignTop)
 
+        self.info.setColumnStretch(1, 1)
 
-        self.layout.addLayout(self.topLayout)
+        self.layout.addLayout(self.info)
 
         self.groupLayout = QHBoxLayout()
         self.groupLayout.setObjectName(u"groupLayout")
@@ -454,11 +462,11 @@ class Ui_Viewer(object):
         self.pickBarLayout.setContentsMargins(10, 3, 3, 3)
         self.pickLabel = QLabel(self.pickBar)
         self.pickLabel.setObjectName(u"pickLabel")
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        sizePolicy.setHorizontalStretch(1)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.pickLabel.sizePolicy().hasHeightForWidth())
-        self.pickLabel.setSizePolicy(sizePolicy)
+        sizePolicy1 = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        sizePolicy1.setHorizontalStretch(1)
+        sizePolicy1.setVerticalStretch(0)
+        sizePolicy1.setHeightForWidth(self.pickLabel.sizePolicy().hasHeightForWidth())
+        self.pickLabel.setSizePolicy(sizePolicy1)
 
         self.pickBarLayout.addWidget(self.pickLabel)
 
@@ -472,11 +480,11 @@ class Ui_Viewer(object):
 
         self.canvasHost = QFrame(Viewer)
         self.canvasHost.setObjectName(u"canvasHost")
-        sizePolicy1 = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        sizePolicy1.setHorizontalStretch(0)
-        sizePolicy1.setVerticalStretch(1)
-        sizePolicy1.setHeightForWidth(self.canvasHost.sizePolicy().hasHeightForWidth())
-        self.canvasHost.setSizePolicy(sizePolicy1)
+        sizePolicy2 = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        sizePolicy2.setHorizontalStretch(0)
+        sizePolicy2.setVerticalStretch(1)
+        sizePolicy2.setHeightForWidth(self.canvasHost.sizePolicy().hasHeightForWidth())
+        self.canvasHost.setSizePolicy(sizePolicy2)
         self.canvasHostLayout = QVBoxLayout(self.canvasHost)
         self.canvasHostLayout.setObjectName(u"canvasHostLayout")
         self.canvasHostLayout.setContentsMargins(0, 0, 0, 0)
@@ -507,6 +515,7 @@ class Ui_Viewer(object):
         self.wcsValueLabel.setText(QCoreApplication.translate("Viewer", u"WCS", None))
         self.imageValueLabel.setText(QCoreApplication.translate("Viewer", u"Image", None))
         self.viewValueLabel.setText(QCoreApplication.translate("Viewer", u"View", None))
+        self.frameValueLabel.setText(QCoreApplication.translate("Viewer", u"Frame", None))
         self.groupCompare.setText(QCoreApplication.translate("Viewer", u"compare", None))
 #if QT_CONFIG(tooltip)
         self.groupCompare.setToolTip(QCoreApplication.translate("Viewer", u"Show the compare buttons", None))
