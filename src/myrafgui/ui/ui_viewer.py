@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
     QSlider, QSpacerItem, QSpinBox, QStackedWidget,
     QToolButton, QVBoxLayout, QWidget)
 
+from myrafgui.widgets import ElidedLabel
+
 class Ui_Viewer(object):
     def setupUi(self, Viewer):
         if not Viewer.objectName():
@@ -35,7 +37,7 @@ class Ui_Viewer(object):
 
         self.info.addWidget(self.fileValueLabel, 0, 0, 1, 1)
 
-        self.fileValue = QLabel(Viewer)
+        self.fileValue = ElidedLabel(Viewer)
         self.fileValue.setObjectName(u"fileValue")
         sizePolicy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         sizePolicy.setHorizontalStretch(0)
@@ -51,7 +53,7 @@ class Ui_Viewer(object):
 
         self.info.addWidget(self.objectValueLabel, 1, 0, 1, 1)
 
-        self.objectValue = QLabel(Viewer)
+        self.objectValue = ElidedLabel(Viewer)
         self.objectValue.setObjectName(u"objectValue")
         self.objectValue.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 

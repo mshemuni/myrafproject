@@ -120,6 +120,14 @@ def celestial_wcs(header: fits.Header) -> WCS | None:
     return wcs
 
 
+def unreadable(path: Path, exc: Exception) -> str:
+    """Return that ``path`` cannot be read, and why: without the path; for a cube, with the form that reads it."""
+    reason = str(exc).removeprefix(str(path)).lstrip(": ") or type(exc).__name__
+    if "from_cube" in reason:
+        reason = "a cube: use Import pictures, video or cube"
+    return reason if reason.startswith("cannot be read") else f"cannot be read ({reason})"
+
+
 class FrameCache:
     """Frames by path: read on demand, or ahead on a background thread; the last ones are kept.
 
@@ -281,6 +289,7 @@ class Viewer(QtWidgets.QWidget):
         self.paths: list[Path] = []
         self.index = 0
         self.frame: Frame | None = None
+        self.problem = ""  # why there is none: its file cannot be read
         self.image: Image | None = None
         self.cache = FrameCache()
         self.timer = QtCore.QTimer(self)
@@ -526,12 +535,13 @@ class Viewer(QtWidgets.QWidget):
         try:
             frame = self.cache.get(path)
         except Exception as exc:
-            logger.warning("cannot display %s: %s", path, exc)
-            self.ui.fileValue.setText(f"{path.name}: cannot be read ({exc})")
-            self.ui.fileValue.setToolTip(f"{path}\n{exc}")
+            self.problem = unreadable(path, exc)
+            logger.warning("cannot display %s: %s", path, self.problem)
+            self.ui.fileValue.setText(f"{path.name}: {self.problem}")
+            self.ui.fileValue.setToolTip(f"{path}\n{self.problem}")
             self._show_nothing()
             return
-        self.frame = frame
+        self.frame, self.problem = frame, ""
         self.image = ginga_image(frame.data)
         with self._drawn_once():
             self.canvas.set_image(self.image)
@@ -545,6 +555,7 @@ class Viewer(QtWidgets.QWidget):
         self.ui.fileValue.setText(path.name)
         self.ui.fileValue.setToolTip(str(path))
         self.ui.objectValue.setText(frame.object)
+        self.ui.objectValue.setToolTip(frame.object)
         self._update_info()
         self._show_view()
         if self.picker is not None:
@@ -560,6 +571,7 @@ class Viewer(QtWidgets.QWidget):
             self._update_panels()
         self._update_bar()
         self.ui.objectValue.clear()
+        self.ui.objectValue.setToolTip("")
         self._update_info()
 
     def reload(self, paths: Sequence[str | Path]) -> None:

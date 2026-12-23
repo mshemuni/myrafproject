@@ -17,10 +17,11 @@ pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
-from myrafgui import app, style, viewer  # noqa: E402
+from myrafgui import app, style, tools, viewer  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.picking import MarkPicker  # noqa: E402
 from myrafgui.viewer import FrameCache, Viewer  # noqa: E402
+from myrafgui.widgets import ElidedLabel  # noqa: E402
 from myraflib.fits import Fits  # noqa: E402
 
 
@@ -65,6 +66,7 @@ def test_one_image_opens_on_the_scale_buttons(qtbot: Any, solved: Path) -> None:
     shown = _viewer(qtbot, [solved])
     assert not shown.ui.groupFrame.isEnabled() and shown.ui.buttons.currentWidget() is shown.ui.scalePage
     assert shown.ui.fileValue.text() == "sample.fits" and shown.ui.objectValue.text() == "data"
+    assert shown.ui.fileValue.toolTip() == str(solved) and shown.ui.objectValue.toolTip() == "data"
     assert shown.limit_buttons["zscale"].isChecked() and shown.scale_buttons["linear"].isChecked()
     assert shown.color_buttons["grey"].isChecked() and "asinh" in shown.scale_buttons
     assert shown.ui.colorMap.count() > 100
@@ -86,7 +88,7 @@ def test_info_panel(qtbot: Any, solved: Path, frames: list[Path]) -> None:
     plain = _viewer(qtbot, frames[:1])
     assert plain.info(3, 2) == {"image": "x 3.0  y 2.0 (0-based)", "value": "63", "wcs": ""}  # no WCS
     assert plain.info(3.4, 1.6)["value"] == "63"  # the nearest pixel centre
-    assert plain.ui.objectValue.text() == ""
+    assert plain.ui.objectValue.text() == plain.ui.objectValue.toolTip() == ""
 
 
 def test_panner_and_magnifier(qtbot: Any, solved: Path) -> None:
@@ -463,9 +465,9 @@ def test_an_image_that_cannot_be_read_leaves_the_view_empty(qtbot: Any, frames: 
     shown.ui.next.click()
     assert shown.index == 2 and shown.ui.frame.value() == 2
     assert shown.ui.frameLabel.text() == "3 / 4" and shown.ui.frameValue.text() == "3/4"
-    assert shown.ui.fileValue.text().startswith("frame2.fits: cannot be read (")
-    path, _, reason = shown.ui.fileValue.toolTip().partition("\n")  # the line has no room for all of it
-    assert path == str(frames[2]) and reason and reason in shown.ui.fileValue.text()
+    path, _, reason = shown.ui.fileValue.toolTip().partition("\n")
+    assert path == str(frames[2]) and reason.startswith("cannot be read as FITS (")
+    assert shown.ui.fileValue.text() == f"frame2.fits: {reason}"
     assert _is_empty(shown)
     shown._motion(None, None, 5.0, 5.0)
     assert _is_empty(shown) and shown.ui.imageValue.text() == "x 5.0  y 5.0 (0-based)"
@@ -564,6 +566,26 @@ def test_the_lines_follow_the_pixel_under_the_mouse(qtbot: Any, tmp_path: Path) 
     assert shown.ui.imageValue.text() == before != line()
     follows(lambda: QtWidgets.QApplication.sendEvent(widget, QtGui.QEnterEvent(
         place, place, widget.mapToGlobal(place))))  # back without a move, as when a menu closes
+
+
+@pytest.mark.parametrize(("make", "reason"), [
+    (lambda path: None, "cannot be read (does not exist)"),
+    (lambda path: path.write_bytes(b""), "cannot be read as FITS (Empty or corrupt FITS file)"),
+    (lambda path: path.write_text("text " * 900),
+     "cannot be read as FITS (No SIMPLE card found, this file does not appear to be a valid FITS file)"),
+    (lambda path: fits.PrimaryHDU(np.zeros((3, 4, 5))).writeto(path),
+     "cannot be read (a cube: use Import pictures, video or cube)"),
+    (lambda path: fits.PrimaryHDU(np.zeros(5)).writeto(path), "cannot be read (an image needs 2-D data, got 1-D)"),
+    (lambda path: fits.PrimaryHDU().writeto(path), "cannot be read (the file has no image data)")])
+def test_the_reason_why_a_file_cannot_be_read(qtbot: Any, tmp_path: Path, make: Callable[[Path], Any],
+                                              reason: str) -> None:
+    """Without the path: the line has room for some 70 letters."""
+    path = tmp_path / "image.fits"
+    make(path)
+    shown = _viewer(qtbot, [path])
+    assert shown.ui.fileValue.text() == f"image.fits: {reason}" and shown.ui.fileValue.toolTip() == f"{path}\n{reason}"
+    if "Import" in reason:
+        assert "Import pictures, video or cube" in {tool.name for group in tools.GROUPS.values() for tool in group}
 
 
 def test_playing_and_limits_at_an_unreadable_image(qtbot: Any, frames: list[Path]) -> None:
@@ -1159,6 +1181,68 @@ def test_every_button_can_be_read_at_the_normal_size(wide_font: None, window: Ma
     assert cut == {"compare": [], "zoom": [], "scale": [], "color": []} and len(places) == 1
 
 
+def _seen(label: ElidedLabel) -> str:
+    """Return the text as it is seen, with "…" for what there is no room for."""
+    return QtWidgets.QLabel.text(label)
+
+
+def test_a_long_text_loses_its_middle(qtbot: Any) -> None:
+    label = ElidedLabel()
+    qtbot.addWidget(label)
+    label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+    label.show()
+    name = "".join(chr(ord("a") + index % 26) for index in range(100)) + "0123.fits"
+
+    def give(letters: int, text: str) -> str:
+        label.setText(text)
+        label.resize(label.fontMetrics().horizontalAdvance("m") * letters, 20)
+        assert label.text() == text and label.fontMetrics().horizontalAdvance(_seen(label)) <= label.width()
+        return _seen(label)
+
+    assert give(300, name) == name and give(300, "") == ""
+    start, end = give(20, name).split("…")
+    assert name.startswith(start) and name.endswith(end) and len(end) > 9 and abs(len(start) - len(end)) <= 1
+    assert give(300, name) == name  # there is room again
+    assert give(300, "<b>name</b>") == "<b>name</b>" and label.textFormat() == QtCore.Qt.TextFormat.PlainText
+    for names in ((name, name[::-1]), ("dark.fits", name), (name, "dark.fits")):  # each on its own
+        seen = give(30, " | ".join(names)).split(" | ")
+        assert [one == whole for one, whole in zip(seen, names, strict=True)] == [len(whole) < 30 for whole in names]
+        assert all(one[0] == whole[0] and one[-1] == whole[-1] for one, whole in zip(seen, names, strict=True))
+        assert sum(len(one) for one in seen) > 25
+    label.setText(name)
+    label.resize(1, 20)
+    assert _seen(label) == "…"  # as short as it gets
+
+
+def test_a_text_without_its_middle_is_copied_whole(qtbot: Any) -> None:
+    label, clipboard = ElidedLabel(), QtWidgets.QApplication.clipboard()
+    qtbot.addWidget(label)
+    label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+    label.show()
+    text = "first_" + "a" * 90 + "_0123.fits | second_" + "b" * 90 + "_0456.fits"
+    label.setText(text)
+    label.resize(300, 20)
+    seen = _seen(label)
+    assert seen.count("…") == 2
+    label.select_all()
+    label.copy()
+    assert clipboard.text() == text
+    for start, end in ((0, 5), (seen.index("…") + 1, seen.index(" |")), (seen.index("|") + 2, len(seen))):
+        label.setSelection(start, end - start)
+        whole = seen[start:end] if "…" not in seen[start:end] else text[text.index("|") + 2:]
+        assert label.selectedText() == whole and whole in text
+    label.setSelection(seen.index("…"), 1)  # what it stands for
+    assert set(label.selectedText()) == {"a"} and len(label.selectedText()) > 50
+    label.contextMenuEvent(QtGui.QContextMenuEvent(QtGui.QContextMenuEvent.Reason.Mouse, QtCore.QPoint(3, 3),
+                                                   label.mapToGlobal(QtCore.QPoint(3, 3))))
+    (menu,) = label.findChildren(QtWidgets.QMenu)
+    assert [action.text() for action in menu.actions()] == ["Copy", "Select all"]
+    menu.actions()[1].trigger()
+    menu.actions()[0].trigger()
+    menu.close()
+    assert clipboard.text() == text
+
+
 def _cut_values(shown: Viewer) -> list[str]:
     """Return the values at the top that are too narrow for their text."""
     QtWidgets.QApplication.processEvents()  # lays them out
@@ -1194,8 +1278,14 @@ def test_every_value_can_be_read_at_the_normal_size(wide_font: None, window: Mai
     assert _cut_values(shown) == []
     top, panner = shown.ui.info.geometry(), shown.ui.pannerHost.geometry()
     assert top.bottom() == panner.bottom()  # the lines fit beside the panner, so they take no height from the image
-    shown.ui.fileValue.setText("a" * 200)  # too long for any viewer: only the name is cut, and the viewer gets no wider
-    assert len(_cut_values(shown)) == 1 and shown.minimumSizeHint().width() <= shown.width()
+    least = shown.minimumSizeHint().width()
+    for value in (shown.ui.fileValue, shown.ui.objectValue):  # too long for any viewer, which gets no wider
+        value.setText("start" + "a" * 200 + "0001.fits")
+        QtWidgets.QApplication.processEvents()
+        text = _seen(value)
+        assert text.startswith("starta") and text.endswith("a0001.fits") and text.count("…") == 1 and len(text) > 30
+        assert value.width() - 10 < value.fontMetrics().horizontalAdvance(text) <= value.width()
+    assert len(_cut_values(shown)) == 2 and shown.minimumSizeHint().width() == least <= shown.width()
     both = window.compare(*paths[:2])
     both._motion(None, None, 3.0, 4.0)
     assert both.ui.fileValue.text() == f"{paths[0].name} | {paths[1].name}" and _cut_values(both) == []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 from collections.abc import Callable, Sequence
 from typing import Any, cast
 
@@ -37,6 +38,116 @@ def offer(box: QtWidgets.QComboBox, texts: Sequence[str]) -> None:
     box.setCurrentIndex(-1)
     box.setEditText(typed)
     box.blockSignals(False)
+
+
+class ElidedLabel(QtWidgets.QLabel):
+    """One line of text. Where it is too long, "…" stands for its middle: its start and its end can be read.
+
+    Names joined by " | " are shortened each on its own. :meth:`text` is always the whole text, and so is what is
+    selected and copied: there, "…" is what it stands for.
+    """
+
+    BETWEEN = " | "
+
+    _whole = ""
+    _places: Sequence[int] = (0,)  # for each letter shown, where it is in the whole text; and the end
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setTextFormat(QtCore.Qt.TextFormat.PlainText)  # a name may hold "<b>"
+
+    def text(self) -> str:
+        return self._whole
+
+    def setText(self, text: str) -> None:  # noqa: N802 (Qt's name)
+        self._whole = text
+        self._shorten()
+        self.updateGeometry()
+
+    def clear(self) -> None:
+        self.setText("")
+
+    def sizeHint(self) -> QtCore.QSize:  # noqa: N802 (Qt's name)
+        margins = self.contentsMargins()
+        width = self.fontMetrics().horizontalAdvance(self._whole) + margins.left() + margins.right()
+        return QtCore.QSize(width, super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 (Qt's name)
+        return QtCore.QSize(0, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:  # noqa: N802 (Qt's name)
+        super().resizeEvent(event)
+        self._shorten()
+
+    def changeEvent(self, event: QtCore.QEvent) -> None:  # noqa: N802 (Qt's name)
+        super().changeEvent(event)
+        if event.type() in (QtCore.QEvent.Type.FontChange, QtCore.QEvent.Type.StyleChange):
+            self._shorten()
+
+    def _shorten(self) -> None:
+        """Show as much of the text as there is room for."""
+        measure, parts = self.fontMetrics().horizontalAdvance, self._whole.split(self.BETWEEN)
+        widths = [measure(part) for part in parts]
+        room = self.contentsRect().width() - (len(parts) - 1) * measure(self.BETWEEN)
+        for done, index in enumerate(sorted(range(len(parts)), key=widths.__getitem__)):
+            widths[index] = min(widths[index], room // (len(parts) - done))  # what a short one leaves, the others get
+            room -= widths[index]
+        shown, places, start = [], [], 0
+        for part, width in zip(parts, widths, strict=True):
+            left, right = self._middle(part, width)
+            shown.append(part[:left] + "…" * (left < right) + part[right:])
+            places += [*range(start, start + left + (left < right)), *range(start + right, start + len(part))]
+            start += len(part) + len(self.BETWEEN)
+            places += range(start - len(self.BETWEEN), start)
+        self._places = places[:len(places) - len(self.BETWEEN) + 1]
+        if super().text() != (text := self.BETWEEN.join(shown)):
+            super().setText(text)
+
+    def _middle(self, text: str, room: int) -> tuple[int, int]:
+        """Return from where to where ``text`` is left out, for the rest and "…" to fit in ``room``."""
+        measure = self.fontMetrics().horizontalAdvance
+
+        def ends(count: int) -> tuple[int, int]:
+            return (count + 1) // 2, len(text) - count // 2  # of ``count`` letters, half are at the start
+
+        def width(count: int) -> int:
+            left, right = ends(count)
+            return measure(f"{text[:left]}…{text[right:]}")
+
+        if measure(text) <= room:
+            return len(text), len(text)
+        return ends(max(0, bisect.bisect_right(range(len(text)), room, key=width) - 1))
+
+    def selectedText(self) -> str:  # noqa: N802 (Qt's name)
+        start, last = max(0, self.selectionStart()), len(self._places) - 1
+        end = start + len(super().selectedText())
+        return self._whole[self._places[min(start, last)]:self._places[min(end, last)]]
+
+    def copy(self) -> None:
+        """Copy the text selected."""
+        QtWidgets.QApplication.clipboard().setText(self.selectedText())
+
+    def select_all(self) -> None:
+        """Select the whole text."""
+        self.setSelection(0, len(super().text()))
+
+    def contextMenuEvent(self, event: QtGui.QContextMenuEvent) -> None:  # noqa: N802 (Qt's name)
+        """The menu of a text that can be selected: Qt's own would copy the "…"."""
+        if not self.textInteractionFlags() & QtCore.Qt.TextInteractionFlag.TextSelectableByMouse:
+            event.ignore()
+            return
+        menu = QtWidgets.QMenu(self)
+        menu.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.addAction("Copy", self.copy).setEnabled(self.hasSelectedText())
+        menu.addAction("Select all", self.select_all)
+        menu.popup(event.globalPos())
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:  # noqa: N802 (Qt's name)
+        """On Linux, a selected text can be pasted with the wheel: with what the "…" stands for."""
+        super().mouseReleaseEvent(event)
+        clipboard = QtWidgets.QApplication.clipboard()
+        if clipboard.supportsSelection() and self.hasSelectedText():
+            clipboard.setText(self.selectedText(), QtGui.QClipboard.Mode.Selection)
 
 
 class NoWheel(QtCore.QObject):
