@@ -730,7 +730,7 @@ class Viewer(QtWidgets.QWidget):
         angle = 180 - (180 - self.canvas.get_rotation()) % 360  # from -180 (not included) to 180
         flips = "".join(name for name, button in (("x", self.ui.flipX), ("y", self.ui.flipY)) if button.isChecked())
         self.ui.viewValue.setText(f"Zoom {self.canvas.get_scale():.3g}  Angle {angle:.0f}°"
-                                  + (f"  flip {flips}" if flips else ""))
+                                  + (f" flip {flips}" if flips else ""))
 
     def pan_from_panner(self, x: float, y: float) -> None:
         """Centre the main view on the image position ``(x, y)`` picked in the panner."""
