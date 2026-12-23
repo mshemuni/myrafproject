@@ -210,9 +210,16 @@ def colours() -> Colours:
             return theme
     window = palette.color(QtGui.QPalette.ColorRole.Window).name()
     text = palette.color(QtGui.QPalette.ColorRole.WindowText).name()
-    return Colours(window=window, view=window, text=text, dim=text, button=window, hover=window, pressed=window,
-                   checked=window, border=text, accent=palette.color(QtGui.QPalette.ColorRole.Highlight).name(),
-                   accent_text=text)
+    return Colours(window=window, view=window, text=text, dim=text, button=window, hover=_between(window, text),
+                   pressed=window, checked=window, border=text,
+                   accent=palette.color(QtGui.QPalette.ColorRole.Highlight).name(), accent_text=text)
+
+
+def _between(first: str, second: str, part: float = 0.12) -> str:
+    """Return the colour ``first`` with a ``part`` of ``second``."""
+    one, other = QtGui.QColor(first), QtGui.QColor(second)
+    return QtGui.QColor(*(round(a + part * (b - a)) for a, b in (
+        (one.red(), other.red()), (one.green(), other.green()), (one.blue(), other.blue())))).name()
 
 
 def palette(name: str) -> QtGui.QPalette:
@@ -244,21 +251,6 @@ def apply(app: QtWidgets.QApplication, name: str) -> None:
 def clear(app: QtWidgets.QApplication) -> None:
     """Remove the flat look (before another theme is applied)."""
     app.setStyleSheet("")
-
-
-def flatten_title(window: QtWidgets.QMdiSubWindow) -> None:
-    """Give an MDI window's title bar the flat colours (Fusion paints it with the selection colour).
-
-    What is selected inside the window keeps the application's selection colour.
-    """
-    theme, usual, role = colours(), QtWidgets.QApplication.palette(), QtGui.QPalette.ColorRole
-    title, content = window.palette(), window.widget().palette()
-    for group in (QtGui.QPalette.ColorGroup.Active, QtGui.QPalette.ColorGroup.Inactive):
-        for which, colour in ((role.Highlight, theme.hover), (role.HighlightedText, theme.text)):
-            title.setColor(group, which, QtGui.QColor(colour))
-            content.setColor(group, which, usual.color(group, which))
-    window.setPalette(title)
-    window.widget().setPalette(content)
 
 
 def link(buttons: Sequence[QtWidgets.QAbstractButton], spacing_layout: QtWidgets.QLayout | None = None) -> None:

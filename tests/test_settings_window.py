@@ -316,8 +316,10 @@ def test_a_new_theme_reaches_what_is_open(window: MainWindow, qtbot: Any, tmp_pa
         icon = window.group_buttons["Tools"].icon().pixmap(48).toImage()
         assert theme.text in {icon.pixelColor(x, y).name() for x in range(icon.width()) for y in range(icon.height())
                               if icon.pixelColor(x, y).alpha() == 255}
-        for sub in window.ui.mdi.subWindowList():  # the title has the flat colours, what is selected inside does not
-            assert sub.palette().color(GROUP.Active, ROLE.Highlight).name() == theme.hover
+        for sub in window.ui.mdi.subWindowList():  # the title bar is shaded a little
+            bar = theme.hover if sub is window.ui.mdi.activeSubWindow() else theme.window
+            painted = sub.grab(QtCore.QRect(24, sub.contentsMargins().top() // 2, 1, 1)).toImage().pixelColor(0, 0)
+            assert abs(painted.lightness() - QtGui.QColor(bar).lightness()) < 13, (name, sub.windowTitle())
             assert sub.widget().palette().color(GROUP.Active, ROLE.Highlight) == usual.color(
                 GROUP.Active, ROLE.Highlight)
 
