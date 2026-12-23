@@ -200,7 +200,9 @@ class MainWindow(QtWidgets.QMainWindow):
         viewer.show_layers(self.layers)
         viewer.cursor_moved.connect(self.status.show_cursor)
         viewer.value_changed.connect(self.status.show_value)
-        self.add_window(viewer, title, 640, 860)  # tall enough for a square image under the info and buttons
+        frame = self.style().pixelMetric(QtWidgets.QStyle.PixelMetric.PM_MdiSubWindowFrameWidth)
+        width = max(640, viewer.sizeHint().width() + 2 * frame)  # with a large font, its parts need more
+        self.add_window(viewer, title, width, 860)  # tall enough for a square image under the info and buttons
         return viewer
 
     def compare(self, first: str | Path, second: str | Path) -> CompareViewer:

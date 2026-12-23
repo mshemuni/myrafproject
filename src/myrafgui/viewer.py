@@ -28,6 +28,8 @@ and color; the image; a colour bar with the limits.
 - While a form picks positions (:mod:`myrafgui.picking`), a bar says so, the
   region group has the picker's buttons, and the left button and the context
   menu are the picker's; dragging away from the marks still pans.
+- A small viewer shows fewer of these parts, so that its image stays large
+  (:mod:`myrafgui.room`).
 - :class:`myrafgui.compare.CompareViewer` shows two files side by side.
 """
 
@@ -60,6 +62,7 @@ from myrafgui import style
 from myrafgui.canvas import CanvasView, ColourBar, Image, format_number
 from myrafgui.marks import Layers
 from myrafgui.picking import REACH, Overlay, Picker
+from myrafgui.room import LINES, SMALLEST, Room
 from myrafgui.ui.ui_viewer import Ui_Viewer
 from myraflib import _sky, temp
 from myraflib.config import config
@@ -266,7 +269,7 @@ class SquareBox(QtWidgets.QWidget):
         self.child = child
         child.setParent(self)
         self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
-        self.setMinimumSize(150, 150)
+        self.setMinimumSize(SMALLEST, SMALLEST)
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:  # noqa: N802 (Qt's name)
         side = min(self.width(), self.height())
@@ -281,11 +284,13 @@ class Viewer(QtWidgets.QWidget):
     frame_changed = QtCore.Signal(int)
     cursor_moved = QtCore.Signal(str, str)  # the 0-based position and the pixel value, as shown
     value_changed = QtCore.Signal(str, str)  # the same, when another image comes and the mouse has not moved
+    lines = LINES  # those at the top
 
     def __init__(self, paths: Sequence[str | Path], parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.ui = Ui_Viewer()
         self.ui.setupUi(self)
+        self.room = Room(self)  # shows what there is room for
         self.paths: list[Path] = []
         self.index = 0
         self.frame: Frame | None = None
@@ -355,7 +360,7 @@ class Viewer(QtWidgets.QWidget):
         view.set_callback("myraf_zoom-pinch", self._pinch)
         view.add_callback("redraw", self._follow_mouse)
         widget = view.get_widget()
-        widget.setMinimumSize(150, 150)
+        widget.setMinimumSize(SMALLEST, SMALLEST)
         self.canvases.append(view)
         widget.installEventFilter(self)
         square = SquareBox(widget)
@@ -384,12 +389,16 @@ class Viewer(QtWidgets.QWidget):
         return view
 
     def retheme(self) -> None:
-        """Draw the colour bar in the colours of the theme in use (the rest follows a theme by itself)."""
+        """Draw the colour bar in the colours of the theme in use (the rest follows a theme by itself).
+
+        Another theme may give the buttons another size.
+        """
         theme = style.colours()
         background = QtGui.QColor(theme.window)
         self.bar.color, self.bar.bgcolor = theme.text, theme.window
         self.colorbar.set_bg(background.redF(), background.greenF(), background.blueF())
         self.colorbar.redraw()
+        self.room.changed()
 
     def _buttons(self, layout: QtWidgets.QHBoxLayout, names: Sequence[str], slot: Any,
                  tip: str) -> dict[str, QtWidgets.QToolButton]:
@@ -508,6 +517,7 @@ class Viewer(QtWidgets.QWidget):
         self.ui.frameValueLabel.setVisible(several)
         self.ui.frameValue.setVisible(several)
         self.show_group(0 if several else 2)
+        self.room.changed()
         self.ui.frame.blockSignals(True)
         self.ui.frame.setRange(0, len(self.paths) - 1)
         self.ui.frame.blockSignals(False)
@@ -539,6 +549,7 @@ class Viewer(QtWidgets.QWidget):
             logger.warning("cannot display %s: %s", path, self.problem)
             self.ui.fileValue.setText(f"{path.name}: {self.problem}")
             self.ui.fileValue.setToolTip(f"{path}\n{self.problem}")
+            self.canvas.get_widget().setToolTip(self.ui.fileValue.toolTip())  # a small viewer has no File line
             self._show_nothing()
             return
         self.frame, self.problem = frame, ""
@@ -554,6 +565,7 @@ class Viewer(QtWidgets.QWidget):
         self._update_bar()
         self.ui.fileValue.setText(path.name)
         self.ui.fileValue.setToolTip(str(path))
+        self.canvas.get_widget().setToolTip("")
         self.ui.objectValue.setText(frame.object)
         self.ui.objectValue.setToolTip(frame.object)
         self._update_info()
@@ -692,6 +704,22 @@ class Viewer(QtWidgets.QWidget):
         if empty != self.bar.empty or self.scale_buttons["histeq"].isChecked():
             self.bar.empty = empty
             self.colorbar.redraw(whence=3)
+
+    # ----- size ---------------------------------------------------------------
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:  # noqa: N802 (Qt's name)
+        super().resizeEvent(event)
+        self.room.arrange()
+
+    def showEvent(self, event: QtGui.QShowEvent) -> None:  # noqa: N802 (Qt's name)
+        super().showEvent(event)
+        self.room.arrange()
+
+    def sizeHint(self) -> QtCore.QSize:  # noqa: N802 (Qt's name)
+        return self.room.whole()
+
+    def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 (Qt's name)
+        return self.room.smallest()
 
     # ----- panner, magnifier and info ---------------------------------------
 
@@ -897,6 +925,7 @@ class Viewer(QtWidgets.QWidget):
             picker.selection_changed.connect(self._picks_changed)
             picker.image_changed.connect(self._say_picks)
         self._show_picking()
+        self.room.changed()
         if old is not None:
             old.bind(None)
         if picker is not None:
@@ -905,10 +934,11 @@ class Viewer(QtWidgets.QWidget):
     def _show_picking(self) -> None:
         """Show the bar and the picker's buttons, or hide them."""
         ui, picker = self.ui, self.picker
-        while (item := ui.regionButtons.takeAt(0)) is not None:
-            if (button := item.widget()) is not None:
-                button.hide()
-                button.deleteLater()
+        for row in (ui.regionButtons, ui.moreRegionButtons):
+            while (item := row.takeAt(0)) is not None:
+                if (button := item.widget()) is not None:
+                    button.hide()
+                    button.deleteLater()
         ui.pickBar.setVisible(picker is not None)
         ui.groupRegion.setEnabled(picker is not None)
         if picker is None:

@@ -1,6 +1,7 @@
 """Phase 7a: the image viewer (ginga): colours, scales, limits, readout, frames and animation."""
 
 import gc
+import itertools
 import string
 import threading
 import weakref
@@ -17,11 +18,13 @@ pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
-from myrafgui import app, style, tools, viewer  # noqa: E402
+from myrafgui import app, room, settings, style, tools, viewer  # noqa: E402
+from myrafgui.compare import CompareViewer  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.picking import MarkPicker  # noqa: E402
 from myrafgui.viewer import FrameCache, Viewer  # noqa: E402
 from myrafgui.widgets import ElidedLabel  # noqa: E402
+from myraflib.config import config  # noqa: E402
 from myraflib.fits import Fits  # noqa: E402
 
 
@@ -47,7 +50,7 @@ def solved(tmp_path: Path) -> Path:
 def _viewer(qtbot: Any, paths: list[Path]) -> Viewer:
     shown = Viewer(paths)
     qtbot.addWidget(shown)
-    shown.resize(700, 500)
+    shown.resize(shown.sizeHint().expandedTo(QtCore.QSize(700, 700)))  # everything is shown
     shown.show()
     return shown
 
@@ -133,6 +136,8 @@ def test_the_magnifier_stays_with_the_mouse(qtbot: Any, frames: list[Path]) -> N
         assert place() == (5.0, 6.0)
     shown.reload([shown.paths[shown.index]])
     assert place() == (5.0, 6.0)
+    qtbot.wait(100)  # the first fit is over
+    shown.ui.oneToOne.click()
     shown.ui.zoomIn.click()
     qtbot.waitUntil(lambda: shown.magnifier.get_scale() == pytest.approx(shown.canvas.get_scale() * viewer.PANEL_ZOOM),
                     timeout=5000)
@@ -468,11 +473,13 @@ def test_an_image_that_cannot_be_read_leaves_the_view_empty(qtbot: Any, frames: 
     path, _, reason = shown.ui.fileValue.toolTip().partition("\n")
     assert path == str(frames[2]) and reason.startswith("cannot be read as FITS (")
     assert shown.ui.fileValue.text() == f"frame2.fits: {reason}"
+    assert shown.canvas.get_widget().toolTip() == shown.ui.fileValue.toolTip()  # for a viewer too small for the lines
     assert _is_empty(shown)
     shown._motion(None, None, 5.0, 5.0)
     assert _is_empty(shown) and shown.ui.imageValue.text() == "x 5.0  y 5.0 (0-based)"
     shown.ui.next.click()
     assert shown.ui.frameLabel.text() == "4 / 4" and shown.ui.fileValue.toolTip() == str(frames[3])
+    assert shown.canvas.get_widget().toolTip() == ""
     assert state() == before and shown.panner.get_image() is shown.magnifier.get_image() is shown.image is not None
     shown.ui.frame.setValue(2)
     assert shown.ui.frameLabel.text() == "3 / 4" and _is_empty(shown)
@@ -840,11 +847,13 @@ def test_closing_stops_playing(qtbot: Any, frames: list[Path]) -> None:
 
 
 @pytest.fixture
-def window(qtbot: Any) -> MainWindow:
+def window(qtbot: Any) -> Iterator[MainWindow]:
     main = app.create_window()
     qtbot.addWidget(main)
     main.show()
-    return main
+    yield main
+    if config.get("gui.theme") != settings.DEFAULT_THEME:
+        settings.apply_theme(settings.DEFAULT_THEME)  # the application outlives the test
 
 
 def _imported(window: MainWindow, qtbot: Any, paths: list[Path]) -> Any:
@@ -1265,6 +1274,19 @@ def _cut_values(shown: Viewer) -> list[str]:
             if value.width() < value.sizeHint().width()]
 
 
+def _fill_lines(shown: Viewer, qtbot: Any) -> None:
+    """Give the lines at the top long texts."""
+    shown.rotate(-175)
+    shown.ui.flipX.click()
+    shown.ui.flipY.click()
+
+    def zoomed() -> bool:
+        shown.canvas.scale_to(0.0536, 0.0536)  # once more, if the new window was fitted since
+        return shown.ui.viewValue.text() == "Zoom 0.0536  Angle -175° flip xy"
+
+    qtbot.waitUntil(zoomed, timeout=5000)
+
+
 def test_every_value_can_be_read_at_the_normal_size(wide_font: None, normal: tuple[MainWindow, QtCore.QSize],
                                                     qtbot: Any, small_header: fits.Header, tmp_path: Path) -> None:
     window, size = normal
@@ -1275,15 +1297,7 @@ def test_every_value_can_be_read_at_the_normal_size(wide_font: None, normal: tup
     (sub,) = window.ui.mdi.subWindowList()
     assert sub.size() == size
     shown.ui.last.click()
-    shown.rotate(-175)
-    shown.ui.flipX.click()
-    shown.ui.flipY.click()
-
-    def zoomed() -> bool:
-        shown.canvas.scale_to(0.0536, 0.0536)  # once more, if the new window was fitted since
-        return shown.ui.viewValue.text() == "Zoom 0.0536  Angle -175° flip xy"
-
-    qtbot.waitUntil(zoomed, timeout=5000)
+    _fill_lines(shown, qtbot)
     shown._motion(None, None, 3.0, 4.0)
     assert shown.ui.frameValue.text() == "12/12" and shown.ui.wcsValue.text() == "α 00:40:00.03  δ +20:00:00.0"
     assert _cut_values(shown) == []
@@ -1302,3 +1316,216 @@ def test_every_value_can_be_read_at_the_normal_size(wide_font: None, normal: tup
     both = window.compare(*paths[:2])
     both._motion(None, None, 3.0, 4.0)
     assert both.ui.fileValue.text() == f"{paths[0].name} | {paths[1].name}" and _cut_values(both) == []
+
+
+# ----- small viewers ------------------------------------------------------------------
+
+EVERYTHING = ["panner", "magnifier", "lines", "buttons"]
+
+
+def _parts(shown: Viewer) -> list[str]:
+    """Return which parts are seen besides the image and the colour bar, which always are."""
+    ui = shown.ui
+    assert all(view.get_widget().isVisible() for view in shown.canvases[:2]) and ui.colorbarHost.isVisible()
+    parts = (ui.pannerHost, ui.magnifierHost, ui.infoHost, ui.buttonsHost)
+    return [name for name, part in zip(EVERYTHING, parts, strict=True) if part.isVisible()]
+
+
+def _shown(qtbot: Any, frames: list[Path], kind: str) -> Viewer:
+    """Return a viewer that shows everything: with several ``"frames"``, while ``"picking"``, or a ``"compare"``.
+
+    It has MYRaf's look when the test has made MYRaf's window, too.
+    """
+    shown = CompareViewer(*frames[:2]) if kind == "compare" else Viewer(frames)
+    qtbot.addWidget(shown)
+    shown.resize(900, 860)
+    shown.show()
+    if kind == "picking":
+        MarkPicker("Photometry", shown).start(shown)
+    assert _parts(shown) == EVERYTHING
+    return shown
+
+
+@pytest.mark.parametrize("kind", ["frames", "picking", "compare"])
+def test_a_smaller_viewer_leaves_parts_out_step_by_step(wide_font: None, window: MainWindow, qtbot: Any,
+                                                        frames: list[Path], kind: str) -> None:
+    """First the panner and the magnifier, then the lines, then the buttons. They come back at the same sizes."""
+    shown = _shown(qtbot, frames, kind)
+    image, images = shown.canvas.get_widget(), 2 if kind == "compare" else 1
+    for sizes in [(700, height) for height in range(860, 280, -10)], [(width, 860) for width in range(700, 320, -10)]:
+        seen = {}
+        for size in sizes:
+            shown.resize(*size)
+            assert shown.size().toTuple() == size
+            seen[size] = _parts(shown)
+            assert image.width() == image.height()
+            assert not seen[size] or image.width() >= min(room.IMAGE, size[0] // images - 20)
+        steps = [parts for parts, _ in itertools.groupby(seen.values())]
+        assert steps[:2] == [EVERYTHING, ["lines", "buttons"]] and steps[-1] == []
+        assert all(set(after) < set(before) for before, after in itertools.pairwise(steps))
+        assert sizes[0][1] == sizes[1][1] or steps == [EVERYTHING, ["lines", "buttons"], ["buttons"], []]
+        for size in reversed(sizes):
+            shown.resize(*size)
+            assert _parts(shown) == seen[size]
+
+
+@pytest.mark.parametrize("kind", ["frames", "picking", "compare"])
+def test_every_text_can_be_read_in_every_step(wide_font: None, window: MainWindow, qtbot: Any,
+                                              small_header: fits.Header, tmp_path: Path, kind: str) -> None:
+    paths = [tmp_path / f"{index}.fits" for index in range(12)]
+    for path in paths:
+        fits.PrimaryHDU(np.zeros((20, 30)), small_header).writeto(path)
+    shown = _shown(qtbot, paths, kind)
+    _fill_lines(shown, qtbot)
+    shown.ui.last.click()
+    seen, images = [], 2 if kind == "compare" else 1
+    for step in room.STEPS:
+        least = shown.room.size_for(step, room.IMAGE)
+        side = min(room.IMAGE, least.shrunkBy(shown.ui.layout.contentsMargins()).width() // images)
+        shown.resize(shown.room.size_for(step, side - 1))
+        assert shown.room.parts != step  # one pixel less than it needs
+        shown.resize(shown.room.size_for(step, side))
+        assert shown.room.parts != step or shown.canvas.get_widget().parentWidget().height() == side
+        for place in ((3.0, 4.0), (4095.5, 4095.5)):
+            shown._motion(None, None, *place)
+            assert not shown.ui.infoHost.isVisible() or _cut_values(shown) == []
+        cut, places = _go_through_groups(shown)
+        assert len(cut) > 2 and not any(cut.values()) and len(places) == 1  # the image does not move
+        seen.append(shown.room.parts)
+    assert {parts.narrow for parts in seen} == {0, 1, 2} and {parts.columns for parts in seen} == {0, 1, 2}
+
+
+def test_two_columns_of_values_stay_in_their_places(wide_font: None, window: MainWindow, qtbot: Any,
+                                                    frames: list[Path]) -> None:
+    shown = _shown(qtbot, frames, "frames")
+    shown.resize(700, 520)
+    assert _parts(shown) == ["lines", "buttons"]
+    places = set()
+    for position in ((0.0, 0.0), (4095.5, 4095.5), (12.0, 7.0)):
+        shown._motion(None, None, *position)
+        QtWidgets.QApplication.processEvents()
+        places.add((shown.ui.imageValue.pos().toTuple(), shown.ui.valueValue.pos().toTuple()))
+    assert len(places) == 1
+
+
+@pytest.mark.parametrize("opened", ["large", "small"])
+def test_what_was_left_out_is_up_to_date_when_it_comes_back(qtbot: Any, frames: list[Path], opened: str) -> None:
+    always_large = _viewer(qtbot, frames)
+    shown = Viewer(frames)
+    qtbot.addWidget(shown)
+    if opened == "large":
+        shown.resize(always_large.size())
+        shown.show()
+        qtbot.waitUntil(lambda: shown.panner.get_scale() > 1, timeout=5000)
+    shown.resize(300, 300)
+    shown.show()
+    assert _parts(shown) == []
+    for one in (shown, always_large):
+        one.step(2)
+        one.set_color_map("heat")
+        one.rotate(90)
+        one.ui.flipX.click()
+        one.show_group(3)
+        one._motion(one.canvas, None, 5.0, 6.0)
+    qtbot.wait(100)  # it is drawn small, too
+    shown.resize(always_large.size())
+    assert _parts(shown) == EVERYTHING and shown.ui.buttons.currentWidget() is shown.ui.colorPage
+    for part in ("infoHost", "buttonsHost", "canvasHost", "colorbarHost"):  # the first has the panner and magnifier
+        qtbot.waitUntil(lambda: getattr(shown.ui, part).grab().toImage() == getattr(
+            always_large.ui, part).grab().toImage(), timeout=5000)
+
+
+def test_the_keys_work_in_a_small_viewer(qtbot: Any, frames: list[Path]) -> None:
+    """Also when the field that has the focus is left out."""
+    shown = _viewer(qtbot, frames)
+    shown.activateWindow()
+    shown.ui.fps.setFocus()
+    qtbot.waitUntil(shown.ui.fps.hasFocus, timeout=5000)
+    shown.resize(300, 300)
+    focus, keys = QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key
+    assert _parts(shown) == [] and focus.isVisible() and shown.isAncestorOf(focus)
+    for key, index in ((keys.Key_Right, 1), (keys.Key_Right, 2), (keys.Key_Left, 1)):
+        qtbot.keyClick(focus, key)
+        assert shown.index == index
+    for key, what in ((keys.Key_Space, "play"), (keys.Key_B, "blink")):
+        qtbot.keyClick(focus, key)
+        assert shown.running == what
+        qtbot.keyClick(focus, key)
+        assert shown.running == ""
+    qtbot.wait(100)  # the first fit is over
+    scale = shown.canvas.get_scale()
+    qtbot.keyClick(focus, "+")
+    assert shown.canvas.get_scale() == pytest.approx(2 * scale)
+    qtbot.keyClick(focus, keys.Key_Home)
+    assert shown.canvas.get_scale() == pytest.approx(scale)
+
+
+@pytest.mark.parametrize(("count", "parts", "side"), [(2, ["lines", "buttons"], 430), (4, [], 250), (6, [], 250)])
+def test_tiled_viewers_show_large_images(wide_font: None, window: MainWindow, qtbot: Any, frames: list[Path],
+                                         count: int, parts: list[str], side: int) -> None:
+    """In the window as MYRaf opens it."""
+    window.resize(1280, 800)
+    qtbot.waitUntil(lambda: window.ui.mdi.viewport().width() > 900, timeout=5000)
+    shown = [window.display(frames, str(number)) for number in range(count)]
+    window.tile()
+    assert window.size().toTuple() == (1280, 800)
+    assert not window.ui.mdi.horizontalScrollBar().isVisible() and not window.ui.mdi.verticalScrollBar().isVisible()
+    for one in shown:
+        assert _parts(one) == parts and one.canvas.get_widget().width() >= side
+        MarkPicker("Photometry", one).start(one)
+        assert _parts(one) == parts
+
+
+@pytest.mark.parametrize("kind", ["frames", "compare"])
+def test_the_smallest_viewer_has_room_for_picking(window: MainWindow, qtbot: Any, frames: list[Path],
+                                                  kind: str) -> None:
+    shown = _shown(qtbot, frames, kind)
+    if kind == "compare":
+        two = shown.minimumSizeHint()
+        shown.ui.difference.click()
+        assert shown.minimumSizeHint().width() > two.width() + room.SMALLEST  # a third image
+    least = shown.minimumSizeHint()
+    shown.resize(least)
+    MarkPicker("Photometry", shown).start(shown)
+    assert _parts(shown) == [] and shown.minimumSizeHint() == least
+    above, *below = (part.geometry() for part in (shown.ui.pickBar, shown.ui.canvasHost, shown.ui.colorbarHost))
+    for part in below:
+        assert above.bottom() < part.top()
+        above = part
+    assert above.bottom() < shown.height()
+    assert all(view.get_widget().width() >= room.SMALLEST for view in shown.canvases)
+    shown.ui.pickDone.click()
+    assert shown.picker is None and not shown.ui.pickBar.isVisible()
+
+
+def test_another_theme_gives_the_parts_other_sizes(wide_font: None, window: MainWindow, qtbot: Any,
+                                                   frames: list[Path]) -> None:
+    window.resize(1280, 1000)
+    seen, hidden = [], [window.display(frames, "hidden") for _ in range(5)]
+    for theme in ("flat-dark", "nord", "flat-light"):
+        for width, one in zip((640, 600, 560, 520, 480), hidden, strict=True):
+            one.parentWidget().resize(width, 700)
+            one.parentWidget().hide()  # as in another tab
+        config.set("gui.theme", theme)
+        window.apply_theme()
+        for one in hidden:
+            one.parentWidget().show()
+            new = window.display(frames, "new")
+            new.parentWidget().resize(one.parentWidget().size())
+            assert one.room.parts == new.room.parts and one.sizeHint() == new.sizeHint()
+            new.parentWidget().close()
+        seen.append([one.room.parts for one in hidden])
+    assert seen[0] == seen[2] != seen[1]
+
+
+def test_a_new_viewer_shows_everything_also_with_a_large_font(wide_font: None, window: MainWindow, qtbot: Any,
+                                                              frames: list[Path]) -> None:
+    config.set("gui.theme", "nord")  # it has the font of the system, and the flat ones have a size of their own
+    font = QtWidgets.QApplication.font()
+    font.setPointSize(14)
+    QtWidgets.QApplication.setFont(font)
+    window.apply_theme()
+    window.resize(1280, 1000)
+    qtbot.waitUntil(lambda: window.ui.mdi.viewport().height() > 860, timeout=5000)
+    shown = window.display(frames, "frames")
+    assert _parts(shown) == EVERYTHING and shown.parentWidget().width() > 640
