@@ -1,14 +1,17 @@
 """Reading and writing images (_storage)."""
 
 import bz2
+import gzip
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 from astropy import units as u
 from astropy.io import fits
 from astropy.nddata import CCDData, InverseVariance, StdDevUncertainty, VarianceUncertainty
+from astropy.table import QTable
 from astropy.wcs import WCS
 
 from myraflib import _storage
@@ -90,6 +93,66 @@ def test_load_not_a_fits_file(tmp_path: Path) -> None:
     path.write_text("hello")
     with pytest.raises(FileFormatError):
         _storage.load(path)
+
+
+def _write(path: Path, *hdus: Any) -> bytes:
+    """Write a FITS file with an image of 100 x 100 pixels in 23040 bytes, and ``hdus``. Return its bytes."""
+    fits.HDUList([fits.PrimaryHDU(np.arange(10000, dtype=np.int16).reshape(100, 100)), *hdus]).writeto(path)
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("size", [4410, 2880, 22879])  # in the pixels, right after the header, one byte short
+def test_a_file_that_was_cut_off_says_so(tmp_path: Path, size: int) -> None:
+    path = tmp_path / "cut.fits"
+    path.write_bytes(_write(path)[:size])
+    with pytest.raises(FileFormatError) as caught:
+        Fits.from_path(path).data()
+    assert str(caught.value) == f"{path}: the file is incomplete: {size} of 23040 bytes"
+    packed = tmp_path / "cut.fits.gz"  # the file was cut off before it was compressed
+    packed.write_bytes(gzip.compress(path.read_bytes()))
+    with pytest.raises(FileFormatError, match=f"incomplete: {size} of 23040 bytes"):
+        _storage.load(packed)
+
+
+@pytest.mark.parametrize("name", ["MASK", "UNCERT"])
+def test_a_cut_off_mask_or_uncertainty_says_so(tmp_path: Path, name: str) -> None:
+    path = tmp_path / "cut.fits"
+    raw = _write(path, fits.ImageHDU(np.zeros((100, 100), np.uint8), name=name))
+    path.write_bytes(raw[:-9000])
+    with pytest.raises(FileFormatError, match=f"incomplete: {len(raw) - 9000} of {len(raw)} bytes"):
+        _storage.load(path)
+
+
+@pytest.mark.parametrize("kind", ["RICE_1", "GZIP_1", "GZIP_2", "HCOMPRESS_1"])
+def test_a_cut_off_or_damaged_fpack_file_says_so(tmp_path: Path, kind: str) -> None:
+    path = tmp_path / "x.fits.fz"
+    data = np.random.default_rng(1).integers(0, 1000, (100, 100)).astype(np.int16)
+    fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data, compression_type=kind)]).writeto(path)
+    raw = path.read_bytes()
+    path.write_bytes(raw[:-2880])
+    with pytest.raises(FileFormatError, match=f"incomplete: {len(raw) - 2880} of {len(raw)} bytes"):
+        _storage.load(path)
+    path.write_bytes(raw[:-9000] + bytes(range(100)) + raw[-8900:])  # complete, but not what was written
+    with pytest.raises(FileFormatError, match=rf"{path.name}: cannot be read as FITS \(.+\)"):
+        _storage.load(path)
+
+
+def test_a_file_is_read_when_no_pixel_is_missing(tmp_path: Path) -> None:
+    path = tmp_path / "x.fits"
+    raw = _write(path, fits.BinTableHDU(QTable({"a": np.arange(3000)})))
+    pixels = np.arange(10000, dtype=np.int16).reshape(100, 100)
+    for size in (22880, len(raw) - 9000):  # only the zeros that fill the block are missing; a table after the image
+        path.write_bytes(raw[:size])
+        assert np.array_equal(_storage.load(path).data, pixels)
+
+
+def test_too_little_memory_is_not_a_bad_file(small_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(self: Any) -> None:
+        raise MemoryError("no memory")
+
+    monkeypatch.setattr(fits.PrimaryHDU, "data", property(full))
+    with pytest.raises(MemoryError, match="no memory"):
+        _storage.load(small_file)
 
 
 @pytest.mark.parametrize(

@@ -202,6 +202,13 @@ def test_not_a_cube(tmp_path: Path, cube: Path) -> None:
         Fits.from_path(cube).data()
 
 
+def test_a_cut_off_cube_says_so(cube: Path) -> None:
+    raw = cube.read_bytes()
+    cube.write_bytes(raw[:2900])
+    with pytest.raises(FileFormatError, match=f"{cube.name}: the file is incomplete: 2900 of {len(raw)} bytes"):
+        FitsArray.from_cube(cube)
+
+
 def test_cubes_lists_the_3d_images(tmp_path: Path, cube: Path) -> None:
     assert _readers.cubes(cube) == [_readers.Cube(0, "PRIMARY", 4, 6, 5, 2)]
     path = tmp_path / "many.fits"

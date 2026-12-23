@@ -254,7 +254,7 @@ def cube_planes(path: Path, hdu: int | str | None = None) -> Iterator[tuple[npt.
         header = item.header.copy()
         for keyword in _storage.STORAGE_KEYWORDS:
             header.remove(keyword, ignore_missing=True)
-        data = item.data
+        data = _storage.read_pixels(path, item)
         for plane in range(data.shape[0]):
             pixels = np.array(data[plane])  # a copy, so the file can be closed
             yield pixels.astype(pixels.dtype.newbyteorder("="), copy=False), plane_header(header, path, plane)

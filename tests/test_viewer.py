@@ -583,6 +583,8 @@ def test_the_lines_follow_the_pixel_under_the_mouse(qtbot: Any, tmp_path: Path) 
     (lambda path: fits.PrimaryHDU(np.zeros((3, 4, 5))).writeto(path),
      "cannot be read (a cube: use Import pictures, video or cube)"),
     (lambda path: fits.PrimaryHDU(np.zeros(5)).writeto(path), "cannot be read (an image needs 2-D data, got 1-D)"),
+    (lambda path: (fits.PrimaryHDU(np.zeros((9, 9))).writeto(path), path.write_bytes(path.read_bytes()[:3000])),
+     "cannot be read (the file is incomplete: 3000 of 5760 bytes)"),
     (lambda path: fits.PrimaryHDU().writeto(path), "cannot be read (the file has no image data)")])
 def test_the_reason_why_a_file_cannot_be_read(qtbot: Any, tmp_path: Path, make: Callable[[Path], Any],
                                               reason: str) -> None:
