@@ -15,8 +15,10 @@ from typing import Any, TypeVar
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import settings, style
+from myrafgui.app import apply_log_level
 from myrafgui.compare import CompareViewer
 from myrafgui.filetree import FileTree
+from myrafgui.forms.about import AboutDialog
 from myrafgui.hedit import HeditWindow
 from myrafgui.importing import FILE_FILTER, ImportDialog, read_in_background
 from myrafgui.jobs import Job, Jobs
@@ -24,7 +26,7 @@ from myrafgui.marks import Layers
 from myrafgui.palette import CommandPalette, entries
 from myrafgui.results import ResultWindow
 from myrafgui.statusbar import StatusBar
-from myrafgui.tools import GROUPS, NOT_YET, Tool
+from myrafgui.tools import GROUPS, Tool
 from myrafgui.ui.ui_main_window import Ui_MainWindow
 from myrafgui.viewer import Viewer
 from myrafgui.widgets import Toaster
@@ -46,6 +48,8 @@ class MainWindow(QtWidgets.QMainWindow):
     """MYRaf's window. Library calls run through :attr:`jobs`, one at a time, off the main thread."""
 
     files_changed = QtCore.Signal(list)  # paths MYRaf changed: windows showing their headers read them again
+    settings_changed = QtCore.Signal(str)  # a setting's key: windows showing the setting too read it again
+    observatories_changed = QtCore.Signal()  # the user's own: forms offering observatories list them again
     disk_low = QtCore.Signal(str)  # the disk check's message, from any thread
 
     def __init__(self) -> None:
@@ -60,6 +64,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.files.display_requested.connect(self.display)
         self.status = StatusBar(self.ui.statusbar, self.jobs)
         self.tools: dict[str, QtGui.QAction] = {}
+        self.group_buttons: dict[str, QtWidgets.QToolButton] = {}
         self._fill_menus()
         self.ui.mdi.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.ui.mdi.customContextMenuRequested.connect(self._mdi_menu)
@@ -70,6 +75,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.resize(1280, 800)
         self.ui.actionFullScreen.setChecked(self.isFullScreen())
         self.ui.actionTabs.setChecked(bool(config.get("gui.tabs")))
+        self.settings_changed.connect(self._setting_changed)
         self.disk_notice: Toaster | None = None
         self.disk_low.connect(self.show_disk_notice)
         self._tell_disk = self.disk_low.emit
@@ -90,12 +96,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 menu.addAction(self.tools[tool.name])
             button = QtWidgets.QToolButton(ui.toolPanel)
             button.setText(group)
-            button.setIcon(style.tool_icon(f"{group.lower()}.svg"))
             button.setToolTip(f"{group}: " + ", ".join(tool.name for tool in tools))
             button.setMenu(menu)
             button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
             button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
             ui.toolPanel.addWidget(button)
+            self.group_buttons[group] = button
+        self._draw_icons()
         ui.menuEdit.addActions([files.rename_action, files.merge_action, files.group_by_action, files.remove_action])
         ui.menuView.insertActions(ui.actionFullScreen, [files.display_action, files.compare_action])
         ui.menuView.insertAction(ui.actionFullScreen, ui.toolPanel.toggleViewAction())
@@ -110,15 +117,35 @@ class MainWindow(QtWidgets.QMainWindow):
         ui.actionAbout.triggered.connect(lambda checked=False: self.about())
 
     def _tool_action(self, tool: Tool) -> QtGui.QAction:
-        """Return the action that opens ``tool`` (disabled while it has no form)."""
+        """Return the action that opens ``tool``."""
         action = QtGui.QAction(tool.name, self)
-        action.setToolTip(tool.about if tool.open is not None else f"{tool.about}. {NOT_YET}")
-        action.setEnabled(tool.open is not None)
+        action.setToolTip(tool.about)
         if tool.shortcut:
             action.setShortcut(QtGui.QKeySequence(tool.shortcut))
-        if (opener := tool.open) is not None:
-            action.triggered.connect(lambda checked=False: opener(self))
+        action.triggered.connect(lambda checked=False: tool.open(self))
         return action
+
+    def _draw_icons(self) -> None:
+        """Draw the tool panel's icons in the theme's text colour."""
+        for group, button in self.group_buttons.items():
+            button.setIcon(style.tool_icon(f"{group.lower()}.svg"))
+
+    def _setting_changed(self, key: str) -> None:
+        """Apply a setting that takes effect at once; most are read when they are next used."""
+        if key == "gui.theme":
+            self.apply_theme()
+        elif key == "log.level":
+            apply_log_level()
+
+    def apply_theme(self) -> None:
+        """Apply the theme of the settings, also to what is open now."""
+        settings.apply_theme()
+        self._draw_icons()
+        self.ui.mdi.setBackground(self.palette().brush(QtGui.QPalette.ColorRole.Dark))  # Qt sets it only at the start
+        for window in self.ui.mdi.subWindowList():
+            style.flatten_title(window)
+            if callable(retheme := getattr(window.widget(), "retheme", None)):  # it draws in the theme's colours
+                retheme()
 
     def _full_screen(self, on: bool) -> None:
         full = QtCore.Qt.WindowState.WindowFullScreen
@@ -130,9 +157,12 @@ class MainWindow(QtWidgets.QMainWindow):
         palette.open()
         return palette
 
-    def about(self) -> None:
-        """Show the version and release name."""
-        QtWidgets.QMessageBox.about(self, "About MYRaf", f"MYRaf {version_string()}")
+    def about(self) -> AboutDialog:
+        """Show the version, the authors, the licence and links."""
+        dialog = AboutDialog(self)
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
+        return dialog
 
     # ----- the MDI area -----------------------------------------------------
 
@@ -191,8 +221,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def open_tool(self, name: str) -> object:
         """Open the tool called ``name`` (see :data:`myrafgui.tools.GROUPS`) and return its window."""
-        opener = next(tool.open for tools in GROUPS.values() for tool in tools if tool.name == name)
-        return opener(self) if opener is not None else None
+        return next(tool.open for tools in GROUPS.values() for tool in tools if tool.name == name)(self)
 
     def open_once(self, kind: type[Window], title: str, width: int = 620, height: int = 620) -> Window:
         """Open the one window of ``kind`` (made as ``kind(self)``), or bring it to the front."""

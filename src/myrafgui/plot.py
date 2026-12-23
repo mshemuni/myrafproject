@@ -83,6 +83,10 @@ class PlotWindow(QtWidgets.QWidget):
         self.ui.invert.blockSignals(False)
         self.draw()
 
+    def retheme(self) -> None:
+        """Draw again, in the colours of a theme chosen while the window is open."""
+        self.draw()
+
     def draw(self) -> None:
         """Draw the plot the controls ask for."""
         x, y, kind = self.ui.x.currentText(), self.ui.y.currentText(), self.ui.kind.currentIndex()

@@ -30,6 +30,12 @@ def themes() -> list[str]:
     return [SYSTEM, *style.names(), MYRAF, *sorted(qt_themes.get_themes())]
 
 
+def theme_title(name: str) -> str:
+    """Return what a theme is called in a list: ``MYRaf dark``, ``One Dark Two``."""
+    own = {SYSTEM: "System", style.DARK: "MYRaf dark", style.LIGHT: "MYRaf light", MYRAF: "MYRaf 3"}
+    return own.get(name, name.replace("_", " ").title())
+
+
 def _myraf_theme() -> Any:
     """Return v3's look: the dark default with v3's orange as the primary colour."""
     base = qt_themes.get_theme(MYRAF_BASE)
@@ -58,17 +64,41 @@ def apply_theme(name: str | None = None) -> str:
     if name in style.names():
         qt_themes.set_theme(None)
         style.apply(app, name)
-        return name
-    style.clear(app)
-    app.setStyle(_native_style)
-    if name == SYSTEM:
-        qt_themes.set_theme(None)
-        app.setPalette(app.style().standardPalette())
-    elif name == MYRAF:
-        qt_themes.set_theme(_myraf_theme())
     else:
-        qt_themes.set_theme(name)
+        style.clear(app)
+        app.setStyle(_native_style)
+        if name == SYSTEM:
+            qt_themes.set_theme(None)
+            app.setPalette(app.style().standardPalette())
+        else:
+            qt_themes.set_theme(_myraf_theme() if name == MYRAF else name)
+            app.setPalette(_legible(app.palette()))
+    _refresh(app)
     return name
+
+
+def _legible(palette: QtGui.QPalette) -> QtGui.QPalette:
+    """Give selected text the theme's text colour where that stands out more than the theme's own choice.
+
+    In a window that is not in front, qt-themes writes it in nearly the colour of its background.
+    """
+    role = QtGui.QPalette.ColorRole
+    for group in (QtGui.QPalette.ColorGroup.Active, QtGui.QPalette.ColorGroup.Inactive):
+        behind = palette.color(group, role.Highlight).lightness()
+        text, own = palette.color(group, role.Text), palette.color(group, role.HighlightedText)
+        if abs(text.lightness() - behind) > abs(own.lightness() - behind):
+            palette.setColor(group, role.HighlightedText, text)
+    return palette
+
+
+def _refresh(app: QtWidgets.QApplication) -> None:
+    """Give the open widgets the new palette: one that a style sheet has styled no longer inherits it by itself."""
+    for widget in app.allWidgets():
+        own = widget.testAttribute(QtCore.Qt.WidgetAttribute.WA_SetPalette)
+        widget.setPalette(widget.palette() if own else QtGui.QPalette())
+        if isinstance(widget, QtWidgets.QLabel) and "<a " in (text := widget.text()):
+            widget.clear()  # a link gets its colour when the text is set, and the same text is not set again
+            widget.setText(text)
 
 
 # ----- window state -------------------------------------------------------------

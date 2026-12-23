@@ -312,7 +312,7 @@ src/myrafgui/
   results.py        result window for any QTable: sort, filter, Copy, Export, Plot
   plot.py           plot window for a result table's columns (matplotlib)
   forms/
-    base.py         BaseForm: load/save settings by key, get the selected FitsArray from the tree, run a job, save results to a directory, report errors
+    base.py         ToolWindow: a tool's window; BaseForm, one that runs on files: load/save settings by key, get the selected FitsArray from the tree, run a job, save results to a directory, report errors
     photometry.py, arithmetic.py, ccdproc.py, combine.py, align.py, geometry.py (shift/rotate/crop/bin),
     cosmic.py, header.py (header/hedit/hselect/hcalc), wcs.py, detection.py, astrometry.py, importing.py, statistics.py, analyze.py (Tools → Analyze storage),
     observatories.py, settings.py, about.py, log.py
@@ -323,7 +323,7 @@ src/myrafgui/
   assets/           myraf.png and other icons (package data)
 ```
 - **Main window layout** (agreed in v0.0.96 from mockups; replaces v3's right-click menus):
-  - Left, a narrow tool panel of icons grouped as Calibrate (CCDProc, Combine, Cosmic), Geometry (Align, Shift, Rotate, Crop, Bin), Measure (Statistics, Detection, Photometry, WCS), Header (Header, Hedit, Hselect, Hcalc) and Tools. Clicking a group lists its tools; picking one opens its form. Astrometry is under Measure and Arithmetic under Tools. A tool whose form is not built yet is shown disabled.
+  - Left, a narrow tool panel of icons grouped as Calibrate (CCDProc, Combine, Cosmic), Geometry (Align, Shift, Rotate, Crop, Bin), Measure (Statistics, Detection, Photometry, WCS), Header (Header, Hedit, Hselect, Hcalc) and Tools. Clicking a group lists its tools; picking one opens its form. Astrometry is under Measure and Arithmetic under Tools.
   - Left, next to it, the file tree (since v0.0.101; replaces the file table with keyword columns, filter box and "unsaved" group):
     - Each File → Import files… makes a new group of the chosen files. A group can be renamed (F2 or double-click) and groups can be merged (select two or more, Ctrl+M). Group by a header keyword (`group_by`) replaces the group with one group per value, named after it (e.g. "Group 1 · V", "Group 1 · R").
     - Each file is a row; under it, rows with its `imstat` values, as `myraf stat` gives them: `npix`, `mean`, `stddev`, `min`, `max`.
@@ -358,7 +358,9 @@ src/myrafgui/
   - After tracking, the stars are marked where they were measured on each image, and a message says how many images were matched, placed by the WCS, not matched or skipped.
   - Options are kept under v3's keys (`operations.photometry`, `ZMag`), new ones beside them; new files start with IRAF's defaults. v3's exposure "None" counts as 1, and its empty list of apertures as 3.
   - The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
-- **Theme setting:** "System" or a qt-themes theme (default `one_dark_two`); v3's custom colours (`SCHEMA`) become a MYRaf theme.
+- **Theme setting:** MYRaf's own flat look, dark (the default, `flat-dark`) or light, "System" (Qt's own), v3's custom colours (`SCHEMA`) as "MYRaf 3", or a qt-themes theme.
+  - A new theme applies at once, also to the windows that are open. A window that draws in the theme's colours itself has a `retheme` method for it (viewers, plots, result tables).
+  - Where a qt-themes theme writes selected text in nearly the colour behind it (all do in a window that is not in front), it is written in the theme's text colour.
 - **Analyze storage window** (Tools → Analyze storage, issue #53): lists the temporary sessions with size, date, finished frames and status, and the batches of each (`temp.analyze`, `temp.batches`). It never opens on its own.
   - Restore writes the finished frames of the batch selected (of a session: its last batch with any) to the "Save to" folder, which must be given, as a new group; existing files are replaced only after asking. The session stays until it is deleted.
   - Delete and Delete all ask first, saying the size and how many frames are lost. Sessions of a running MYRaf are listed but cannot be restored or deleted.
@@ -418,8 +420,18 @@ src/myrafgui/
 - **Settings:**
   - `settings.json` and `observatories.json` keep their current file names and structure, so existing users keep their settings.
   - Missing keys are filled from the defaults.
-  - The astrometry.net API key keeps its current place in the settings, editable in the GUI's text field.
-  - The store lives in `myraflib/config.py` (the same folders as v3's `database_dir()`, created with `parents=True`), so `myraf config` and the GUI read and write the same files.
+  - The astrometry.net API key keeps its current place in the settings, editable in the Settings window and the Astrometry form.
+  - The store lives in `myraflib/config.py` (the same folders as v3's `database_dir()`, created with `parents=True`), so `myraf config` and the GUI read and write the same files. A share (`memory.fraction`, `temp.low_free`, `temp.min_share`) must be a finite number.
+  - A file that cannot be read, after a slip made in it by hand, counts as empty. The next change keeps it as `settings.json.broken` (or `observatories.json.broken`) instead of replacing it.
+- **Settings window** (Tools → Settings, Ctrl+,; issue #54): the settings that belong to no form: theme, play speed, log level, "Ask before a form changes the files themselves", workers, memory, the folder for temporary files, deleting leftovers, the two shares of the disk notice, the astrometry.net key (hidden; "Show" shows it) and the Simbad server. The options of a form stay in that form.
+  - Each is stored as soon as it is changed. The theme and the log level apply at once, the others when they are next used. The mouse wheel changes only the field in use.
+  - Windows that show the same setting tell each other when it changes (`MainWindow.settings_changed`): the key and the server in the Astrometry and WCS forms, the box in Analyze storage. When MYRaf comes to the front, the file is read again, so a change made with `myraf config` shows too.
+  - A value set with `myraf config` that a field does not offer is shown and kept. A folder is refused when it does not exist or cannot be written to.
+  - "Defaults" asks first; it keeps the key and leaves the forms' options alone.
+- **Observatories window** (Tools → Observatories, issue #54): the user's observatories first, then every site astropy knows, with a filter; the same store as `myraf observatory`.
+  - The user's own are added, changed and removed (after asking): name, latitude, longitude to the east, height. A site of astropy's cannot be changed, only copied under another name. An entry broken by hand says so, and can be put right or removed.
+  - Astropy's list, which may be downloaded, is read as a job. An open header calculator offers a new list at once (`MainWindow.observatories_changed`).
+  - `add_observatory` refuses a longitude outside −180..360 (before, 30335 for 30.335 was wrapped to another place) and a height that is not a number.
 - **Header form:** what to show of the chosen files, in a result window: the header table, MYRaf's history, every `HISTORY` card, or every card as text (`COMMENT` and `HISTORY` too). It changes nothing; editing is Hedit's.
 - **Hselect form:** the keywords of the file last clicked, with its values, are ticked from a searchable list and put in order (the list Group by uses); others can be typed. The choice stays when other files are clicked. Run shows `hselect`'s table as it is.
 - **Header values in result windows:** in a column with numbers and text, numbers sort before text, and a condition with a number (`value > 100`) compares with the numbers only.
@@ -444,7 +456,9 @@ src/myrafgui/
   - Combine makes one file ("Save as"; a name alone goes next to the images; an existing file is replaced only after asking, and one of the images combined never). Each kind (plain, zero, dark, flat) keeps its own options; a line says whether they are IRAF's or which ones are not.
   - Cosmic clean has every parameter of `cosmic_clean`, a PSF file included. The library refuses a gain that is not above 0 and a PSF with even sides.
   - The options are kept in v3's settings keys with v3's numbers for its lists (`avsigclip` is new: 3; the scaling is stored as `weight`). Defaults that differed from IRAF's or the library's are now theirs: zero, dark and flat combine by average instead of median, the flat with `avsigclip` and `mode`, the dark scaled by `auto`, cosmic rays filled by `meanmask`. A settings file written by v3 keeps its own values; the forms show them.
-- **Logging:** `app.main` configures logging once, writing to the log file in the settings folder. `MainWindow` only uses a logger. Settings get a log level (default INFO for the log file), and later per-module levels.
+- **Logging:** `app.main` configures logging once, writing to the log file in the settings folder. `MainWindow` only uses a logger. Settings get a log level (default INFO for the log file; an unknown one counts as INFO, with a warning), and later per-module levels.
+- **Log window** (Tools → Log, issue #54): the log file, following it while it is open, with the newest of the full logs set aside before it. It shows everything, warnings and errors, or errors only, a traceback with its entry, and filters by words. Copy, Save…, Open folder, and Clear, which asks first and empties the files set aside too.
+- **About** (Help → About MYRaf, issue #54): version and release name, authors, licence, links to the homepage, the issues and the licence, and the versions of what MYRaf runs on, to copy into a problem report.
 - **Smoke tests with `pytest-qt`:** start `MainWindow` offscreen, open each form, and run one job on `sample.fits`.
 
 ## Phases (one commit each, on branch `v4-redesign`)
@@ -599,10 +613,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.118**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.119**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.119 | 2026-12-23 | Settings, Observatories, Log and About described as built (issue #54), the last part of phase 7f. The default theme is `flat-dark`, no longer `one_dark_two`; a new theme applies to open windows too. Windows tell each other when a shared setting or the user's observatories change. The store refuses shares that are not finite (an infinite `memory.fraction` made every batch fail), longitudes outside −180..360 and heights that are not numbers; a file broken by hand is kept as `….broken` instead of being replaced. Tools without a form no longer exist, so none is shown disabled. |
 | v0.0.118 | 2026-12-23 | Analyze storage window and disk notice described as built (issue #53). Restore writes the frames to a folder instead of opening them in the session folder, where deleting the session would lose them. New `temp.batches` and `myraf analyze --batches`; `FitsArray.restore` takes `save_to` and `overwrite`; `finished` in `temp.analyze` counts only frames that can still be restored. |
 | v0.0.117 | 2026-12-23 | Import form described as built (issue #52); phase 7f split into three parts (#52–#54). New library method `FitsArray.from_images`; it, `from_video` and `from_cube` take `save_to` and `overwrite`, so frames go straight to the folder. Imported frames no longer go to an "unsaved" group, which v0.0.101 removed. Reading a video's date no longer reads the whole file. |
 | v0.0.116 | 2026-12-23 | The Simbad server can be chosen (issue #50), because CDS's own is offline: new setting `edit.wcs.simbad_server`, `map_to_sky(server=...)`, `myraf map2sky --server` and a list in the WCS form. `SimbadError` says that another server can be chosen; there is no automatic change of server. |

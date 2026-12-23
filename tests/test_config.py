@@ -1,6 +1,7 @@
 """config: the singleton, settings (v3 files and structure) and observatories."""
 
 import json
+import math
 import platform
 from pathlib import Path
 from unittest import mock
@@ -82,6 +83,14 @@ def test_set_errors() -> None:
         config.set("workers", "2.5")
     with pytest.raises(ConfigError, match="temp.auto_clean.*true or false"):
         config.set("temp.auto_clean", "maybe")
+    for value in ("inf", float("nan")):
+        with pytest.raises(ConfigError, match=f"memory.fraction: {value} is not a finite number"):
+            config.set("memory.fraction", value)
+        with pytest.raises(ConfigError, match=f"workers: .*{value}.* is not a whole number"):
+            config.set("workers", value)
+    assert config.get("memory.fraction") == 0.5
+    config.set("operations.combine.combine.blank", "nan")  # pixels without data: here it makes sense
+    assert math.isnan(config.get("operations.combine.combine.blank"))
 
 
 def test_reset() -> None:
@@ -111,6 +120,23 @@ def test_broken_file_falls_back(config_folder: Path, content: str, caplog: pytes
     (config_folder / "settings.json").write_text(content)
     assert config.get("ZMag") == 25
     assert "using the defaults" in caplog.text
+    kept = config_folder / "settings.json.broken"
+    assert not kept.exists()  # reading changes nothing
+    config.set("workers", 1)
+    assert kept.read_text() == content and "it is kept as settings.json.broken" in caplog.text
+    config.set("ZMag", 20)
+    assert kept.read_text() == content and (config.get("workers"), config.get("ZMag")) == (1, 20)
+
+
+def test_broken_observatories_are_not_lost(config_folder: Path) -> None:
+    config.add_observatory("MyHill", 1, 2)
+    path = config_folder / "observatories.json"
+    path.write_text(path.read_text().replace(":", "", 1))  # a slip made by hand
+    config.add_observatory("Other", 3, 4)
+    kept = config_folder / "observatories.json.broken"
+    assert config.own_observatories() == ["Other"] and "MyHill" in kept.read_text()
+    config.add_observatory("Third", 5, 6)
+    assert "MyHill" in kept.read_text() and sorted(config.own_observatories()) == ["Other", "Third"]
 
 
 def test_keys() -> None:
@@ -161,6 +187,17 @@ def test_astropy_sites() -> None:
     config.add_observatory("Mine", 1, 2)
     assert config.observatories()[0] == "Mine"
     assert config.observatory("lapalma").lat.deg == pytest.approx(28.7583, abs=1e-3)
+
+
+@pytest.mark.parametrize(("lat", "lon", "height", "message"), [
+    (91, 0, 0, "latitude 91 is outside"), (float("nan"), 0, 0, "latitude nan is outside"),
+    (0, 30335, 0, "longitude 30335 is outside -180..360"), (0, -181, 0, "longitude -181 is outside"),
+    (0, float("nan"), 0, "longitude nan is outside"), (0, 0, float("inf"), "height inf is not"),
+    (0, 0, float("nan"), "height nan is not")])
+def test_a_place_that_is_none_is_refused(lat: float, lon: float, height: float, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        config.add_observatory("Mine", lat, lon, height)
+    assert config.own_observatories() == []
 
 
 def test_v3_observatories_file(config_folder: Path) -> None:

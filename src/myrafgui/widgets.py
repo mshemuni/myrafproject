@@ -39,6 +39,25 @@ def offer(box: QtWidgets.QComboBox, texts: Sequence[str]) -> None:
     box.blockSignals(False)
 
 
+class NoWheel(QtCore.QObject):
+    """Stop the mouse wheel from changing fields it only passes over: it turns those with the focus.
+
+    For fields whose changes are stored at once.
+    """
+
+    def __init__(self, parent: QtCore.QObject, fields: Sequence[QtWidgets.QWidget]) -> None:
+        super().__init__(parent)
+        for field in fields:
+            field.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)  # the wheel alone gives no focus
+            field.installEventFilter(self)
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:  # noqa: N802 (Qt's name)
+        if event.type() != QtCore.QEvent.Type.Wheel or not isinstance(watched, QtWidgets.QWidget) or watched.hasFocus():
+            return False
+        event.ignore()
+        return True
+
+
 class Toaster(QtWidgets.QFrame):
     """A short message over the bottom right corner of its parent, gone after a few seconds or a click.
 

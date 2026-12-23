@@ -93,19 +93,47 @@ def read_number(text: str, name: str) -> float:
         raise ValueError(f"{name}: {text!r} is not a number" if text else f"give the {name}") from None
 
 
-class BaseForm(QtWidgets.QWidget):
+class ToolWindow(QtWidgets.QWidget):
+    """A tool's window in the MDI area: a form, or one that works on no files (Settings, Observatories, Log)."""
+
+    title: ClassVar[str] = ""
+
+    def __init__(self, window: MainWindow) -> None:
+        super().__init__()
+        self.main = window
+
+    def event(self, event: QtCore.QEvent) -> bool:
+        """Call :meth:`reread` when the window is shown and when MYRaf comes to the front."""
+        if event.type() in (QtCore.QEvent.Type.Show, QtCore.QEvent.Type.WindowActivate):
+            self.reread()
+        return super().event(event)
+
+    def reread(self) -> None:
+        """Show what is stored now, for windows that show a file of the store: a command may have changed it."""
+
+    def ask(self, question: str) -> bool:
+        """Ask the user a yes or no question (tests replace this)."""
+        buttons = QtWidgets.QMessageBox.StandardButton
+        return QtWidgets.QMessageBox.question(self, self.title, question) == buttons.Yes
+
+    def change_setting(self, key: str, value: Any) -> None:
+        """Store a setting that is not only this window's, and tell the others when that changes it."""
+        before = config.get(key)
+        if config.set(key, value) != before:
+            self.main.settings_changed.emit(key)
+
+
+class BaseForm(ToolWindow):
     """A form of the MDI area; see the module's description."""
 
     closed = QtCore.Signal()
 
-    title: ClassVar[str] = ""
     makes_images: ClassVar[bool] = False
     one_file: ClassVar[bool] = False
     has_defaults: ClassVar[bool] = False
 
     def __init__(self, window: MainWindow) -> None:
-        super().__init__()
-        self.main = window
+        super().__init__(window)
         self.ui = Ui_BaseForm()
         self.ui.setupUi(self)
         self.job: Job | None = None
@@ -219,11 +247,6 @@ class BaseForm(QtWidgets.QWidget):
         yes = box.exec() == QtWidgets.QMessageBox.StandardButton.Yes
         return yes, yes and never.isChecked()
 
-    def ask(self, question: str) -> bool:
-        """Ask the user a yes or no question (tests replace this)."""
-        buttons = QtWidgets.QMessageBox.StandardButton
-        return QtWidgets.QMessageBox.question(self, self.title, question) == buttons.Yes
-
     def _may_replace(self, path: Path) -> bool:
         """Ask before replacing the file ``path``, every time."""
         return not path.exists() or self.ask(f"{path.name} exists in {path.parent}. Replace it?")
@@ -235,7 +258,7 @@ class BaseForm(QtWidgets.QWidget):
         yes, never = self.confirm(f"{self.title}: change {count} file(s) themselves?\n"
                                   "To keep them, choose a folder in \"Save to\".")
         if never:
-            config.set("gui.confirm_in_place", False)
+            self.change_setting("gui.confirm_in_place", False)
         self.confirmed = yes
         return yes
 

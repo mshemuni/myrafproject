@@ -48,6 +48,7 @@ class WcsForm(BaseForm):
         self.form.positionsLayout.addWidget(self.positions)
         self.form.server.addItems(simbad_servers())
         self.form.convert.currentIndexChanged.connect(self._show_page)
+        self.main.settings_changed.connect(self._setting_changed)
 
     def _show_page(self, row: int) -> None:
         self.form.pages.setCurrentIndex(row)
@@ -58,9 +59,14 @@ class WcsForm(BaseForm):
         super().load_settings(read)
         self.form.server.setCurrentText((read or config.get)(SIMBAD_SERVER))  # a name not in the list changes nothing
 
+    def _setting_changed(self, key: str) -> None:
+        """Take a server chosen in the Settings window while the form is open."""
+        if key == SIMBAD_SERVER:
+            self.form.server.setCurrentText(config.get(SIMBAD_SERVER))
+
     def save_settings(self) -> None:
         super().save_settings()
-        config.set(SIMBAD_SERVER, self.form.server.currentText())
+        self.change_setting(SIMBAD_SERVER, self.form.server.currentText())
 
     def operation(self, save_to: Path | None) -> Operation:
         self.found = self.form.convert.currentIndex()
