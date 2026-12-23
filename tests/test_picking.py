@@ -68,7 +68,8 @@ def _settle(qtbot: Any, shown: Viewer) -> None:
         widget = shown.canvas.get_widget()
         assert shown.frame is not None
         side = max(shown.frame.data.shape)
-        return bool(shown.canvas.get_scale() == pytest.approx(widget.width() / side, rel=0.01))
+        return bool(shown.canvas.get_scale() == pytest.approx(widget.width() * widget.devicePixelRatioF() / side,
+                                                              rel=0.01))
     qtbot.waitUntil(fitted, timeout=5000)
 
 
@@ -82,8 +83,9 @@ def _picking(qtbot: Any, path: Path, kind: Any = MarkPicker) -> tuple[Viewer, An
 
 def _at(view: Any, x: float, y: float) -> QtCore.QPoint:
     """Where the image position ``(x, y)`` is on the view's widget."""
+    ratio = view.get_widget().devicePixelRatioF()  # ginga counts in the pixels of the screen
     place = view.get_canvas_xy(x, y)
-    return QtCore.QPoint(round(place[0]), round(place[1]))
+    return QtCore.QPoint(round(place[0] / ratio), round(place[1] / ratio))
 
 
 def _click(view: Any, x: float, y: float) -> None:
@@ -178,6 +180,19 @@ def test_add_select_and_remove(qtbot: Any, stars: Path) -> None:
         picker.undo()
     assert picker.points == [] and not picker.undo_action.isEnabled()
     picker.undo()  # nothing left: nothing happens
+
+
+def test_a_click_beside_a_mark_still_means_it(qtbot: Any, stars: Path) -> None:
+    """Up to 10 of Qt's units away, whatever the zoom and the scale of the screen."""
+    shown, picker = _picking(qtbot, stars)
+    picker.add([(30, 20)])
+    for zoom in (1, 3):
+        shown._zoom(zoom)
+        for away, meant in ((8, {0}), (13, set())):
+            place = _at(shown.canvas, 30, 20) + QtCore.QPoint(away, 0)
+            QTest.mouseClick(shown.canvas.get_widget(), LEFT, pos=place)
+            assert picker.selected == meant
+            picker.deselect()
 
 
 def test_escape_clears_the_selection_then_ends(qtbot: Any, stars: Path) -> None:

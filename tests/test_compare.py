@@ -102,9 +102,12 @@ def test_the_values_follow_the_images(qtbot: Any, pair: list[Path]) -> None:
 def test_the_cursor_follows_when_the_view_moves(qtbot: Any, pair: list[Path]) -> None:
     def at_the_mouse(view: Any) -> bool:
         """Whether the lines, and the crosses on the other images, are where the mouse is in ``view``."""
-        x, y = view.get_data_xy(place.x(), place.y())
-        crosses = [(cross.x, cross.y) for cross in shown._crosses.values()]
-        return shown.pointer == (x, y) and crosses == [(x, y)] and shown.ui.imageValue.text().startswith(f"x {x:.1f} ")
+        ratio = view.get_widget().devicePixelRatioF()  # ginga counts in the pixels of the screen
+        x, y = view.get_data_xy(place.x() * ratio, place.y() * ratio)
+        crosses = [(cross.x, cross.y, cross.radius) for cross in shown._crosses.values()]
+        size = pytest.approx(10 * ratio / view.get_scale())  # the same in the window at every zoom
+        return (shown.pointer == (x, y) and crosses == [(x, y, size)]
+                and shown.ui.imageValue.text().startswith(f"x {x:.1f} "))
 
     def move(widget: QtWidgets.QWidget) -> None:
         none = QtCore.Qt.MouseButton.NoButton
@@ -190,7 +193,7 @@ def test_images_of_different_sizes(qtbot: Any, pair: list[Path], tmp_path: Path)
     shown = _compare(qtbot, [pair[0], large])
     assert not shown.ui.difference.isEnabled()
     assert "30 x 20 and 90 x 60" in shown.ui.difference.toolTip()
-    window = shown.second.get_widget().width()
+    window = shown.second.get_widget().width() * shown.second.get_widget().devicePixelRatioF()
     qtbot.waitUntil(lambda: shown.canvas.get_scale() == pytest.approx(window / 90, rel=0.02), timeout=5000)
     assert shown.info(50, 40)["value"] == "B 1" and shown.info(5, 0)["value"] == "A 5  B 1  A − B 4"
     shown._motion(shown.second, None, 50.0, 40.0)

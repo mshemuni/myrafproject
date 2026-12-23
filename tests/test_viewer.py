@@ -47,6 +47,13 @@ def _viewer(qtbot: Any, paths: list[Path]) -> Viewer:
     return shown
 
 
+def _position(view: Any, place: Any) -> tuple[float, float]:
+    """Return the position on the image at ``place`` of its widget; ginga counts in the pixels of the screen."""
+    ratio = view.get_widget().devicePixelRatioF()
+    x, y = view.get_data_xy(place.x() * ratio, place.y() * ratio)
+    return x, y
+
+
 # ----- one image ----------------------------------------------------------------------
 
 
@@ -94,7 +101,7 @@ def test_panner_and_magnifier(qtbot: Any, solved: Path) -> None:
     assert shown.colorbar.get_rgbmap().get_cmap().name == "heat"
     widget = shown.panner.get_widget()
     target = widget.rect().center()
-    x, y = shown.panner.get_data_xy(target.x(), target.y())
+    x, y = _position(shown.panner, target)
     qtbot.mouseClick(widget, QtCore.Qt.MouseButton.LeftButton, pos=target)
     assert shown.canvas.get_pan() == pytest.approx((x, y))
     qtbot.mouseClick(widget, QtCore.Qt.MouseButton.RightButton, pos=QtCore.QPoint(2, 2))
@@ -301,7 +308,7 @@ def test_value_and_wcs_belong_to_the_image_shown(qtbot: Any, tmp_path: Path) -> 
 def test_the_lines_follow_the_pixel_under_the_mouse(qtbot: Any, tmp_path: Path) -> None:
     """Also when the view moves, not the mouse; but not once the mouse has left the image."""
     def line() -> str:
-        x, y = shown.canvas.get_data_xy(place.x(), place.y())
+        x, y = _position(shown.canvas, place)
         return f"x {x:.1f}  y {y:.1f} (0-based)"
 
     def move() -> None:
@@ -488,8 +495,8 @@ def test_right_click_opens_the_menu_but_a_drag_does_not(qtbot: Any, solved: Path
     assert (settings.get("contrast"), settings.get("brightness")) == (0.5, 0.5)
     menus[0][2].trigger()
     x, y, ra, dec = QtWidgets.QApplication.clipboard().text().split()
-    expected = shown.canvas.get_data_xy(centre.x(), centre.y())
-    assert (float(x), float(y)) == pytest.approx(expected[:2], abs=0.01) and ra.count(":") == dec.count(":") == 2
+    expected = _position(shown.canvas, centre)
+    assert (float(x), float(y)) == pytest.approx(expected, abs=0.01) and ra.count(":") == dec.count(":") == 2
     shown.ui.rotate90.click()
     menus[0][1].trigger()
     assert shown.canvas.get_rotation() == 0
@@ -612,8 +619,10 @@ def test_mouse_zooms_pans_and_sets_contrast(qtbot: Any, solved: Path) -> None:
 def test_square_view_fits_until_the_user_zooms(qtbot: Any, solved: Path) -> None:
     shown = _viewer(qtbot, [solved])
     shown.resize(640, 860)
-    qtbot.waitUntil(lambda: shown.canvas.get_scale() < 1, timeout=5000)  # fitted, not 1:1
     widget = shown.canvas.get_widget()
+    side = max(shown.frame.data.shape)
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() == pytest.approx(  # fitted, not 1:1
+        widget.width() * widget.devicePixelRatioF() / side, rel=0.01), timeout=5000)
     assert widget.width() == widget.height() > 0  # square
     fitted = shown.canvas.get_scale()
     shown.resize(640, 700)  # shorter: a smaller square, refitted
@@ -633,6 +642,83 @@ def test_square_view_fits_until_the_user_zooms(qtbot: Any, solved: Path) -> None
 
 
 # ----- the buttons and the values at the normal size ----------------------------------------
+
+
+# ----- the pixels of the screen (these run at 150 % too, see test_scaled_screen.py) -----
+
+
+def _picture(view: Any) -> Any:
+    """Return what the view shows, as grey values: one for each pixel of the screen."""
+    view.redraw_now(whence=0)
+    image = view.get_widget().grab().toImage().convertToFormat(QtGui.QImage.Format.Format_Grayscale8)
+    return np.array(image.constBits()).reshape(image.height(), image.bytesPerLine())[:, :image.width()].astype(int)
+
+
+def _seen_at(view: Any) -> QtCore.QPointF:
+    """Return where the view shows the one white pixel of its image, as the mouse would point at it."""
+    rows, columns = np.nonzero(_picture(view) > 250)
+    ratio = view.get_widget().devicePixelRatioF()
+    return QtCore.QPointF((columns.min() + columns.max() + 1) / 2 / ratio, (rows.min() + rows.max() + 1) / 2 / ratio)
+
+
+def _send(widget: QtWidgets.QWidget, kind: Any, place: QtCore.QPointF, button: Any = None) -> None:
+    """Send a mouse event to ``place``, which may be between two whole numbers, as on a scaled screen."""
+    button = button or QtCore.Qt.MouseButton.NoButton
+    QtWidgets.QApplication.sendEvent(widget, QtGui.QMouseEvent(
+        kind, place, QtCore.QPointF(widget.mapToGlobal(place)), button, button, QtCore.Qt.KeyboardModifier.NoModifier))
+
+
+def test_one_to_one_gives_each_pixel_of_the_image_one_of_the_screen(qtbot: Any, tmp_path: Path) -> None:
+    path = tmp_path / "board.fits"
+    rows, columns = np.indices((900, 900))
+    fits.PrimaryHDU(((rows + columns) % 2 * 1000).astype(np.float32)).writeto(path)  # no two neighbours are the same
+    shown = _viewer(qtbot, [path])
+    shown.limit_buttons["minmax"].click()
+    shown.ui.oneToOne.click()
+    widget = shown.canvas.get_widget()
+    picture = _picture(shown.canvas)
+    assert min(picture.shape) >= int(widget.width() * widget.devicePixelRatioF()) > 100
+    assert np.all(np.abs(np.diff(picture, axis=0)) > 200) and np.all(np.abs(np.diff(picture, axis=1)) > 200)
+    assert shown.ui.viewValue.text().startswith("Zoom 1 ")
+
+
+def test_the_mouse_is_on_the_pixel_seen_there(qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every place of the mouse, checked against a picture of the window and not against ginga's own numbers."""
+    path, types, left = tmp_path / "one.fits", QtCore.QEvent.Type, QtCore.Qt.MouseButton.LeftButton
+    data = np.zeros((60, 60), dtype=np.float32)
+    data[17, 41] = 1000
+    fits.PrimaryHDU(data).writeto(path)
+    shown = _viewer(qtbot, [path])
+    shown.resize(640, 860)
+    shown.limit_buttons["minmax"].click()
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() > 6 and shown.panner.get_scale() > 1, timeout=5000)  # fitted
+    view, widget = shown.canvas, shown.canvas.get_widget()
+    there = pytest.approx((41, 17), abs=2 / view.get_scale())  # ginga draws a pixel up to 2 of the screen off
+    place = _seen_at(view)
+    _send(widget, types.MouseMove, place)
+    assert shown.pointer == there and shown.ui.valueValue.text() == "1000"
+    menus: list[Any] = []
+    monkeypatch.setattr(shown, "show_menu", lambda menu, position: menus.append(menu.actions()))
+    for kind in (types.MouseButtonPress, types.MouseButtonRelease):
+        _send(widget, kind, place, QtCore.Qt.MouseButton.RightButton)
+    qtbot.waitUntil(lambda: len(menus) == 1, timeout=5000)
+    menus[0][2].trigger()  # Copy position
+    assert tuple(float(number) for number in QtWidgets.QApplication.clipboard().text().split()) == there
+    QtWidgets.QApplication.sendEvent(widget, QtGui.QWheelEvent(  # zooms at the mouse: the pixel stays there
+        place, QtCore.QPointF(widget.mapToGlobal(place)), QtCore.QPoint(), QtCore.QPoint(0, 120),
+        QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.Qt.ScrollPhase.NoScrollPhase, False))
+    assert not shown.auto_fit and (_seen_at(view) - place).manhattanLength() < 4
+    small = _seen_at(shown.panner)
+    _send(shown.panner.get_widget(), types.MouseButtonPress, small, left)
+    assert view.get_pan()[:2] == pytest.approx((41, 17), abs=2 / shown.panner.get_scale())
+    picker = MarkPicker("Test", shown)
+    picker.start(shown)
+    qtbot.wait(100)  # the bar over the image has moved it
+    place = _seen_at(view)
+    for kind in (types.MouseButtonPress, types.MouseButtonRelease, types.MouseButtonDblClick, types.MouseButtonRelease):
+        _send(widget, kind, place, left)
+    assert len(picker.points) == 1 and picker.points[0] == there
 
 
 @pytest.fixture
@@ -676,7 +762,7 @@ def test_every_button_can_be_read_at_the_normal_size(wide_font: None, window: Ma
     assert cut == {"frame": [], "zoom": [], "scale": [], "color": []}
     ((_, _, width, height),) = places  # the image does not move when another group is chosen
     assert width == height
-    fitted = width / 30  # the frames are 30 pixels wide
+    fitted = width * shown.devicePixelRatioF() / 30  # the frames are 30 pixels wide
     qtbot.waitUntil(lambda: shown.canvas.get_scale() == pytest.approx(fitted, rel=0.01), timeout=5000)
     MarkPicker("Photometry", shown).start(shown)  # the region group is there while picking
     cut, places = _go_through_groups(shown)
