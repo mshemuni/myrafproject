@@ -150,16 +150,60 @@ def test_colours_scales_limits_and_view(qtbot: Any, frames: list[Path]) -> None:
     assert shown.levels() == (0.0, 599.0) and not shown.limit_buttons["zscale"].isChecked()
     for name in viewer.LIMITS:
         shown.set_limits(name)
-    shown.ui.rotate90.click()
-    assert shown.canvas.get_rotation() == 90
-    shown.ui.flipX.click()
-    shown.ui.flipY.click()
-    assert shown.canvas.get_transforms()[:2] == (True, True)
     shown.ui.oneToOne.click()
     assert shown.canvas.get_scale() == pytest.approx(1.0)
-    shown.ui.reset.click()
-    assert shown.canvas.get_rotation() == 0 and shown.canvas.get_transforms() == (False, False, False)
     shown.ui.fit.click()
+
+
+def test_turning_and_flipping_can_be_seen(qtbot: Any, frames: list[Path]) -> None:
+    shown = _viewer(qtbot, frames[:1])
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() == pytest.approx(shown.canvas.get_window_size()[0] / 30, rel=0.01),
+                    timeout=5000)
+
+    def line() -> str:
+        qtbot.wait(60)  # it is written when the image is drawn
+        return shown.ui.viewValue.text().split("  ", 1)[1]
+
+    left, top = (np.array(shown.canvas.get_canvas_xy(x, y)) - shown.canvas.get_canvas_xy(15, 10)
+                 for x, y in ((5, 10), (15, 15)))
+    assert left[0] < 0 and top[1] < 0  # from the middle, in the window: y goes down there
+    shown.ui.rotate90.click()  # clockwise, as its arrow says: what was at the left is at the top
+    x, y = np.array(shown.canvas.get_canvas_xy(5, 10)) - shown.canvas.get_canvas_xy(15, 10)
+    assert y < 0 and abs(x) < 1e-6 and line() == "Angle -90°"
+    for text in ("Angle 180°", "Angle 90°", "Angle 0°"):
+        shown.ui.rotate90.click()
+        assert line() == text
+    for button, flips in ((shown.ui.flipX, "x"), (shown.ui.flipY, "xy"), (shown.ui.flipX, "y")):
+        button.click()
+        assert line() == f"Angle 0°  flip {flips}"
+        assert shown.canvas.get_transforms() == ("x" in flips, "y" in flips, False)
+    assert shown.ui.flipY.isChecked() and not shown.ui.flipX.isChecked()
+    shown.ui.rotate90.click()
+    shown.ui.reset.click()
+    assert line() == "Angle 0°" and shown.canvas.get_transforms() == (False, False, False)
+    assert not shown.ui.flipY.isChecked()
+
+
+def test_a_turned_image_is_fitted_again(qtbot: Any, frames: list[Path]) -> None:
+    """The panner always shows the whole image; the view does until the user zooms."""
+    shown = _viewer(qtbot, frames[:1])
+    qtbot.waitUntil(lambda: shown.panner.get_scale() > 1, timeout=5000)
+
+    def beyond(view: Any) -> float:
+        """How far the image's corners are outside of the window, in its pixels: 0 or less when all is seen."""
+        corners = np.array([view.get_canvas_xy(x, y) for x in (-0.5, 29.5) for y in (-0.5, 19.5)])
+        return float(max(-corners.min(), corners.max() - view.get_window_size()[0]))
+
+    for turn in (*[lambda: _turn(shown.canvas, 120, QtCore.Qt.KeyboardModifier.ShiftModifier)] * 9,
+                 shown.ui.rotate90.click, shown.ui.reset.click):
+        turn()
+        for view in (shown.canvas, shown.panner):
+            assert beyond(view) == pytest.approx(0, abs=1.5)  # neither cut nor smaller than need be
+    shown.ui.zoomIn.click()
+    zoom = shown.canvas.get_scale()
+    shown.rotate(45)
+    assert shown.canvas.get_scale() == zoom and beyond(shown.canvas) > 10
+    assert beyond(shown.panner) == pytest.approx(0, abs=1.5)
 
 
 def _colour(view: Any, x: float, y: float) -> int:
@@ -813,11 +857,12 @@ def _turn(view: Any, units: int, keys: Any = QtCore.Qt.KeyboardModifier.NoModifi
 def test_the_wheel_with_shift_rotates(qtbot: Any, frames: list[Path], sideways: bool) -> None:
     """The key is the one of the wheel's event: the image need not have been clicked before."""
     shown = _viewer(qtbot, frames[:1])
+    qtbot.waitUntil(lambda: shown.panner.get_scale() > 1, timeout=5000)
     scale = shown.canvas.get_scale()
     for units, angle in ((120, 5), (120, 10), (-120, 5), (-240, 355), (120, 0), (30, 0), (90, 5), (-120, 0)):
         _turn(shown.canvas, units, QtCore.Qt.KeyboardModifier.ShiftModifier, sideways=sideways)
         assert shown.canvas.get_rotation() == angle
-    assert shown.canvas.get_scale() == pytest.approx(scale)
+    assert shown.canvas.get_scale() == pytest.approx(scale)  # fitted as before
 
 
 @pytest.mark.parametrize("keys", [QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.KeyboardModifier.ControlModifier])
@@ -1070,11 +1115,13 @@ def test_every_value_can_be_read_at_the_normal_size(wide_font: None, window: Mai
     (sub,) = window.ui.mdi.subWindowList()
     assert sub.size() == QtCore.QSize(640, 860)
     shown.ui.last.click()
-    shown.canvas.rotate(355)
+    shown.rotate(-175)
+    shown.ui.flipX.click()
+    shown.ui.flipY.click()
 
     def zoomed() -> bool:
         shown.canvas.scale_to(0.0536, 0.0536)  # once more, if the new window was fitted since
-        return shown.ui.viewValue.text() == "Zoom 0.0536  Angle 355°"
+        return shown.ui.viewValue.text() == "Zoom 0.0536  Angle -175°  flip xy"
 
     qtbot.waitUntil(zoomed, timeout=5000)
     shown._motion(None, None, 3.0, 4.0)
