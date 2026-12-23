@@ -25,7 +25,7 @@ from PySide6 import QtCore, QtWidgets
 
 from myrafgui import style
 from myrafgui.canvas import CanvasView, format_number
-from myrafgui.viewer import LIMITS, Frame, Viewer, ginga_image, pixel_value
+from myrafgui.viewer import Frame, Viewer, ginga_image, pixel_value
 from myraflib.fits import Fits
 
 logger = logging.getLogger(__name__)
@@ -108,9 +108,10 @@ class CompareViewer(Viewer):
             self.second.set_image(ginga_image(self.second_frame.data))
         if self.auto_fit:
             self._fit()
-        if not self._levels_set and not self.ui.perFrame.isChecked():
+        if not self._levels_set:
             self._auto_levels()
         self._follow_limits()
+        self._update_bar()
         self._describe()
         same = self._sizes()
         self.ui.difference.setEnabled(same == "")
@@ -163,8 +164,9 @@ class CompareViewer(Viewer):
         if on and self.frame is not None and self.second_frame is not None:
             first, second = (Fits.from_data_header(frame.data) for frame in (self.frame, self.second_frame))
             self.difference_data = (first - second).data()
-            self.difference.set_image(ginga_image(self.difference_data))
-            self.difference.auto_levels()
+            with self.difference.suppress_redraw:
+                self.difference.set_image(ginga_image(self.difference_data))
+                self._take_limits(self.difference)
         column = self.captions[2].parentWidget()
         if column is not None:
             column.setVisible(on)
@@ -172,31 +174,31 @@ class CompareViewer(Viewer):
     # ----- limits and view ----------------------------------------------------
 
     def _follow_limits(self, setting: Any = None, value: Any = None) -> None:
-        """Give B the limits of A, or its own with "per image"."""
+        """Give B the limits of A, and its colours in the scale histeq; or its own with "per image"."""
+        own = self.ui.perFrame.isChecked()
+        self.second.equalised_by = (self.second,) if own else (self.canvas, self.second)
         if self.second_frame is None:
             return
-        if self.ui.perFrame.isChecked():
-            self.second.auto_levels()
+        if own:
+            self._take_limits(self.second)
         else:
             self.second.cut_levels(*self.levels())
+        self.second.redraw(whence=1)
 
     def _auto_levels(self) -> None:
         """Take the limits from A, or from B when A cannot be read."""
         super()._auto_levels()
         if not self._levels_set and self.second_frame is not None:
-            self.second.auto_levels()
+            self._take_limits(self.second)
             self.canvas.cut_levels(*self.second.get_cut_levels())  # the colour bar shows A's
             self._levels_set = True
 
     def set_limits(self, name: str) -> None:
         """Set the display limits by ``name`` (zscale, minmax, ...) on every image shown."""
-        method, params = LIMITS[name]
-        for view in (self.second, self.difference):
-            view.set_autocut_params(method, **params)
         super().set_limits(name)
         self._follow_limits()
         if self.difference_data is not None:
-            self.difference.auto_levels()
+            self._take_limits(self.difference)
 
     def _per_frame(self, on: bool) -> None:
         super()._per_frame(on)

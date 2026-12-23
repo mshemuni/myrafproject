@@ -161,6 +161,159 @@ def test_colours_scales_limits_and_view(qtbot: Any, frames: list[Path]) -> None:
     shown.ui.fit.click()
 
 
+def _colour(view: Any, x: float, y: float) -> int:
+    """How bright the window is at the position ``(x, y)`` of the image, 0 to 255."""
+    view.redraw_now(whence=0)
+    place = view.get_canvas_xy(x, y)
+    return int(view.get_widget().grab().toImage().pixelColor(round(place[0]), round(place[1])).red())
+
+
+def _drawn(view: Any, again: bool = True) -> tuple[int, int]:
+    """How many columns and rows of the window's pixels show something else than the background."""
+    if again:
+        view.redraw_now(whence=0)
+    picture = view.get_widget().grab().toImage().convertToFormat(QtGui.QImage.Format.Format_Grayscale8)
+    grey = np.frombuffer(picture.constBits(), np.uint8).reshape(picture.height(), picture.bytesPerLine())
+    other = np.abs(grey[:, :picture.width()].astype(int) - 26) > 2
+    return int(other.any(axis=0).sum()), int(other.any(axis=1).sum())
+
+
+def test_a_number_is_under_the_colour_of_its_value(qtbot: Any, tmp_path: Path) -> None:
+    """In every scale and at several widths, the colour over a number is that of a pixel with this value."""
+    values = 100 + 12170 * np.linspace(0, 1, 90000) ** 3
+    path = tmp_path / "curve.fits"
+    fits.PrimaryHDU(values.reshape(300, 300)).writeto(path)
+    shown = _viewer(qtbot, [path])
+    shown.set_limits("minmax")
+    widget = shown.colorbar.get_widget()
+    for width in (420, 641):
+        widget.setFixedWidth(width)
+        qtbot.waitUntil(lambda width=width: widget.width() == width, timeout=5000)
+        for scale in shown.scale_buttons:
+            shown.set_scale(scale)
+            shown.colorbar.redraw_now(whence=0)
+            picture, numbers = widget.grab().toImage(), shown.bar.numbers(shown.colorbar)
+            assert len(numbers) > 4 and not any("e" in text for _, text in numbers)  # 12270, not 1.227e+04
+            for place, text in numbers[::2]:
+                row, column = divmod(int(np.abs(values - float(text)).argmin()), 300)
+                shown.canvas.scale_to(9, 9)
+                shown.canvas.set_pan(column, row)
+                assert _colour(shown.canvas, column, row) == pytest.approx(
+                    picture.pixelColor(int(place), 5).red(), abs=2), (width, scale, text)
+
+
+def test_a_value_has_one_colour_in_every_view(qtbot: Any, tmp_path: Path) -> None:
+    """Also in the scale histeq, which ginga makes from the part of the image in view."""
+    data = np.random.default_rng(1).normal(100, 5, (100, 100))
+    data[40:60, 40:60] += np.linspace(0, 900, 400).reshape(20, 20)
+    path = tmp_path / "sky.fits"
+    fits.PrimaryHDU(data).writeto(path)
+    shown = _viewer(qtbot, [path])
+    shown.set_limits("minmax")
+    for scale in ("histeq", "log"):
+        shown.set_scale(scale)
+        colours = []
+        for zoom, centre in ((4.0, (40, 40)), (20.0, (30, 30)), (20.0, (29, 31))):
+            shown.canvas.scale_to(zoom, zoom)
+            shown.canvas.set_pan(*centre)
+            shown._magnify(30, 30)
+            colours += [_colour(view, 30, 30) for view in (shown.canvas, shown.magnifier)]
+        assert len(set(colours)) == 1 and 0 < colours[0] < 255
+
+
+def test_the_bars_numbers(qtbot: Any, tmp_path: Path) -> None:
+    def texts() -> list[str]:
+        return [text for _, text in shown.bar.numbers(shown.colorbar)]
+
+    paths = [tmp_path / name for name in ("same.fits", "close.fits", "broken.fits")]
+    fits.PrimaryHDU(np.full((20, 30), 1000.0)).writeto(paths[0])
+    fits.PrimaryHDU(np.linspace(30000.01, 30000.02, 600).reshape(20, 30)).writeto(paths[1])
+    paths[2].write_bytes(b"no image")
+    shown = _viewer(qtbot, paths)
+    assert shown.levels() == (1000.0, 1000.0) and texts() == ["1000"]  # not the same number over and over
+    shown.ui.perFrame.click()
+    shown.step(1)
+    assert len(texts()) > 2 and len(set(texts())) == len(texts())  # as many digits as it takes
+    shown.colorbar.redraw_now(whence=0)
+    shown.step(1)
+    assert texts() == []  # nothing is shown: no numbers
+    shown.step(-1)
+    assert len(texts()) > 2
+
+
+@pytest.mark.parametrize("shape", [(1, 40), (40, 1), (1, 1), (1, 3000), (3000, 1), (3, 4000)])
+def test_thin_images_are_drawn(qtbot: Any, tmp_path: Path, shape: tuple[int, int]) -> None:
+    data = np.linspace(500, 600, shape[0] * shape[1]).reshape(shape)
+    path = tmp_path / "thin.fits"
+    fits.PrimaryHDU(data).writeto(path)
+    shown = _viewer(qtbot, [path])
+    side = max(shape)
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() == pytest.approx(shown.canvas.get_window_size()[0] / side,
+                                                                      rel=0.01), timeout=5000)
+    for limits in viewer.LIMITS:
+        shown.set_limits(limits)
+        low, high = shown.levels()
+        assert data.min() <= low <= high <= data.max() and (low < high or shape == (1, 1))
+    shown.canvas.cut_levels(0, 550)  # white from the middle on, and no pixel as dark as the background
+    for view in (shown.canvas, shown.panner):
+        window, zoom = view.get_window_size()[0], view.get_scale()
+        columns, rows = _drawn(view)
+        assert columns == pytest.approx(max(1, zoom * shape[1]), abs=2) or view is shown.panner  # with its green box
+        assert rows == pytest.approx(max(1, zoom * shape[0]), abs=2) or view is shown.panner
+        assert zoom == pytest.approx(window / side, rel=0.01)
+    shown.canvas.scale_to(8, 8)
+    shown.canvas.set_pan(0, 0)
+    assert _colour(shown.canvas, 0, 0) == pytest.approx(232, abs=2) or shape == (1, 1)
+    shown.canvas.rotate(90)
+    assert _colour(shown.canvas, 0, 0) == pytest.approx(232, abs=2) or shape == (1, 1)
+
+
+@pytest.mark.parametrize("shape", [(20, 30), (1, 3000)])
+def test_the_image_stays_when_its_colours_change(qtbot: Any, tmp_path: Path, shape: tuple[int, int]) -> None:
+    """ginga draws a change of colours, scale or limits with what it kept of the image."""
+    path = tmp_path / "image.fits"
+    fits.PrimaryHDU(np.linspace(500, 600, shape[0] * shape[1]).reshape(shape)).writeto(path)
+    shown = _viewer(qtbot, [path])
+    qtbot.waitUntil(lambda: _drawn(shown.canvas, again=False)[0] > 100, timeout=5000)
+    settings = shown.canvas.get_settings()
+    for change in (lambda: shown.set_color_map("cool"), lambda: shown.set_scale("sqrt"),
+                   lambda: shown.set_limits("95%"), lambda: settings.set(contrast=0.6)):
+        change()
+        qtbot.wait(60)  # longer than ginga waits before it draws
+        assert _drawn(shown.canvas, again=False)[0] > 100
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")  # ginga's, about pixels without a value
+def test_infinite_pixels_do_not_count_for_the_limits(qtbot: Any, tmp_path: Path) -> None:
+    data = np.linspace(100, 200, 600).reshape(20, 30)
+    data[5, 5], data[6, 6], data[7, 7] = np.inf, -np.inf, np.nan
+    path = tmp_path / "infinite.fits"
+    fits.PrimaryHDU(data).writeto(path)
+    shown = _viewer(qtbot, [path])
+    shown.set_limits("minmax")
+    assert shown.levels() == (100.0, 200.0)
+    shown.set_scale("histeq")
+    assert 0 < _colour(shown.canvas, 15, 10) < 255
+    fits.PrimaryHDU(np.full((20, 30), np.nan)).writeto(path, overwrite=True)
+    shown.reload([path])
+    assert shown.levels() == (0.0, 0.0)
+
+
+def test_a_colour_map_without_a_button(qtbot: Any, solved: Path) -> None:
+    shown = _viewer(qtbot, [solved])
+
+    def pressed() -> list[str]:
+        return [name for name, button in shown.color_buttons.items() if button.isChecked()]
+
+    shown.color_buttons["rainbow"].click()
+    assert pressed() == ["rainbow"]
+    shown.set_color_map("jet")  # chosen in the list
+    assert pressed() == [] and shown.ui.colorMap.currentText() == "jet"
+    shown.color_buttons["heat"].click()
+    shown.color_buttons["grey"].click()
+    assert pressed() == ["grey"] and shown.ui.colorMap.currentText() == "gray"
+
+
 def test_shift_wheel_rotates(qtbot: Any, frames: list[Path]) -> None:
     shown = _viewer(qtbot, frames[:1])
 
