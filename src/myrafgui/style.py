@@ -5,7 +5,8 @@ Widgets opt in to a few looks through dynamic properties:
 - ``linked`` = ``first``, ``middle``, ``last`` or ``only``: buttons joined in a row
   (see :func:`link`);
 - ``role`` = ``switcher``: the full-width group tabs; ``dim``: a quiet label;
-  ``value``: a monospace value; ``banner``: a bar saying that a mode is on.
+  ``value``: a monospace value; ``banner``: a bar saying that a mode is on;
+  ``error``: a message (toaster) about an error.
 """
 
 from __future__ import annotations
@@ -51,6 +52,9 @@ QWidget {{ font-size: 10pt; }}
 QMainWindow, QDialog, QDockWidget, QMdiSubWindow {{ background: {window}; }}
 QMdiArea {{ background: {view}; }}
 QToolTip {{ background: {button}; color: {text}; border: 1px solid {border}; border-radius: 6px; padding: 4px; }}
+
+QFrame#toaster {{ background: {button}; border: 1px solid {border}; border-radius: 6px; }}
+QFrame#toaster[role="error"] {{ background: #aa3333; }}
 
 QPushButton, QToolButton {{
     background: {button}; color: {text}; border: none; border-radius: 6px;
@@ -216,7 +220,8 @@ def palette(name: str) -> QtGui.QPalette:
                           (role.ButtonText, colours.text), (role.ToolTipBase, colours.button),
                           (role.ToolTipText, colours.text), (role.PlaceholderText, colours.dim),
                           (role.Highlight, colours.accent), (role.HighlightedText, colours.accent_text),
-                          (role.Mid, colours.border), (role.Dark, colours.border)]:
+                          (role.Mid, colours.border), (role.Dark, colours.border),
+                          (role.Link, colours.accent)]:
         result.setColor(which, QtGui.QColor(colour))
     result.setColor(QtGui.QPalette.ColorGroup.Disabled, role.Text, QtGui.QColor(colours.dim))
     result.setColor(QtGui.QPalette.ColorGroup.Disabled, role.ButtonText, QtGui.QColor(colours.dim))
@@ -256,5 +261,5 @@ def link(buttons: Sequence[QtWidgets.QAbstractButton], spacing_layout: QtWidgets
 
 
 def set_role(widget: QtWidgets.QWidget, role: str) -> None:
-    """Give ``widget`` one of the style sheet's roles: ``switcher``, ``dim`` or ``value``."""
+    """Give ``widget`` one of the style sheet's roles (see the module's description)."""
     widget.setProperty("role", role)

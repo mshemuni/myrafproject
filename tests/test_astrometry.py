@@ -6,15 +6,17 @@ from unittest import mock
 
 import numpy as np
 import pytest
+import requests
 from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.table import QTable, Table
 from astropy.wcs import WCS
+from pyvo.dal.exceptions import DALQueryError, DALServiceError
 
 from myraflib import _astrometry as A
 from myraflib import temp
-from myraflib.errors import ApiKeyError, CoordinateError, NotSolvedError, ShapeMismatchError, SolveError
+from myraflib.errors import ApiKeyError, CoordinateError, NotSolvedError, ShapeMismatchError, SimbadError, SolveError
 from myraflib.fits import Fits
 
 
@@ -58,6 +60,8 @@ def plain() -> Fits:
         ({"ra": "85.25", "dec": "-2.45"}, 85.25, -2.45),
         ({"skys": "05:41:00 -02:27:00"}, 85.25, -2.45),
         ({"skys": "85.25, -2.45"}, 85.25, -2.45),
+        ({"skys": "05:41:00, -02:27:00"}, 85.25, -2.45),
+        ({"skys": "05 41 00 -02 27 00"}, 85.25, -2.45),
         ({"skys": SkyCoord(85.25, -2.45, unit="deg")}, 85.25, -2.45),
         ({"skys": SkyCoord(85.25 * u.deg, -2.45 * u.deg, frame="fk5")}, None, None),
     ],
@@ -130,7 +134,7 @@ def test_skys_to_pixels_with_strings(sample: Fits) -> None:
 
 
 def test_not_solved(plain: Fits) -> None:
-    with pytest.raises(NotSolvedError):
+    with pytest.raises(NotSolvedError, match=plain.label):  # which image of a batch
         plain.pixels_to_skys(1, 1)
     with pytest.raises(NotSolvedError):
         plain.skys_to_pixels(ra=1, dec=1)
@@ -166,6 +170,18 @@ def test_map_to_sky_keeps_objects_inside(sample: Fits) -> None:
 def test_map_to_sky_nothing_found(sample: Fits) -> None:
     with mock.patch("astroquery.simbad.Simbad.query_tap", return_value=Table(names=("main_id", "ra", "dec"))):
         assert len(sample.map_to_sky()) == 0
+
+
+@pytest.mark.parametrize(("error", "message"), [
+    (requests.ConnectionError("Max retries exceeded"), r"Simbad \(simbad.*\) does not answer"),
+    (DALServiceError("Unable to access the capabilities endpoint at:\n- https..."), "does not answer"),
+    (DALQueryError("bad polygon"), "refused the query: bad polygon"),
+])
+def test_map_to_sky_failures(sample: Fits, error: Exception, message: str) -> None:
+    with mock.patch("astroquery.simbad.Simbad.query_tap", side_effect=error), \
+            pytest.raises(SimbadError, match=message) as raised:
+        sample.map_to_sky()
+    assert "\n" not in str(raised.value)
 
 
 # ----- plate solving ----------------------------------------------------------------

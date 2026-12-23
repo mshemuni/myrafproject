@@ -349,8 +349,8 @@ class ResultWindow(QtWidgets.QWidget):
         self.main.files_changed.connect(self._images_changed)
 
     def _row_names(self) -> list[str]:
-        """Return what each mark is called: the row's ``id`` or ``label`` (nothing if empty), else its number."""
-        for name in ("id", "label"):
+        """Return what each mark is called: the row's ``name``, ``id`` or ``label`` (may be empty), else its number."""
+        for name in ("name", "id", "label"):
             if name in self.model.names:
                 column = self.model.names.index(name)
                 values, missing = self.model.values[column].tolist(), self.model.missing[column].tolist()

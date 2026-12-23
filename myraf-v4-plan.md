@@ -368,9 +368,17 @@ src/myrafgui/
   - The table says when one of its images was changed since.
   - "Use in Photometry" (issue #45) puts the rows shown in the Photometry form's list, in the order shown: those of the image in the viewer used last, else of the first image in the table, as a position belongs to one image. A star measured in several apertures goes in once, and is drawn as one mark.
   - Photometry's tables name the image in `file`; the others in `image`.
-- **Astrometry form:** calls `solve_field`, with the astrometry.net API key field from the settings.
+- **Astrometry form** (issue #46): calls `solve_field`, in place or into a "Save to" folder.
+  - The astrometry.net API key is the one in the settings, or typed in the form (hidden; "Show" shows it), with a link to get a free one. As in v3 it is stored only with "Remember the key" (`edit.wcs.save`); a key set with `myraf config set api_key` counts as remembered. Without the tick, Run also removes a stored key.
+  - "Wait at most" (`edit.wcs.timeout`, seconds for each image) and "Send the image, not its stars" (`edit.wcs.upload_image`).
+  - The form says what is sent to nova.astrometry.net and that others may see it there: astrometry.net's default is public.
+  - An error names the image. The batch stops there; images already solved stay solved.
 - **Import form:** `from_image` (pictures), `from_video` and `from_cube`; the frames go to the "unsaved" group until saved.
-- **WCS form:** `skys_to_pixels` accepts typed RA/Dec in degrees or sexagesimal.
+- **WCS form** (issue #46): one list chooses what to find, for every image chosen; the table opens in a result window.
+  - RA and Dec of pixels (`pixels_to_skys`), from the same positions list as Statistics and Photometry.
+  - Pixels of RA and Dec (`skys_to_pixels`), typed or pasted one position per line, in degrees or sexagesimal (`05:41:00 -02:27:00`, `05 41 00 -02 27 00`, `5h41m00s -2d27m00s`), one way for all lines. The positions are marked on the images.
+  - Objects in the images (`map_to_sky`, Simbad), marked with their names; "Use in Photometry" can measure them.
+  - An image without a WCS is named in the error. When Simbad does not answer, `map_to_sky` raises `SimbadError`, which names the server asked (astroquery's setting `astroquery.simbad.conf.server`).
 - **Image view controls:** these change only the view, never the data (the Rotate tool changes pixels). The cursor readout always shows the true 0-based pixel position and value.
   - Mouse wheel: zoom, centred on the cursor.
   - Left drag (not starting on a selected mark), or drag with the wheel pressed (Qt's `MiddleButton`): pan. No modifier, so a forgotten key never picks by accident.
@@ -581,10 +589,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.114**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.115**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.115 | 2026-12-23 | WCS and Astrometry forms described as built (issue #46). The API key is stored only when asked to, as in v3; new settings `edit.wcs.timeout` and `edit.wcs.upload_image`. Sky positions may also be written with spaces (`05 41 00 -02 27 00`) or a comma between RA and Dec. Errors about a missing WCS or a failed solve name the image; new error `SimbadError`. |
 | v0.0.114 | 2026-12-23 | Photometry form described as built (issue #45): three pages, tracking with the image the stars were marked on as the reference, IRAF's defaults under v3's setting keys. "Use in Photometry" takes the rows of one image. |
 | v0.0.113 | 2026-12-23 | Detection form and marks of result tables on the images described (issue #44); phase 7e split into three parts (#44–#46). New library methods `background_level` (level and RMS as a table) and `background_map` (written to a folder), shared by the form and `myraf background`; background maps no longer go to an "unsaved" group, which v0.0.101 removed. A batch may have images without sources, and mix images with and without a WCS (`sky_centroid` is then missing for those without). |
 | v0.0.112 | 2026-12-23 | Calibration forms described (issue #39), the last part of phase 7d: CCDProc, Combine and Cosmic clean. Corrections check every image before changing any and refuse a master that is one of the images in place; default options in the settings are now IRAF's and the library's, v3 files keep their own. |

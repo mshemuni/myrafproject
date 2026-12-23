@@ -25,7 +25,7 @@ from photutils.background import Background2D
 from myraflib import (
     _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _plotting, _storage, _timing,
 )
-from myraflib.errors import FileFormatError, HeaderKeyError
+from myraflib.errors import FileFormatError, HeaderKeyError, SolveError
 from myraflib.utils import POSITION_COLUMNS, Fixer
 
 logger = logging.getLogger(__name__)
@@ -763,7 +763,10 @@ class Fits:
         from myraflib.config import config
 
         key = api_key or config.get("api_key")
-        result, uploaded = _astrometry.solve_field(self._loaded(), key, timeout, force_image_upload)
+        try:
+            result, uploaded = _astrometry.solve_field(self._loaded(), key, timeout, force_image_upload)
+        except SolveError as exc:
+            raise SolveError(f"{self._label}: {exc}") from exc
         logger.info("%s solved from the uploaded %s", self._label, uploaded)
         return self._derived(result, "solve_field", {"timeout": timeout, "force_image_upload": force_image_upload})
 

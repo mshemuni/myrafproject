@@ -102,7 +102,7 @@ no_implicit_optional = true
 
 [[tool.mypy.overrides]]
 # These ship no type information.
-module = ["astropy.*", "ccdproc.*", "photutils.*", "skimage.*","astroquery.*", "cv2.*", "ginga.*", "qt_themes.*", "argcomplete.*", "mpl_point_clicker.*", "tqdm.*", "psutil.*"]
+module = ["astropy.*", "ccdproc.*", "photutils.*", "skimage.*","astroquery.*", "pyvo.*", "cv2.*", "ginga.*", "qt_themes.*", "argcomplete.*", "mpl_point_clicker.*", "tqdm.*", "psutil.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

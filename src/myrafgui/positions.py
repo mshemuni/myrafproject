@@ -1,6 +1,6 @@
 """The list of positions a form works on: picked on the image, typed, pasted, detected or read from a file.
 
-:class:`PositionsBox` goes into a form (Statistics, Photometry; later WCS). It
+:class:`PositionsBox` goes into a form (Statistics, Photometry, WCS). It
 owns a :class:`myrafgui.picking.MarkPicker`, so the list and the marks on the
 image always show the same thing: a change or a selection in one shows in the
 other.

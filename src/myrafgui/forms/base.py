@@ -44,6 +44,7 @@ from myraflib.fitsarray import FitsArray
 
 if TYPE_CHECKING:
     from myrafgui.main_window import MainWindow
+    from myrafgui.results import ResultWindow
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +155,15 @@ class BaseForm(QtWidgets.QWidget):
         elif isinstance(result, FitsArray):
             did = "changed" if self.save_to is None else f"wrote to {self.save_to.name}:"
             self.main.show_message(f"{self.title}: {did} {len(result)} file(s)")
+
+    def show_marked(self, table: Any) -> ResultWindow:
+        """Show ``table`` with its positions marked on the images; open a viewer if none has one of the files."""
+        window = self.main.show_table(table, f"{self.title} · {self.subject}")
+        window.show_marks()
+        if not any(self.main.viewer_of(path) for path in self.paths):
+            self.main.display(self.paths, self.subject)
+            self.main.activate(window)
+        return window
 
     # ----- settings -----------------------------------------------------------
 

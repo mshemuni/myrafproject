@@ -7,6 +7,7 @@ from typing import Any, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from myrafgui import style
 from myrafgui.jobs import Job, JobFunction, Jobs
 
 
@@ -56,7 +57,8 @@ class Toaster(QtWidgets.QFrame):
             self.label.setStyleSheet("color: palette(bright-text);")
             palette = self.palette()
             palette.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor("#a33"))
-            self.setPalette(palette)
+            self.setPalette(palette)  # for the themes without a style sheet
+            style.set_role(self, "error")
         layout.addWidget(self.label)
         self.timer = QtCore.QTimer(self, singleShot=True, interval=timeout)
         self.timer.timeout.connect(self.close)

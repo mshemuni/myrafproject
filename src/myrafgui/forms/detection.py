@@ -112,10 +112,6 @@ class DetectionForm(BaseForm):
         if not len(result):
             self.main.show_message(f"Detection: no {self.found} found")
             return
-        window = self.main.show_table(result, f"{self.title} · {self.subject}")
-        window.show_marks()
+        self.show_marked(result)
         with_some = len(set(result["image"]))
         self.main.show_message(f"Detection: {len(result)} {self.found} on {with_some} of {len(self.paths)} file(s)")
-        if not any(self.main.viewer_of(path) for path in self.paths):
-            self.main.display(self.paths, self.subject)
-            self.main.activate(window)
