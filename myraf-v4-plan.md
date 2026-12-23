@@ -166,7 +166,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - Progress reporting (since v0.0.100): `progress` takes `False`, `True` (the terminal bar) or a reporter object with `start(desc, sizes)`, `advance(segment)` and `close()`, the shape of `_worker.SegmentedBar`. Sequential runs and the readers (`from_video`, `from_cube`) report as one segment. The GUI's `jobs.Worker` passes a reporter that emits Qt signals to the segmented widget; `myraflib` still never imports Qt.
   - Cancel event (since v0.0.100): `FitsArray(cancel=...)` (also an attribute, like `workers`) takes any object with `is_set()`, such as `threading.Event`. It is checked between images and while waiting for workers; when set, MYRaf stops as on Ctrl+C (workers stopped, finished frames kept, temporary files per `temp.auto_clean`) and raises `myraflib.errors.Cancelled`. The GUI's Cancel button sets it; the CLI keeps Ctrl+C.
   - Cancelling: Ctrl+C in the CLI or Cancel in the GUI stops the workers, keeps the finished frames, and cleans up or keeps temporary files according to `temp.auto_clean`: when it is off, the session folder is kept at exit, so `FitsArray.restore` can reopen the frames that finished. Workers run in their own process group, so Ctrl+C reaches only the calling process, which stops them.
-- Batch-only methods: `from_pattern`, `from_paths`, `from_video`, `merge`, `append`, `files`, `group_by`, `combine`, `zero_combine`, `dark_combine`, `flat_combine`, `save(directory, overwrite=False)`.
+- Batch-only methods: `from_pattern`, `from_paths`, `from_images`, `from_video`, `from_cube`, `merge`, `append`, `files`, `group_by`, `combine`, `zero_combine`, `dark_combine`, `flat_combine`, `save(directory, overwrite=False)`.
   - Image operations follow the `Fits` rule: without `save_to` every image changes in place (in workers too: a worker rewrites a file itself and only the path travels back; an image only in memory comes back as pixels and replaces the original) and this `FitsArray` is returned; with `save_to` the copies are a new `FitsArray`. The same file (or image) twice in a `FitsArray` is refused for in-place work. The operators return a new `FitsArray` in memory, spilling to temporary files over the memory budget. `append(image)` returns a new `FitsArray`; `merge(other)` adds `other`'s images to this one and returns nothing.
   - `combine`, `zero_combine`, `dark_combine` and `flat_combine` make one image from many, so they cannot work in place: `save_to` (a file path) is required, and the master is returned read from it.
   - Per-image results: images become a new `FitsArray`; tables are stacked into one `QTable` with `image` first (added where the per-image table has none; photometry's `order` is the image's position); `value(x, y)` is a `QTable` of `image, x, y, value`, one row per image and position; anything else (`data`, `ccd`, `pure_header`, `background`, `timing`) is a list, one item per image. Arithmetic with another `FitsArray` pairs images one to one.
@@ -178,6 +178,8 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - `FitsArray.from_video(path, start_time=None)`: one grey image per frame (as `Fits.from_image`), each with a generated `DATE-OBS`, `EXPTIME` = 1 / frame rate when the rate is known, and a `from_video(path=..., frame=N, ...)` history entry. The "date stored in the video file" is the MP4/QuickTime creation date (`mvhd`), read by MYRaf itself; other formats use the modification time. `start_time` (a `Time`, an ISO date or a JD) overrides both.
   - `FitsArray.from_cube(path, hdu=None)`: one image per plane of the first 3-D image (or `hdu`), keeping the cube's header without its third axis, plus a `from_cube(path=..., plane=N)` history entry. `Fits.from_path` on a cube refuses with an error that points to `from_cube`.
   - Frames and planes are named `<file name>_00000.fits`, `_00001`, ... for `save(directory)`. Both readers check the memory budget first and, over it, spill frames to temporary files as they are read.
+  - `FitsArray.from_images(paths)`: one grey image per picture (`Fits.from_image`), named `<picture name>.fits`.
+  - With `save_to` (a folder) and `overwrite`, these three write each image there as soon as it is read, without temporary files; an existing file is refused before anything is written, unless `overwrite`. A cancelled run keeps the files written. `myraf from-image`, `from-video` and `from-cube` use this.
 - Memory budget: a batch may use half of the RAM available when it starts (measured with `psutil`; adjustable in settings). Before running, `FitsArray` estimates the result size (frames × pixels × bytes per pixel).
   - Under budget: results stay in memory.
   - Over budget: results spill to temporary files and are kept as lazily loaded `Fits`, so memory stays flat.
@@ -347,7 +349,7 @@ src/myrafgui/
 - **Files in the new model:**
   - The tree still lists files on disk.
   - Forms load them lazily (`FitsArray.from_paths`) and write results with `FitsArray.save(directory)` or `save_to`. An operation that would rewrite files in place asks for confirmation once per form ("don't ask again" is the setting `gui.confirm_in_place`).
-  - `import_video` saves the frames to a folder the user picks, which removes the `is_temp` workaround.
+  - Frames of a video or planes of a cube are written to a folder the user picks (see Import form), which removes the `is_temp` workaround.
   - The display keeps an in-memory `Fits`, so a preview doesn't need a file.
 - **Photometry form** (issue #45): fields for the IRAF parameters and for tracking, passed to `photometry(...)`. Three pages:
   - Stars: the positions list, "Track the stars through the images" (`track`) and the reference image. Without a choice, the reference is the image the stars were marked on, not the frame the viewer shows now; for typed positions it is the first of the files. A star marked on one image and used as a position on another reference is said. Tracking without positions measures the reference's own stars.
@@ -373,7 +375,10 @@ src/myrafgui/
   - "Wait at most" (`edit.wcs.timeout`, seconds for each image) and "Send the image, not its stars" (`edit.wcs.upload_image`).
   - The form says what is sent to nova.astrometry.net and that others may see it there: astrometry.net's default is public.
   - An error names the image. The batch stops there; images already solved stay solved.
-- **Import form:** `from_image` (pictures), `from_video` and `from_cube`; the frames go to the "unsaved" group until saved.
+- **Import form** (issue #52): Tools → Import pictures, video or cube. One list chooses pictures (`from_images`), a video (`from_video`) or a FITS cube (`from_cube`). FITS images themselves come in with File → Import files….
+  - It takes its own files, not those of the tree, and writes to the "Save to" folder, which must be given (there is no "unsaved" group). The files become a new group, named after the video or cube. Files with the same names in the folder are replaced only after asking.
+  - A video or a cube is looked into as soon as it is chosen, as a job: the form says how many frames there are, their size and rate, the start time it would use and where that comes from, how many files Run makes and about how large they are. The 3-D images of a cube file are listed (`_readers.cubes`).
+  - "Starts at" takes a date or a JD, as `myraf from-video --start-time`.
 - **WCS form** (issue #46): one list chooses what to find, for every image chosen; the table opens in a result window.
   - RA and Dec of pixels (`pixels_to_skys`), from the same positions list as Statistics and Photometry.
   - Pixels of RA and Dec (`skys_to_pixels`), typed or pasted one position per line, in degrees or sexagesimal (`05:41:00 -02:27:00`, `05 41 00 -02 27 00`, `5h41m00s -2d27m00s`), one way for all lines. The positions are marked on the images.
@@ -486,7 +491,7 @@ src/myrafgui/
    - **7c.** Header forms: Header, Hedit, Hselect, Hcalc, history. In two parts: Header (with history) and Hselect (issue #32), the header calculator (#33); Hedit was built in 7a.
    - **7d.** Processing forms: Arithmetic, Shift, Rotate, Crop, Bin, Align, Cosmic, CCDProc, Combine. In three parts: Shift, Rotate, Crop and Bin (issue #37); Arithmetic and Align, which need a second image (#38); CCDProc, Combine and Cosmic clean (#39).
    - **7e.** Measurement forms: Detection, Photometry (with tracking), WCS, Astrometry. In three parts: Detection and the marks on the images (issue #44); Photometry with tracking (#45); WCS and Astrometry (#46).
-   - **7f.** Tools: import video and cubes, Analyze storage window and disk notice, Observatories, Settings, About, Log.
+   - **7f.** Tools: import video and cubes, Analyze storage window and disk notice, Observatories, Settings, About, Log. In three parts: the import form (issue #52); Analyze storage and the disk notice (#53); Settings, Observatories, Log and About (#54).
 8. **Docs.**
    - Write the docs fresh: an overview of the in-memory model, per-method API pages (generated), the CLI with tab-completion setup, the GUI, and example notebooks.
    - Add a v3 to v4 migration page and a changelog. Both, and the README, state that v3 is discontinued.
@@ -590,10 +595,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.116**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.117**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.117 | 2026-12-23 | Import form described as built (issue #52); phase 7f split into three parts (#52–#54). New library method `FitsArray.from_images`; it, `from_video` and `from_cube` take `save_to` and `overwrite`, so frames go straight to the folder. Imported frames no longer go to an "unsaved" group, which v0.0.101 removed. Reading a video's date no longer reads the whole file. |
 | v0.0.116 | 2026-12-23 | The Simbad server can be chosen (issue #50), because CDS's own is offline: new setting `edit.wcs.simbad_server`, `map_to_sky(server=...)`, `myraf map2sky --server` and a list in the WCS form. `SimbadError` says that another server can be chosen; there is no automatic change of server. |
 | v0.0.115 | 2026-12-23 | WCS and Astrometry forms described as built (issue #46). The API key is stored only when asked to, as in v3; new settings `edit.wcs.timeout` and `edit.wcs.upload_image`. Sky positions may also be written with spaces (`05 41 00 -02 27 00`) or a comma between RA and Dec. Errors about a missing WCS or a failed solve name the image; new error `SimbadError`. |
 | v0.0.114 | 2026-12-23 | Photometry form described as built (issue #45): three pages, tracking with the image the stars were marked on as the reference, IRAF's defaults under v3's setting keys. "Use in Photometry" takes the rows of one image. |

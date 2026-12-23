@@ -41,6 +41,20 @@ def _stem(path: Path) -> str:
     return name.rsplit(".", 1)[0] if "." in name else name
 
 
+def _frame_name(stem: str, index: int) -> str:
+    return f"{stem}_{index:05d}.fits"
+
+
+def frame_names(path: str | Path, count: int) -> list[str]:
+    """Return the file names of the first ``count`` frames or planes of ``path``: ``<name>_00000.fits``, ..."""
+    return [_frame_name(_stem(Path(path)), index) for index in range(count)]
+
+
+def picture_names(paths: Sequence[str | Path]) -> list[str]:
+    """Return the file names of the FITS images made from pictures: ``<name>.fits``."""
+    return [f"{_stem(Path(path))}.fits" for path in paths]
+
+
 def _file_name(image: Fits) -> str:
     """Return the name an image is saved under: its file's name, or ``memory_N.fits``."""
     return image.path.name if image.path is not None else f"{image.label}.fits"
@@ -102,8 +116,29 @@ class FitsArray:
                    cancel=cancel)
 
     @classmethod
+    def from_images(cls, paths: Sequence[str | Path], progress: bool | Progress = False, workers: int | None = None,
+                    cancel: CancelEvent | None = None, save_to: str | Path | None = None,
+                    overwrite: bool = False) -> FitsArray:
+        """Return one grey image per picture (PNG, JPEG, TIFF...; see ``Fits.from_image``).
+
+        They are named ``<picture name>.fits`` for :meth:`save`. With
+        ``save_to`` (a folder) each is written there as soon as it is read;
+        without it they spill to temporary files over the memory budget.
+        """
+        files = [Path(path) for path in paths]
+        if not files:
+            raise ValueError("give at least one picture")
+        estimate = 0
+        if save_to is None:  # guessed from the first picture
+            first = Fits.from_image(files[0])
+            estimate = first._pixel_count() * first._bytes_per_pixel() * len(files)
+        return cls._read_images((Fits.from_image(file) for file in files), picture_names(files), estimate,
+                                "from_images", progress, workers, cancel, save_to, overwrite)
+
+    @classmethod
     def from_video(cls, path: str | Path, start_time: Any = None, progress: bool | Progress = False,
-                   workers: int | None = None, cancel: CancelEvent | None = None) -> FitsArray:
+                   workers: int | None = None, cancel: CancelEvent | None = None,
+                   save_to: str | Path | None = None, overwrite: bool = False) -> FitsArray:
         """Return one grey image per frame of a video (read with OpenCV), with generated headers.
 
         Each frame gets ``DATE-OBS`` (and ``EXPTIME`` = 1 / frame rate when the
@@ -111,8 +146,9 @@ class FitsArray:
         without a frame rate. The start is ``start_time`` (a ``Time``, an ISO
         date or a JD) if given, else the creation date stored in the file
         (MP4/QuickTime), else the file's modification time. Frames are named
-        ``<video name>_00000.fits``, ... for :meth:`save`; over the memory
-        budget they spill to temporary files as they are read.
+        ``<video name>_00000.fits``, ... for :meth:`save`. With ``save_to`` (a
+        folder) each is written there as soon as it is read; without it they
+        spill to temporary files over the memory budget.
         """
         file = Path(path)
         count, fps, width, height = _readers.video_info(file)
@@ -125,43 +161,68 @@ class FitsArray:
         frames = ((frame, _readers.video_header(file, index, start, fps, start_time))
                   for index, frame in enumerate(_readers.video_frames(file)))
         return cls._from_planes(frames, _stem(file), count, count * width * height, "from_video", progress, workers,
-                                cancel)
+                                cancel, save_to, overwrite)
 
     @classmethod
     def from_cube(cls, path: str | Path, hdu: int | str | None = None, progress: bool | Progress = False,
-                  workers: int | None = None, cancel: CancelEvent | None = None) -> FitsArray:
+                  workers: int | None = None, cancel: CancelEvent | None = None,
+                  save_to: str | Path | None = None, overwrite: bool = False) -> FitsArray:
         """Return one image per plane of a FITS cube (the first 3-D image, or ``hdu``).
 
         Each plane keeps the cube's header without its third axis, and a
         history entry naming the plane. Planes are named ``<cube name>_00000.fits``,
-        ... for :meth:`save`; over the memory budget they spill to temporary
-        files as they are read.
+        ... for :meth:`save`. With ``save_to`` (a folder) each is written there
+        as soon as it is read; without it they spill to temporary files over
+        the memory budget.
         """
         file = Path(path)
         planes, pixels, size = _readers.cube_info(file, hdu) if file.is_file() else (0, 0, 0)
         return cls._from_planes(_readers.cube_planes(file, hdu), _stem(file), planes, planes * pixels * size,
-                                "from_cube", progress, workers, cancel)
+                                "from_cube", progress, workers, cancel, save_to, overwrite)
 
     @classmethod
     def _from_planes(cls, planes: Iterator[tuple[npt.NDArray[Any], Any]], stem: str, count: int, estimate: int,
                      operation: str, progress: bool | Progress, workers: int | None,
-                     cancel: CancelEvent | None) -> FitsArray:
-        """Return a ``FitsArray`` of ``(pixels, header)`` items, spilling them as they come when over budget."""
-        names = [f"{stem}_{index:05d}.fits" for index in range(count)]
+                     cancel: CancelEvent | None, save_to: str | Path | None = None,
+                     overwrite: bool = False) -> FitsArray:
+        """Return a ``FitsArray`` of ``(pixels, header)`` items, about ``count`` of them (see :meth:`_read_images`)."""
+        names = [_frame_name(stem, index) for index in range(count)]
+        return cls._read_images((Fits.from_data_header(pixels, header) for pixels, header in planes), names, estimate,
+                                operation, progress, workers, cancel, save_to, overwrite, stem)
+
+    @classmethod
+    def _read_images(cls, read: Iterator[Fits], names: list[str], estimate: int, operation: str,
+                     progress: bool | Progress, workers: int | None, cancel: CancelEvent | None,
+                     save_to: str | Path | None, overwrite: bool, stem: str = "") -> FitsArray:
+        """Return a ``FitsArray`` of the images ``read`` gives, each written as it comes.
+
+        They go to the folder ``save_to``, where files with the same names are
+        refused before anything is read unless ``overwrite``; without it, to
+        temporary files when ``estimate`` (bytes) is over the memory budget,
+        else they stay in memory. Images after the last of ``names`` are
+        named after ``stem``.
+        """
         output = None
-        if not temp.fits_in_memory(estimate):
+        if save_to is not None:
+            Checker.unique("output file names", names)
+            folder = Path(save_to)
+            taken = next((folder / name for name in names if (folder / name).exists()), None)
+            if taken is not None and not overwrite:
+                raise OverwriteError(f"{taken} exists; pass overwrite=True to replace it")
+            folder.mkdir(parents=True, exist_ok=True)
+            output = _Output(names, directory=folder, overwrite=overwrite)
+        elif not temp.fits_in_memory(estimate):
             session = temp.session()
             output = _Output(names, session=session, batch=session.start_batch(operation, names))
         images = []
-        bar = _worker.open_progress(progress, operation, [count])
+        bar = _worker.open_progress(progress, operation, [len(names)])
         try:
-            for index, (pixels, header) in enumerate(planes):
+            for index, image in enumerate(read):
                 _worker.check_cancel(cancel)
                 if index >= len(names):
-                    names.append(f"{stem}_{index:05d}.fits")
+                    names.append(_frame_name(stem, index))
                     if output is not None:
                         output.names.append(names[-1])
-                image = Fits.from_data_header(pixels, header)
                 images.append(output.keep(index, image) if output is not None else image)
                 if bar is not None:
                     bar.advance(0)
@@ -173,7 +234,7 @@ class FitsArray:
             if bar is not None:
                 bar.close()
         if not images:
-            raise FileFormatError(f"{stem}: no frames could be read")
+            raise FileFormatError(f"{stem}: no frames could be read")  # pictures raise their own errors
         return cls(images, progress=progress, names=names[:len(images)], workers=workers, cancel=cancel)
 
     @classmethod

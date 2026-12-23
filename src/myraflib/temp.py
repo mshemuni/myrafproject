@@ -72,7 +72,7 @@ def fits_in_memory(estimate: int) -> bool:
     budget = budget_bytes()
     if estimate > budget:
         logger.info("results need about %s, over the memory budget of %s: spilling to temporary files",
-                    _size(estimate), _size(budget))
+                    size_text(estimate), size_text(budget))
         return False
     return True
 
@@ -88,7 +88,7 @@ def folder() -> Path:
     return Path(chosen).expanduser() if chosen else Path(tempfile.gettempdir())
 
 
-def _size(count: float) -> str:
+def size_text(count: float) -> str:
     """Return ``count`` bytes in a short readable form (``48 GB``)."""
     for unit in ("B", "KB", "MB", "GB"):
         if abs(count) < 1024 or unit == "GB":
@@ -300,7 +300,7 @@ def auto_clean() -> int:
         return 0
     freed = sum(_remove(path) for path in leftovers)
     logger.info("removed %d leftover MYRaf temporary folder(s) (%s), freeing %s", len(leftovers),
-                ", ".join(path.name for path in leftovers), _size(freed))
+                ", ".join(path.name for path in leftovers), size_text(freed))
     return freed
 
 
@@ -342,7 +342,7 @@ def clean(which: str) -> int:
             raise ValueError(f"session {which!r} belongs to a running MYRaf; it cannot be deleted")
         targets = [path]
     freed = sum(_remove(path) for path in targets)
-    logger.info("deleted %d MYRaf temporary session(s), freeing %s", len(targets), _size(freed))
+    logger.info("deleted %d MYRaf temporary session(s), freeing %s", len(targets), size_text(freed))
     return freed
 
 
@@ -382,7 +382,7 @@ def disk_check() -> str | None:
     share = used / usage.total
     if free >= float(config.get("temp.low_free")) or share < float(config.get("temp.min_share")):
         return None
-    message = (f"Disk {1 - free:.0%} full. MYRaf leftovers use {share:.0%} ({_size(used)}). "
+    message = (f"Disk {1 - free:.0%} full. MYRaf leftovers use {share:.0%} ({size_text(used)}). "
                f"Cleaning would bring free space from {free:.0%} to {free + share:.0%}.")
     logger.warning(message)
     return message

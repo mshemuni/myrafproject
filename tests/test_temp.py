@@ -323,7 +323,7 @@ def test_disk_check(temp_folder: Path, monkeypatch: pytest.MonkeyPatch, caplog: 
 
 
 def test_size_text() -> None:
-    assert temp._size(512) == "512 B"
-    assert temp._size(2048) == "2.0 KB"
-    assert temp._size(5 * 1024**3) == "5.0 GB"
-    assert temp._size(3 * 1024**4) == "3072.0 GB"
+    assert temp.size_text(512) == "512 B"
+    assert temp.size_text(2048) == "2.0 KB"
+    assert temp.size_text(5 * 1024**3) == "5.0 GB"
+    assert temp.size_text(3 * 1024**4) == "3072.0 GB"
