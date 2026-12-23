@@ -238,6 +238,7 @@ class Viewer(QtWidgets.QWidget):
         self.rates = {"play": 1, "blink": BLINK_RATE}  # frames per second
         self._pair = (0, 0)  # the frames Blink switches between
         self.pointer: tuple[float, float] | None = None  # where the mouse last was, in pixels
+        self._mouse: tuple[CanvasView, float, float] | None = None  # the view the mouse is on, and where in it
         self._pressed: QtCore.QPoint | None = None  # where the right button went down
         self.picker: Picker | None = None  # what a form picks here, if any
         self._overlays: list[tuple[CanvasView, Overlay]] = []
@@ -286,7 +287,7 @@ class Viewer(QtWidgets.QWidget):
         bindings.setup_settings_events(view, bindmap)
         bindmap.map_event(None, ("shift",), "sc_scroll", "myraf_rotate")
         view.set_callback("myraf_rotate-scroll", self._scroll_rotate)
-        view.add_callback("motion", self._motion)
+        view.add_callback("redraw", self._follow_mouse)
         widget = view.get_widget()
         widget.setMinimumSize(150, 150)
         self.canvases.append(view)
@@ -645,10 +646,12 @@ class Viewer(QtWidgets.QWidget):
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:  # noqa: N802 (Qt's name)
         """The panner: a press or drag with the left button pans the main view there; a resize refits it.
 
-        An image: a right click that does not drag opens the menu; a picker gets the left button.
+        An image: the lines follow the mouse; a right click that does not drag opens the menu; a picker gets the
+        left button.
         """
         view = next((view for view in self.canvases if watched is view.get_widget()), None)
         if view is not None:
+            self._mouse_event(view, event)
             self._right_click(view, event)
             return self._pick(view, event)
         if watched is self.panner.get_widget() and event.type() == QtCore.QEvent.Type.Resize:
@@ -662,6 +665,23 @@ class Viewer(QtWidgets.QWidget):
                 self.pan_from_panner(x, y)
                 return True
         return super().eventFilter(watched, event)
+
+    def _mouse_event(self, view: CanvasView, event: QtCore.QEvent) -> None:
+        """The mouse came to the view, moved on it or left it (from Qt: ginga drops moves while a redraw waits)."""
+        if event.type() in (QtCore.QEvent.Type.Enter, QtCore.QEvent.Type.MouseMove):
+            place = typing.cast(QtGui.QSinglePointEvent, event).position()
+            self._mouse = view, place.x(), place.y()
+            self._motion(view, None, *view.get_data_xy(place.x(), place.y()))
+        elif event.type() == QtCore.QEvent.Type.Leave:
+            self._mouse = None
+
+    def _follow_mouse(self, view: Any, whence: Any) -> None:
+        """The view was redrawn: when it moved under the mouse, do as if the mouse had moved."""
+        if self._mouse is None or self._mouse[0] is not view:
+            return
+        x, y = view.get_data_xy(*self._mouse[1:])
+        if (x, y) != self.pointer:
+            self._motion(view, None, x, y)
 
     def _right_click(self, view: CanvasView, event: QtCore.QEvent) -> None:
         """Open the menu when the right button comes up where it went down (a drag sets the contrast)."""
@@ -835,8 +855,6 @@ class Viewer(QtWidgets.QWidget):
         if kind == types.MouseMove:
             if taken and self._dragging:
                 picker.drag(x, y)
-            if taken:
-                self._motion(view, None, x, y)  # the view does not see this move
         elif not self._dragging:
             picker.click(x, y, reach)
         elif taken:

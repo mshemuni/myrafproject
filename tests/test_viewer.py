@@ -1,6 +1,6 @@
 """Phase 7a: the image viewer (ginga): colours, scales, limits, readout, frames and animation."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -297,6 +297,51 @@ def test_value_and_wcs_belong_to_the_image_shown(qtbot: Any, tmp_path: Path) -> 
     assert lines() == ("", "")
     position = "x 5.0  y 5.0 (0-based)"
     assert moved == [(position, "1")] and changed == [(position, value) for value in ("2", "0", "7", "")]
+
+
+def test_the_lines_follow_the_pixel_under_the_mouse(qtbot: Any, tmp_path: Path) -> None:
+    """Also when the view moves, not the mouse; but not once the mouse has left the image."""
+    def line() -> str:
+        x, y = shown.canvas.get_data_xy(place.x(), place.y())
+        return f"x {x:.1f}  y {y:.1f} (0-based)"
+
+    def move() -> None:
+        none = QtCore.Qt.MouseButton.NoButton
+        QtWidgets.QApplication.sendEvent(widget, QtGui.QMouseEvent(
+            QtCore.QEvent.Type.MouseMove, place, widget.mapToGlobal(place), none, none,
+            QtCore.Qt.KeyboardModifier.NoModifier))
+
+    def follows(change: Callable[[], Any]) -> None:
+        before = shown.ui.imageValue.text()
+        change()
+        qtbot.waitUntil(lambda: before != shown.ui.imageValue.text() == line(), timeout=5000)
+        assert shown.ui.valueValue.text() == shown.info(*shown.pointer)["value"] != ""
+
+    paths = [tmp_path / name for name in ("small.fits", "large.fits")]
+    for path, size in zip(paths, ((20, 30), (60, 50)), strict=True):
+        fits.PrimaryHDU(np.arange(size[0] * size[1], dtype=np.float32).reshape(size)).writeto(path)
+    shown = _viewer(qtbot, paths)
+    qtbot.waitUntil(lambda: shown.canvas.get_scale() > 1, timeout=5000)  # fitted
+    widget = shown.canvas.get_widget()
+    place = widget.rect().center() + QtCore.QPoint(40, 25)
+    follows(move)
+    follows(lambda: shown.canvas.rotate(30))
+    follows(shown.reset_view)
+    follows(lambda: shown._zoom(2))
+    follows(shown.fit)
+    follows(lambda: shown.step(1))  # an image of another size
+    place += QtCore.QPoint(-30, 10)
+    shown.canvas.redraw()
+    shown.canvas.redraw()
+    assert shown.canvas.is_redraw_pending()  # ginga drops a move now
+    follows(move)
+    before = shown.ui.imageValue.text()
+    QtWidgets.QApplication.sendEvent(widget, QtCore.QEvent(QtCore.QEvent.Type.Leave))  # for a button
+    shown._zoom(2)
+    qtbot.waitUntil(lambda: not shown.canvas.is_redraw_pending(), timeout=5000)
+    assert shown.ui.imageValue.text() == before != line()
+    follows(lambda: QtWidgets.QApplication.sendEvent(widget, QtGui.QEnterEvent(
+        place, place, widget.mapToGlobal(place))))  # back without a move, as when a menu closes
 
 
 def test_playing_and_limits_at_an_unreadable_image(qtbot: Any, frames: list[Path]) -> None:

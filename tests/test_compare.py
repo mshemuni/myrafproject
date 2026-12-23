@@ -9,6 +9,7 @@ from astropy.io import fits
 
 pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtWidgets  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 
 from myrafgui import app  # noqa: E402
 from myrafgui.compare import CompareViewer  # noqa: E402
@@ -97,6 +98,23 @@ def test_the_values_follow_the_images(qtbot: Any, pair: list[Path]) -> None:
     _write(pair[0], np.full((20, 30), 7, dtype=np.uint16))  # it is B now
     shown.reload([pair[0]])
     assert shown.ui.valueValue.text() == "A 11  B 7  A − B 4"
+
+
+def test_the_cursor_follows_when_the_view_moves(qtbot: Any, pair: list[Path]) -> None:
+    def at_the_mouse(view: Any) -> bool:
+        """Whether the lines, and the crosses on the other images, are where the mouse is in ``view``."""
+        x, y = view.get_data_xy(place.x(), place.y())
+        crosses = [(cross.x, cross.y) for cross in shown._crosses.values()]
+        return shown.pointer == (x, y) and crosses == [(x, y)] and shown.ui.imageValue.text().startswith(f"x {x:.1f} ")
+
+    shown = _compare(qtbot, pair)
+    place = shown.canvas.get_widget().rect().center() + QtCore.QPoint(40, 25)
+    for view in (shown.canvas, shown.second):
+        QTest.mouseMove(view.get_widget(), place)
+        qtbot.waitUntil(lambda view=view: at_the_mouse(view), timeout=5000)
+        before = shown.pointer
+        shown.canvas.rotate(shown.canvas.get_rotation() + 30)
+        qtbot.waitUntil(lambda view=view, before=before: at_the_mouse(view) and shown.pointer != before, timeout=5000)
 
 
 def test_the_cursor_shows_on_the_other_images(qtbot: Any, pair: list[Path]) -> None:
