@@ -72,7 +72,7 @@ KEEP_PART = 4  # and at most a fourth of the memory budget (myraflib.temp), so a
 READ_AHEAD = 3  # frames read ahead while playing or stepping
 
 BLINK_RATE = 2  # switches per second when Blink first starts
-DRAG = 3  # how far the mouse moves before a press on a mark is a drag, in Qt's units
+DRAG = 3  # how far the mouse moves before a mark or an edge follows it, in Qt's units
 REGION_GROUP = 4  # the picker's buttons' place in Viewer.groups
 
 PANEL_ZOOM = 4  # the magnifier's zoom over the image's
@@ -883,6 +883,7 @@ class Viewer(QtWidgets.QWidget):
             self.ui.pickDone.removeAction(old.finish_action)  # with two, the button would show a menu
             old.changed.disconnect(self._picks_changed)
             old.selection_changed.disconnect(self._picks_changed)
+            old.image_changed.disconnect(self._say_picks)
         self.picker = picker
         self._down = None
         if picker is not None:
@@ -894,6 +895,7 @@ class Viewer(QtWidgets.QWidget):
                 self._overlays.append((view, overlay))
             picker.changed.connect(self._picks_changed)
             picker.selection_changed.connect(self._picks_changed)
+            picker.image_changed.connect(self._say_picks)
         self._show_picking()
         if old is not None:
             old.bind(None)
@@ -928,10 +930,14 @@ class Viewer(QtWidgets.QWidget):
 
     def _picks_changed(self) -> None:
         """Draw what is picked again, and say what it is in the bar."""
-        if self.picker is None:
-            return
         for view, _ in self._overlays:
             view.redraw(whence=3)
+        self._say_picks()
+
+    def _say_picks(self) -> None:
+        """Say in the bar what is picked; how much of it is outside depends on the image shown."""
+        if self.picker is None:
+            return
         text = f"{self.picker.title} · {self.picker.summary()} · {self.picker.message or self.picker.hint}"
         self.ui.pickLabel.setText(text)
         self.ui.pickLabel.setToolTip(text)
@@ -966,7 +972,7 @@ class Viewer(QtWidgets.QWidget):
         if start is None:
             return taken
         far = (position - start).manhattanLength() >= (
-            DRAG if taken else QtWidgets.QApplication.startDragDistance())
+            DRAG if taken and picker.holding else QtWidgets.QApplication.startDragDistance())
         self._dragging = self._dragging or far
         if kind == types.MouseMove:
             if taken and self._dragging:

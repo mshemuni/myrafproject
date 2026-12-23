@@ -113,6 +113,17 @@ def _drag(view: Any, start: tuple[float, float], *stops: tuple[float, float]) ->
     QTest.mouseRelease(widget, LEFT, pos=places[-1])
 
 
+def _send_mouse(widget: Any, places: tuple[QtCore.QPoint, QtCore.QPoint, QtCore.QPoint]) -> None:
+    """Press the left button at the first place, move to the second, release it at the third."""
+    types, none = QtCore.QEvent.Type, QtCore.Qt.MouseButton.NoButton
+    for kind, place, button, down in ((types.MouseButtonPress, places[0], LEFT, LEFT),
+                                      (types.MouseMove, places[1], none, LEFT),
+                                      (types.MouseButtonRelease, places[2], LEFT, none)):
+        QtWidgets.QApplication.sendEvent(widget, QtGui.QMouseEvent(
+            kind, QtCore.QPointF(place), QtCore.QPointF(widget.mapToGlobal(place)), button, down,
+            QtCore.Qt.KeyboardModifier.NoModifier))
+
+
 def _key(qtbot: Any, shown: Viewer, key: Any, modifier: Any = QtCore.Qt.KeyboardModifier.NoModifier) -> None:
     widget = shown.canvas.get_widget()
     shown.window().activateWindow()
@@ -220,6 +231,49 @@ def test_drag_moves_the_selected_marks_and_else_pans(qtbot: Any, stars: Path) ->
     assert picker.points == [(10, 10), (30, 20), (50, 50)] and picker.selected == {0, 1}
     _drag(view, (50, 50), (46, 46), (43, 43), (40, 40))  # not selected
     assert picker.points[2] == (50, 50) and view.get_pan()[:2] != centre and picker.selected == {0, 1}
+
+
+def test_a_dragged_mark_stops_at_the_edge(qtbot: Any, stars: Path) -> None:
+    """The one held; the others keep their places around it, also outside, so that a list fits another image."""
+    shown, picker = _picking(qtbot, stars)
+    view, said = shown.canvas, shown.ui.pickLabel.text
+    view.scale_to(4 * view.ratio, 4 * view.ratio)  # there is room around the image
+    picker.add([(50, 30), (55, 10), (3.7, 57)])
+    picker.select([0])
+    for way, end in (((70, 33), (59, 33)), ((-10, 75), (0, 59)), ((20, -8), (20, 0)), ((64, -9), (59, 0))):
+        _drag(view, picker.points[0], (30, 30), way)
+        assert _near(picker.points, [end, (55, 10), (3.7, 57)], 0.3) and picker.points[0] == pytest.approx(end, abs=0.3)
+        assert picker.on_image(*picker.points[0]) and "outside" not in said()
+    picker.set_point(0, 50, 30)
+    picker.select([0, 1])
+    _drag(view, (50, 30), (55, 32), (70, 32))  # by 9 only
+    assert _near(picker.points, [(59, 32), (64, 12), (3.7, 57)], 0.3)
+    assert "· 3 marks (1 outside the image), 2 selected ·" in said()
+    picker.undo()
+    assert picker.points[:2] == [(50, 30), (55, 10)] and "· 3 marks, 2 selected ·" in said()
+
+
+def test_marks_outside_the_image_are_counted(qtbot: Any, stars: Path, tmp_path: Path) -> None:
+    """They stay in the list, which may be meant for several images."""
+    wide = tmp_path / "wide.fits"
+    fits.PrimaryHDU(np.zeros((60, 90), np.float32)).writeto(wide)
+    shown = _viewer(qtbot, stars, wide)
+    picker, said = MarkPicker("Test", shown), shown.ui.pickLabel.text
+    picker.add([(-0.4, 59.4), (70, 10), (-20, 30)])
+    assert picker.summary() == "3 marks"  # of no image yet
+    picker.start(shown)
+    assert "· 3 marks (2 outside the image) ·" in said()
+    shown.show_frame(1)
+    assert "· 3 marks (1 outside the image) ·" in said()
+    shown.canvas.scale_to(3 * shown.canvas.ratio, 3 * shown.canvas.ratio)
+    picker.select([2])
+    _drag(shown.canvas, (-20, 30), (-15, 30), (-26, 33))
+    assert _near(picker.points[2:], [(-20, 33)], 0.4)  # no farther out than it was
+    _drag(shown.canvas, picker.points[2], (-10, 30), (6, 31))
+    assert _near(picker.points[2:], [(6, 31)], 0.4) and "· 3 marks, 1 selected ·" in said()
+    picker.undo()
+    picker.finish()
+    assert picker.summary() == "3 marks (1 outside the image), 1 selected"  # known also when the picking has ended
 
 
 def test_marks_stay_on_the_image(qtbot: Any, stars: Path) -> None:
@@ -405,6 +459,30 @@ def test_draw_and_adjust_a_rectangle(qtbot: Any, stars: Path) -> None:
     assert picker.rectangle == (1, 2, 3, 4) and Fits.from_path(stars).crop(*picker.rectangle).data().shape == (4, 3)
     _key(qtbot, shown, QtCore.Qt.Key.Key_Escape)
     assert shown.picker is None and picker.rectangle == (1, 2, 3, 4)
+
+
+def test_a_slip_of_the_mouse_draws_no_rectangle(qtbot: Any, stars: Path) -> None:
+    shown, picker = _picking(qtbot, stars, RectanglePicker)
+    view = shown.canvas
+
+    def slip(x: float, y: float, by: int) -> None:
+        """Move the mouse by so many pixels between pressing and releasing the button."""
+        place = view.get_widget(), _at(view, x, y)
+        far = place[1] + QtCore.QPoint(by, 0)
+        _send_mouse(place[0], (place[1], far, far))
+
+    least = QtWidgets.QApplication.startDragDistance()
+    for made in (None, (20, 20, 30, 30)):
+        picker.set(made)
+        for by in (1, 3, least - 1):
+            slip(5, 5, by)
+            assert picker.rectangle == made
+        slip(5, 5, 4 * least)
+        assert picker.rectangle is not None and picker.rectangle[:2] == (5, 5)
+    picker.set((20, 20, 30, 30))
+    view.scale_to(4 * view.ratio, 4 * view.ratio)
+    slip(49.5, 35, 4)  # what is there follows sooner
+    assert picker.rectangle == (20, 20, 31, 30)
 
 
 # ----- the form's list -----------------------------------------------------------------------

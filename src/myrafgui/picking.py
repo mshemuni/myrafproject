@@ -8,7 +8,7 @@ picker at a time, and a picker one viewer; closing either ends the picking.
 
 - :class:`MarkPicker`: a list of positions. Double-click adds a mark, click
   selects it (click more to select more), Delete removes the selected ones,
-  dragging a selected mark moves all of them.
+  dragging a selected mark moves all of them; the one held stays on the image.
 - :class:`RectanglePicker`: one rectangle of whole pixels (for Crop). Drag
   draws it, drag an edge or a corner to adjust it, drag inside to move it.
 
@@ -69,6 +69,7 @@ class Picker(QtCore.QObject):
     image_changed = QtCore.Signal()  # picking started or ended, or the viewer shows another image
 
     hint: ClassVar[str] = ""
+    holding = True  # whether the last press took hold of something there is: that follows the mouse sooner
 
     def __init__(self, title: str, parent: QtCore.QObject | None = None) -> None:
         super().__init__(parent)
@@ -76,6 +77,7 @@ class Picker(QtCore.QObject):
         self.viewer: Viewer | None = None
         self.path: Path | None = None  # the image the positions are on, also after picking ended
         self.wcs: WCS | None = None
+        self.size: tuple[int, int] | None = None  # its columns and rows, if known
         self.message = ""  # shown in the bar instead of the hint, until the next change
         self._history: list[Any] = []
         self.undo_action = self.action("Undo", self.undo, "Ctrl+Z")
@@ -116,11 +118,12 @@ class Picker(QtCore.QObject):
 
     def look_at(self, frame: Frame) -> None:
         """The positions are now on ``frame``."""
-        self.set_image(frame.path, frame.wcs)
+        rows, columns = frame.data.shape[-2:]
+        self.set_image(frame.path, frame.wcs, (columns, rows))
 
-    def set_image(self, path: Path, wcs: WCS | None) -> None:
-        """Say which image the positions are on (its WCS gives their RA and Dec)."""
-        self.path, self.wcs = path, wcs
+    def set_image(self, path: Path, wcs: WCS | None, size: tuple[int, int] | None = None) -> None:
+        """Say which image the positions are on; its WCS gives their RA and Dec, ``size`` its columns and rows."""
+        self.path, self.wcs, self.size = path, wcs, size
         self.image_changed.emit()
 
     def data(self) -> npt.NDArray[Any] | None:
@@ -129,8 +132,14 @@ class Picker(QtCore.QObject):
 
     def on_image(self, x: float, y: float) -> bool:
         """Return whether ``(x, y)`` is on the image picked on."""
-        data = self.data()
-        return data is not None and bool(-0.5 <= x < data.shape[-1] - 0.5 and -0.5 <= y < data.shape[-2] - 0.5)
+        return self.data() is not None and not self.outside([(x, y)])
+
+    def outside(self, points: Sequence[Point]) -> int:
+        """Return how many of these positions are not on the image; none, when its size is not known."""
+        if self.size is None or not points:
+            return 0
+        places = np.asarray(points, dtype=np.float64)
+        return len(points) - int(np.all((places >= -0.5) & (places < np.array(self.size) - 0.5), axis=1).sum())
 
     def say(self, message: str) -> None:
         """Show ``message`` in the bar until the next change."""
@@ -243,7 +252,7 @@ class MarkPicker(Picker):
         self.points: list[Point] = []
         self.selected: set[int] = set()
         self.marked_on: Path | None = None  # the image shown at the last change: the viewer may have moved on
-        self._drag: tuple[Point, list[Point]] | None = None  # where it started, and the marks then
+        self._drag: tuple[Point, int, list[Point]] | None = None  # where it started, the mark held, all marks then
         self._dragging = False
         self.select_all_action = self.action("Select all", self.select_all, "Ctrl+A")
         self.deselect_action = self.action("Deselect all", self.deselect, "Esc")
@@ -338,6 +347,8 @@ class MarkPicker(Picker):
 
     def summary(self) -> str:
         count = f"{len(self.points)} mark" + ("" if len(self.points) == 1 else "s")
+        if outside := self.outside(self.points):
+            count += f" ({outside} outside the image)"
         return count + (f", {len(self.selected)} selected" if self.selected else "")
 
     def actions(self) -> list[QtGui.QAction]:
@@ -373,22 +384,28 @@ class MarkPicker(Picker):
             self.say("no star there, placed as clicked")
 
     def press(self, x: float, y: float, reach: float) -> bool:
-        self._drag = None
-        if self.nearest(x, y, reach) not in self.selected:
+        self._drag, held = None, self.nearest(x, y, reach)
+        if held is None or held not in self.selected:
             return False
-        self._drag, self._dragging = ((x, y), list(self.points)), False
+        self._drag, self._dragging = ((x, y), held, list(self.points)), False
         return True
 
     def drag(self, x: float, y: float) -> None:
-        if self._drag is None:
+        """Move the selected marks: the one held no farther than the image, the others by the same, also beyond it.
+
+        So a list can be moved onto the stars of another image, which need not show all of them.
+        """
+        if self._drag is None or self.size is None:
             return
-        (from_x, from_y), points = self._drag
+        start, held, points = self._drag
+        shift_x, shift_y = (float(np.clip(to - pressed, min(0, mark) - mark, max(count - 1, mark) - mark))
+                            for to, pressed, mark, count in zip((x, y), start, points[held], self.size, strict=True))
         if not self._dragging:  # one undo takes the whole drag back
             self.remember()
             self._dragging = True
         for index in self.selected:
             old_x, old_y = points[index]
-            self.points[index] = (old_x + x - from_x, old_y + y - from_y)
+            self.points[index] = (old_x + shift_x, old_y + shift_y)
         self.marked_on = self.path
         self._changed()
 
@@ -464,8 +481,9 @@ class RectanglePicker(Picker):
         return held or "inside"
 
     def press(self, x: float, y: float, reach: float) -> bool:
-        self._drag = (self.grip(x, y, reach), (x, y), self.rectangle)
-        self._dragging = False
+        held = self.grip(x, y, reach)
+        self._drag, self._dragging = (held, (x, y), self.rectangle), False
+        self.holding = bool(held)  # else a new one is drawn, but not by a slip of the mouse
         return True  # every left drag is the rectangle's
 
     def drag(self, x: float, y: float) -> None:
