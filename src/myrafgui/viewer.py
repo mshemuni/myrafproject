@@ -219,6 +219,7 @@ class Viewer(QtWidgets.QWidget):
 
     frame_changed = QtCore.Signal(int)
     cursor_moved = QtCore.Signal(str, str)  # the 0-based position and the pixel value, as shown
+    value_changed = QtCore.Signal(str, str)  # the same, when another image comes and the mouse has not moved
 
     def __init__(self, paths: Sequence[str | Path], parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -482,6 +483,7 @@ class Viewer(QtWidgets.QWidget):
         self.ui.fileValue.setText(path.name)
         self.ui.fileValue.setToolTip(str(path))
         self.ui.objectValue.setText(frame.object)
+        self._update_info()
         self._show_view()
         if self.picker is not None:
             self.picker.look_at(frame)
@@ -494,8 +496,8 @@ class Viewer(QtWidgets.QWidget):
         self.canvas.clear()
         if not self.timer.isActive():
             self._update_panels()
-        for line in (self.ui.objectValue, self.ui.valueValue, self.ui.wcsValue):
-            line.clear()
+        self.ui.objectValue.clear()
+        self._update_info()
 
     def reload(self, paths: Sequence[str | Path]) -> None:
         """Read the frames among ``paths`` again (their files changed), taking new limits when the shown one did."""
@@ -925,13 +927,22 @@ class Viewer(QtWidgets.QWidget):
 
     def _motion(self, view: Any, button: Any, data_x: float, data_y: float) -> bool:
         self.pointer = (data_x, data_y)
-        info = self.info(data_x, data_y)
+        self.cursor_moved.emit(*self._show_info(data_x, data_y))
+        self._magnify(data_x, data_y)
+        return False
+
+    def _show_info(self, x: float, y: float) -> tuple[str, str]:
+        """Write the lines about the position ``(x, y)``; return the first two, position and value."""
+        info = self.info(x, y)
         self.ui.imageValue.setText(info["image"])
         self.ui.valueValue.setText(info["value"])
         self.ui.wcsValue.setText(info["wcs"])
-        self.cursor_moved.emit(info["image"], info["value"])
-        self._magnify(data_x, data_y)
-        return False
+        return info["image"], info["value"]
+
+    def _update_info(self) -> None:
+        """Another image is shown: write its value and WCS where the mouse last was."""
+        if self.pointer is not None:
+            self.value_changed.emit(*self._show_info(*self.pointer))
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802 (Qt's name)
         self.set_picker(None)

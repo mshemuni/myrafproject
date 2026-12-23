@@ -87,6 +87,17 @@ def test_the_views_move_together(qtbot: Any, pair: list[Path]) -> None:
     assert shown.auto_fit and shown.second.get_rotation() == 0 and shown.second.get_scale() == shown.canvas.get_scale()
 
 
+def test_the_values_follow_the_images(qtbot: Any, pair: list[Path]) -> None:
+    shown = _compare(qtbot, pair)
+    shown._motion(shown.second, None, 5.0, 0.0)
+    assert shown.ui.valueValue.text() == "A 5  B 11  A − B -6"
+    shown.ui.swap.click()  # the mouse has not moved over the images
+    assert shown.ui.valueValue.text() == "A 11  B 5  A − B 6"
+    _write(pair[0], np.full((20, 30), 7, dtype=np.uint16))  # it is B now
+    shown.reload([pair[0]])
+    assert shown.ui.valueValue.text() == "A 11  B 7  A − B 4"
+
+
 def test_the_cursor_shows_on_the_other_images(qtbot: Any, pair: list[Path]) -> None:
     shown = _compare(qtbot, pair)
     told: list[tuple[str, str]] = []

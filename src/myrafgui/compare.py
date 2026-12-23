@@ -120,6 +120,7 @@ class CompareViewer(Viewer):
                 self.ui.difference.setChecked(False)
             else:
                 self.show_difference(True)
+        self._update_info()
 
     def _sizes(self) -> str:
         """Return why A − B cannot be made, or ``""``."""
