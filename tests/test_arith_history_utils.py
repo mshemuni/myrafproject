@@ -11,9 +11,10 @@ import pytest
 from astropy import units as u
 from astropy.coordinates import EarthLocation, SkyCoord
 from astropy.io import fits
-from astropy.table import QTable
+from astropy.table import MaskedColumn, QTable
 from astropy.time import Time
 from astropy.nddata import CCDData, StdDevUncertainty, VarianceUncertainty
+from astropy.utils.masked import Masked
 
 from myraflib import _arith, _geometry, _header
 from myraflib.errors import (
@@ -348,6 +349,13 @@ class _PandasLike(dict):  # type: ignore[type-arg]
 def test_fixer_positions(kwargs: dict[str, Any]) -> None:
     xs, ys = Fixer.positions(**kwargs)
     assert xs.tolist() == [1, 2] and ys.tolist() == [3, 4] and xs.dtype == np.float64
+
+
+def test_fixer_positions_are_nan_where_they_are_masked() -> None:
+    for column in (MaskedColumn([1.0, 0.0], mask=[False, True]), MaskedColumn([1, 0], mask=[False, True], unit="pix"),
+                   Masked([1.0, 0.0] * u.pix, mask=[False, True])):
+        xs, ys = Fixer.positions(QTable({"x": column, "y": [3.0, 4.0]}))
+        assert xs.tolist() == pytest.approx([1, np.nan], nan_ok=True) and ys.tolist() == [3, 4]
 
 
 def test_fixer_positions_single_and_errors() -> None:

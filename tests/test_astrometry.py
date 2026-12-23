@@ -11,9 +11,10 @@ import numpy as np
 import pytest
 import requests
 from astropy import units as u
-from astropy.coordinates import SkyCoord
+from astropy.coordinates import Angle, Latitude, SkyCoord
 from astropy.io import fits
-from astropy.table import QTable, Table
+from astropy.table import Column, MaskedColumn, QTable, Table
+from astropy.utils.masked import Masked
 from astropy.wcs import WCS
 from pyvo.dal.exceptions import DALFormatError, DALQueryError, DALServiceError
 
@@ -69,6 +70,13 @@ def plain() -> Fits:
         ({"skys": "05 41 00 -02 27 00"}, 85.25, -2.45),
         ({"skys": SkyCoord(85.25, -2.45, unit="deg")}, 85.25, -2.45),
         ({"skys": SkyCoord(85.25 * u.deg, -2.45 * u.deg, frame="fk5")}, None, None),
+        ({"ra": 8 * u.hourangle, "dec": 10 * u.deg}, 120, 10),
+        ({"ra": 8 * u.hour, "dec": 600 * u.arcmin}, 120, 10),  # hours of angle, as in astropy
+        ({"ra": np.deg2rad(120) * u.rad, "dec": np.deg2rad(10) * u.rad}, 120, 10),
+        ({"ra": Angle("8h"), "dec": Latitude("10d")}, 120, 10),
+        ({"ra": u.Quantity(120.0), "dec": 10}, 120, 10),  # no unit
+        ({"ra": "120d", "dec": "10d"}, 120, 10),
+        ({"ra": "8:00:00", "dec": 10}, 120, 10),
     ],
 )
 def test_parse_coords_forms(kwargs: dict[str, Any], ra: float | None, dec: float | None) -> None:
@@ -84,6 +92,57 @@ def test_parse_coords_lists() -> None:
     both = A.parse_coords([SkyCoord(1, 2, unit="deg"), SkyCoord(3, 4, unit="deg")])
     assert both.ra.deg.tolist() == pytest.approx([1, 3])
     assert A.parse_coords(SkyCoord([1, 2], [3, 4], unit="deg")).shape == (2,)
+
+
+def test_parse_coords_mixes_ways_to_write_dec() -> None:
+    coords = A.parse_coords(ra=[1, "2", 3.0], dec=[-2.1234567890123, "-2.5", "-2d30m00s"])
+    assert coords.ra.deg.tolist() == [1, 2, 3] and coords.dec.deg.tolist() == [-2.1234567890123, -2.5, -2.5]
+
+
+@pytest.mark.parametrize("ra", [
+    [120.0, 0.0, 135.0] * u.deg,
+    [8.0, 0.0, 9.0] * u.hourangle,
+    [8 * u.hourangle, 0 * u.deg, 135.0],
+    Column([8.0, 0.0, 9.0], unit="hourangle"),
+    Column([8, 0, 9], unit="h"),
+    Column([120.0, 0.0, 135.0], unit=u.UnrecognizedUnit("DEG")),
+    Column([120.0, 0.0, 135.0], unit=u.UnrecognizedUnit("degrees")),
+    Column([8.0, 0.0, 9.0], unit=u.UnrecognizedUnit("hrs")),
+    Column(["08:00:00", "00:00:00", "09:00:00"], unit=u.UnrecognizedUnit("h:m:s")),
+    Column([b"08:00:00", b"00:00:00", b"09:00:00"]),
+    np.array([120, 0, 135]),
+])
+def test_parse_coords_reads_columns_in_their_unit(ra: Any) -> None:
+    coords = A.parse_coords(ra=ra, dec=[1, 2, 3] * u.deg)
+    assert coords.ra.deg.tolist() == pytest.approx([120, 0, 135])
+    assert coords.dec.deg.tolist() == pytest.approx([1, 2, 3])
+
+
+@pytest.mark.parametrize("ra", [
+    Masked([120.0, 999.0, 135.0] * u.deg, mask=[False, True, False]),
+    MaskedColumn([8.0, 999.0, 9.0], mask=[False, True, False], unit="hourangle"),
+    MaskedColumn([120, 999, 135], mask=[False, True, False]),
+    list(MaskedColumn([120.0, 999.0, 135.0], mask=[False, True, False])),
+    MaskedColumn(["08:00:00", "N/A", "09:00:00"], mask=[False, True, False]),
+    Column(["08:00:00", "", "09:00:00"]),  # a VOTable does not say that a text is missing
+])
+def test_a_column_without_a_value_gives_no_position(ra: Any) -> None:
+    coords = A.parse_coords(ra=ra, dec=[1.0, 2.0, 3.0])
+    assert coords.ra.deg.tolist() == pytest.approx([120, np.nan, 135], nan_ok=True)
+    assert coords.dec.deg.tolist() == pytest.approx([1, np.nan, 3], nan_ok=True)
+    assert np.isnan(A.parse_coords(ra=[120.0, 1.0] * u.deg, dec=Masked([1, 2] * u.deg, mask=[True, True])).ra).all()
+
+
+@pytest.mark.parametrize(("ra", "dec", "message"), [
+    (8 * u.m, 1, "RA is in m, which is not a unit of angle"),
+    (1, [1] * u.s, "Dec is in s, which is not"),
+    (Column([1.0], unit=u.UnrecognizedUnit("furlongs")), 1, "RA is in furlongs, which is not"),
+    (8 * u.hourangle, 100 * u.deg, "cannot read the coordinates"),
+    ("", "", "cannot read the coordinates"),  # typed, not a column
+])
+def test_units_that_are_no_angle_are_refused(ra: Any, dec: Any, message: str) -> None:
+    with pytest.raises(CoordinateError, match=message):
+        A.parse_coords(ra=ra, dec=dec)
 
 
 @pytest.mark.parametrize(
@@ -127,6 +186,15 @@ def test_pixels_to_skys_takes_tables(sample: Fits) -> None:
     picked = QTable({"x": [10.0, 20.0] * u.pix, "y": [30.0, 40.0] * u.pix})
     assert sample.pixels_to_skys(picked)["y"].value.tolist() == [30, 40]
     assert len(sample.pixels_to_skys([(1, 2), (3, 4)])) == 2
+
+
+def test_skys_to_pixels_with_units(sample: Fits) -> None:
+    sky = sample.pixels_to_skys([100, 300], [200, 400])["sky"]
+    table = sample.skys_to_pixels(ra=sky.ra.to(u.hourangle), dec=sky.dec.to(u.rad))
+    assert np.allclose(table["x"].value, [100, 300]) and np.allclose(table["y"].value, [200, 400])
+    rows = QTable({"ra": Masked(sky.ra.to(u.deg), mask=[True, False]), "dec": sky.dec.to(u.deg)})
+    table = sample.skys_to_pixels(ra=rows["ra"], dec=rows["dec"])  # a row for each position, also for the missing one
+    assert np.isnan(table["x"][0]) and table["x"][1].value == pytest.approx(300)
 
 
 def test_skys_to_pixels_with_strings(sample: Fits) -> None:

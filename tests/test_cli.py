@@ -1,11 +1,13 @@
 """The ``myraf`` command line interface, run through ``main(argv)``."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.table import QTable
 
@@ -543,6 +545,28 @@ def test_phot_positions_from_ra_dec_table(capsys: pytest.CaptureFixture[str], st
     code, out, err = run(capsys, "phot", str(star_file), "-p", str(table), "-f", "json")
     assert code == 0, err
     assert rows(out)[0]["x"] == pytest.approx(15, abs=1e-6)
+
+
+def test_phot_reads_tables_with_units(capsys: pytest.CaptureFixture[str], star_file: Path,
+                                      sky_tables: Callable[[SkyCoord], list[Path]]) -> None:
+    for table in sky_tables(Fits.from_path(star_file).pixels_to_skys([15.0, 40.0], [12.0, 30.0])["sky"]):
+        code, out, err = run(capsys, "phot", str(star_file), "-p", str(table), "-f", "json")
+        assert code == 0, (table.name, err)
+        assert [round(row[name], 3) for row in rows(out) for name in ("x", "y")] == [15, 12, 40, 30], table.name
+        assert err == f"{table}: left out 1 row(s) without a position\n"
+
+
+@pytest.mark.parametrize(("origin", "first"), [([], 15), (["--one-based"], 14)])
+def test_rows_without_a_pixel_are_left_out(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path,
+                                           origin: list[str], first: int) -> None:
+    table = tmp_path / "xy.csv"
+    table.write_text("x,y\n15,12\n40,\n,30\n25,38\n", encoding="utf-8")  # y is missing, x is missing
+    code, out, err = run(capsys, "phot", str(star_file), "-p", str(table), "-f", "csv", *origin)
+    assert code == 0 and "left out 2 row(s) without a position" in err
+    code, out, err = run(capsys, "p2s", str(star_file), "-p", str(table), "-f", "json", "--quiet", *origin)
+    assert code == 0 and err == "" and len(rows(out)) == 2
+    sky = Fits.from_path(star_file).pixels_to_skys(first, first - 3)["sky"][0]
+    assert rows(out)[0]["ra"] == pytest.approx(sky.ra.deg)
 
 
 def test_phot_positions_errors(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:

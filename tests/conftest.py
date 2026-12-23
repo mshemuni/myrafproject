@@ -7,7 +7,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from astropy import units as u
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
+from astropy.table import MaskedColumn, QTable
+from astropy.utils.masked import Masked
 from astropy.wcs import WCS, DistortionLookupTable, FITSFixedWarning
 
 from myraflib.fits import Fits
@@ -86,6 +90,31 @@ def sky_header() -> Callable[..., fits.Header]:
         return header
 
     return make
+
+
+@pytest.fixture
+def sky_tables(tmp_path: Path) -> Callable[[SkyCoord], list[Path]]:
+    """Write tables with these sky positions in ``ra`` and ``dec``, and return the files.
+
+    There is one for each unit and format, and one for each format with the positions as text. The second row has
+    no position: the values that are written there, 0, are masked.
+    """
+    def write(sky: SkyCoord) -> list[Path]:
+        missing, paths = np.arange(len(sky) + 1) == 1, []
+        for name in ("deg.ecsv", "hourangle.ecsv", "rad.ecsv", "deg.fits", "rad.fits", "deg.vot", "hourangle.vot"):
+            unit = u.Unit(name.partition(".")[0])
+            columns = np.insert(sky.ra.to_value(unit), 1, 0.0) * unit, np.insert(sky.dec.rad, 1, 0.0) * u.rad
+            paths.append((name, QTable([Masked(values, missing) for values in columns], names=["ra", "dec"])))
+        text = (sky.ra.to_string(u.hour, sep=":", precision=8), sky.dec.to_string(u.deg, sep=":", precision=8))
+        words = QTable([MaskedColumn(np.insert(values, 1, "0"), mask=missing) for values in text], names=["ra", "dec"])
+        numbers = QTable([MaskedColumn(np.insert(values, 1, 0.0), mask=missing)
+                          for values in (sky.ra.deg, sky.dec.deg)], names=["ra", "dec"])
+        paths += [(f"text.{suffix}", words) for suffix in ("ecsv", "csv", "fits", "vot")] + [("numbers.csv", numbers)]
+        for name, table in paths:
+            table.write(tmp_path / name, **({"format": "votable"} if name.endswith("vot") else {}))
+        return [tmp_path / name for name, _ in paths]
+
+    return write
 
 
 @pytest.fixture

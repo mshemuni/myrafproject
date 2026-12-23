@@ -9,9 +9,10 @@ other.
   chosen in the tree are opened first.
 - The last, empty row takes a new position; pasting takes one ``x y`` per line.
 - Detect replaces the list with the stars ``daofind`` finds (its defaults).
-- Load reads any table with pixel positions, or with RA and Dec (placed with
-  the image's WCS); Save writes ``id, x, y`` and, with a WCS, ``ra, dec`` in
-  degrees, which the CLI's ``--positions`` reads too.
+- Load reads any table with pixel positions, or with RA and Dec (in the units of
+  the columns, or in degrees; placed with the image's WCS). Rows without a
+  position are left out. Save writes ``id, x, y`` and, with a WCS, ``ra, dec``
+  in degrees, which the CLI's ``--positions`` reads too.
 
 Positions are 0-based pixels.
 """
@@ -70,16 +71,13 @@ def table_positions(table: Any, wcs: WCS | None) -> list[Point]:
     Pixel columns are used as they are; without them ``sky``, or ``ra`` and
     ``dec``, are placed with ``wcs``.
     """
-    names = next((pair for pair in POSITION_COLUMNS if set(pair) <= set(table.colnames)), None)
-    if names is not None:
+    if any(set(pair) <= set(table.colnames) for pair in POSITION_COLUMNS):
         xs, ys = Fixer.positions(table)
-        for name in names:
-            xs = np.where(np.asarray(getattr(table[name], "mask", False)), np.nan, xs)
     else:
         if "sky" in table.colnames:
             coords = parse_coords(skys=table["sky"])
         elif {"ra", "dec"} <= set(table.colnames):
-            coords = parse_coords(ra=list(table["ra"]), dec=list(table["dec"]))
+            coords = parse_coords(ra=table["ra"], dec=table["dec"])
         else:
             raise ValueError("no x/y, x_centroid/y_centroid or ra/dec columns")
         if wcs is None:
@@ -330,7 +328,8 @@ class PositionsBox(QtWidgets.QWidget):
         if self.picker.path is None and viewer is not None and viewer.frame is not None:
             self.picker.look_at(viewer.frame)
         try:
-            points = table_positions(Fixer.read_table(name), self.picker.wcs)
+            table = Fixer.read_table(name)
+            points = table_positions(table, self.picker.wcs)
             if not points:
                 raise ValueError("no positions in it")
         except Exception as exc:
@@ -338,7 +337,9 @@ class PositionsBox(QtWidgets.QWidget):
             self.main.show_message(f"{Path(name).name} not loaded: {exc}", error=True)
             return
         self.picker.replace(points)
-        self.main.show_message(f"Loaded {len(points)} position(s) from {Path(name).name}")
+        without = len(table) - len(points)
+        self.main.show_message(f"Loaded {len(points)} position(s) from {Path(name).name}"
+                               + (f"; {without} row(s) have none" if without else ""))
 
     def table(self) -> QTable:
         """Return the list as a table: ``id, x, y`` and, with a WCS, ``ra, dec`` in degrees."""

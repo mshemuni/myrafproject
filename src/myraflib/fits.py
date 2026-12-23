@@ -902,8 +902,9 @@ class Fits:
         """Return the pixels of sky positions, as a table of ``image``, ``x``, ``y`` and ``sky``.
 
         Give ``skys``, a ``SkyCoord`` or text such as ``"05:41:00 -02:27:00"``, one or many; or ``ra`` and
-        ``dec``, as numbers in degrees or as text with the RA in hours. The pixels count from 0
-        and may be outside the image. The image needs a WCS: :meth:`solve_field` finds it.
+        ``dec``, as numbers in degrees, with a unit (a table's columns too), or as text with the RA in
+        hours. The pixels count from 0 and may be outside the image. The image needs a WCS:
+        :meth:`solve_field` finds it.
 
         >>> table = Fits.sample().skys_to_pixels("05:41:00 -02:27:00")
         >>> table.round(1)
