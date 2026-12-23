@@ -738,10 +738,15 @@ def test_analyze(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: 
     code, out, _ = run(capsys, "analyze", "-f", "json")
     found = rows(out)
     assert code == 0 and found[0]["session"] == session.name and found[0]["finished"] == 1
+    code, out, _ = run(capsys, "analyze", "--batches", session.name, "-f", "json")
+    assert code == 0 and rows(out)[0]["batch"] == 1 and rows(out)[0]["finished"] == 1
     code, _, err = run(capsys, "analyze", "--restore", session.name)
     assert code == 2 and "--restore needs --output-dir" in err
     code, _, err = run(capsys, "analyze", "--restore", session.name, "-o", str(tmp_path / "restored"))
     assert code == 0 and (tmp_path / "restored" / "stars.fits").is_file()
+    code, _, err = run(capsys, "analyze", "--restore", session.name, "-o", str(tmp_path / "restored"))
+    assert code == 1 and "stars.fits exists" in err
+    assert run(capsys, "analyze", "--restore", session.name, "-o", str(tmp_path / "restored"), "--overwrite")[0] == 0
     assert len(spilled) == 1  # kept alive until here: its file is the finished frame
     code, _, err = run(capsys, "analyze", "--delete", session.name)
     assert code == 0 and "freed" in err

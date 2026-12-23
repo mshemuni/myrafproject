@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from myrafgui.forms.align import AlignForm
+from myrafgui.forms.analyze import StorageForm
 from myrafgui.forms.arithmetic import ArithmeticForm
 from myrafgui.forms.astrometry import AstrometryForm
 from myrafgui.forms.calibration import CCDProcForm, CombineForm, CosmicCleanForm
@@ -82,7 +83,8 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
              lambda window: window.open_once(ArithmeticForm, "Arithmetic", 500, 340)),
         Tool("Import pictures, video or cube", "Make FITS files from pictures, a video or a FITS cube",
              lambda window: window.open_once(ImportForm, "Import", 520, 340)),
-        Tool("Analyze storage", "Restore or delete leftover temporary files"),
+        Tool("Analyze storage", "Restore or delete leftover temporary files",
+             lambda window: window.open_once(StorageForm, "Analyze storage", 680, 400).refresh()),
         Tool("Observatories", "Your observatories"),
         Tool("Settings", "Theme, workers, memory, API key"),
         Tool("Log", "MYRaf's log"),

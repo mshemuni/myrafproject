@@ -28,7 +28,7 @@ from myrafgui.tools import GROUPS, NOT_YET, Tool
 from myrafgui.ui.ui_main_window import Ui_MainWindow
 from myrafgui.viewer import Viewer
 from myrafgui.widgets import Toaster
-from myraflib import version_string
+from myraflib import temp, version_string
 from myraflib.config import config
 
 logger = logging.getLogger(__name__)
@@ -46,6 +46,7 @@ class MainWindow(QtWidgets.QMainWindow):
     """MYRaf's window. Library calls run through :attr:`jobs`, one at a time, off the main thread."""
 
     files_changed = QtCore.Signal(list)  # paths MYRaf changed: windows showing their headers read them again
+    disk_low = QtCore.Signal(str)  # the disk check's message, from any thread
 
     def __init__(self) -> None:
         super().__init__()
@@ -69,6 +70,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.resize(1280, 800)
         self.ui.actionFullScreen.setChecked(self.isFullScreen())
         self.ui.actionTabs.setChecked(bool(config.get("gui.tabs")))
+        self.disk_notice: Toaster | None = None
+        self.disk_low.connect(self.show_disk_notice)
+        self._tell_disk = self.disk_low.emit
+        temp.on_disk_notice = self._tell_disk
 
     # ----- menus and the tool panel -------------------------------------------
 
@@ -279,6 +284,12 @@ class MainWindow(QtWidgets.QMainWindow):
         (logger.error if error else logger.info)("%s", message)
         return Toaster.show_message(self.ui.mdi, message, error=error)
 
+    def show_disk_notice(self, message: str) -> None:
+        """Say that MYRaf's leftovers fill the disk, and offer Analyze storage; once while MYRaf runs."""
+        if self.disk_notice is None:
+            self.disk_notice = Toaster.show_message(self.ui.mdi, message, buttons=(
+                ("Analyze storage", lambda: self.open_tool("Analyze storage")), ("Not now", lambda: None)))
+
     # ----- closing ----------------------------------------------------------
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802 (Qt's name)
@@ -287,4 +298,6 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.jobs.busy():
             self.jobs.stop_all()
             self.jobs.wait(10000)
+        if temp.on_disk_notice is self._tell_disk:
+            temp.on_disk_notice = None
         super().closeEvent(event)

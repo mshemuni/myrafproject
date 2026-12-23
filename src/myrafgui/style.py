@@ -55,6 +55,8 @@ QToolTip {{ background: {button}; color: {text}; border: 1px solid {border}; bor
 
 QFrame#toaster {{ background: {button}; border: 1px solid {border}; border-radius: 6px; }}
 QFrame#toaster[role="error"] {{ background: #aa3333; }}
+QFrame#toaster QPushButton {{ background: {checked}; }}
+QFrame#toaster QPushButton:hover {{ background: {accent}; color: {accent_text}; }}
 
 QPushButton, QToolButton {{
     background: {button}; color: {text}; border: none; border-radius: 6px;

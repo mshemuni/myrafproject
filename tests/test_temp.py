@@ -195,6 +195,52 @@ def test_analyze_restore_and_clean(temp_folder: Path) -> None:
     assert temp.clean(old.name) > 0 and not old.exists()
 
 
+def test_batches_of_a_session(temp_folder: Path) -> None:
+    old = _leftover(temp_folder, frames=3, finished=2)
+    table = temp.batches(old.name)
+    assert table.colnames == ["batch", "operation", "date", "frames", "finished"]
+    assert [tuple(row) for row in table] == [(1, "shift", "2026-12-01T10:00:00+00:00", 3, 2)]
+    next((old / "batch1").glob("00001_*")).unlink()  # a frame no longer used is deleted: it cannot be restored
+    assert temp.batches(old.name)["finished"].tolist() == [1] == temp.analyze()["finished"].tolist()
+    assert len(FitsArray.restore(old.name)) == 1
+    empty = temp_folder / f"{temp.PREFIX}{_dead_pid()}-solve-x"
+    empty.mkdir()
+    assert len(temp.batches(empty.name)) == 0
+    with pytest.raises(FileNotFoundError, match="no MYRaf temporary session"):
+        temp.batches("other")
+
+
+def test_restore_into_a_folder(temp_folder: Path, tmp_path: Path) -> None:
+    old, folder = _leftover(temp_folder, frames=3, finished=2), tmp_path / "back"
+    restored = FitsArray.restore(old.name, save_to=folder)
+    assert restored.files() == [folder / "frame1.fits", folder / "frame2.fits"]
+    assert [float(image.data()[0, 0]) for image in restored] == [1.0, 2.0]
+    (folder / "frame1.fits").unlink()
+    with pytest.raises(OverwriteError, match="frame2.fits exists"):
+        FitsArray.restore(old.name, save_to=folder)
+    assert not (folder / "frame1.fits").exists()  # refused before anything is written
+    assert len(FitsArray.restore(old.name, save_to=folder, overwrite=True)) == 2
+
+
+def test_restore_without_finished_frames(temp_folder: Path, tmp_path: Path) -> None:
+    old = _leftover(temp_folder, finished=0)
+    with pytest.raises(ValueError, match="has no finished frames in its last batch"):
+        FitsArray.restore(old.name, save_to=tmp_path / "back")
+    with pytest.raises(ValueError, match="has no finished frames in batch 1"):
+        FitsArray.restore(old.name, batch=1)
+    assert not (tmp_path / "back").exists()
+
+
+def test_clean_says_what_it_could_not_delete(temp_folder: Path, monkeypatch: pytest.MonkeyPatch,
+                                             caplog: pytest.LogCaptureFixture) -> None:
+    old = _leftover(temp_folder)
+    monkeypatch.setattr(temp.shutil, "rmtree", lambda path, ignore_errors: None)
+    with caplog.at_level(logging.INFO, logger="myraflib.temp"):
+        assert temp.clean(old.name) == 0
+    assert "deleted 0 MYRaf temporary session(s)" in caplog.text
+    assert f"could not delete all of {old.name}" in caplog.text
+
+
 def test_session_names_are_checked(temp_folder: Path) -> None:
     _leftover(temp_folder)
     for name in ("myraf-nothing", "../tmp", "other"):
@@ -310,8 +356,11 @@ def test_disk_check(temp_folder: Path, monkeypatch: pytest.MonkeyPatch, caplog: 
     used = temp._folder_size(old)
     usage = SimpleNamespace(total=used * 10, free=used // 2)
     monkeypatch.setattr(temp.psutil, "disk_usage", lambda path: usage)
+    told: list[str] = []
+    monkeypatch.setattr(temp, "on_disk_notice", told.append)
     with caplog.at_level(logging.WARNING, logger="myraflib.temp"):
         message = temp.disk_check()
+    assert told == [message]
     assert message is not None and message.startswith("Disk 95% full. MYRaf leftovers use 10% (")
     assert message.endswith("Cleaning would bring free space from 5% to 15%.") and message in caplog.text
     usage.free = used * 5  # plenty of free space

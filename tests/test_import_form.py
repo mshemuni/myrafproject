@@ -250,6 +250,7 @@ def test_cancel_keeps_the_finished_files(form: ImportForm, qtbot: Any, pictures:
     form.ui.folder.setText(str(tmp_path / "out"))
     form.ui.runButton.click()
     assert form.ui.summary.text() == "running…" and form.run() is None
+    qtbot.waitUntil(lambda: form.main.jobs.current is not None, timeout=10000)
     form.main.jobs.cancel()
     _settle(form, qtbot)
     assert "Import: cancelled; the files already finished are kept" in _messages(form)
