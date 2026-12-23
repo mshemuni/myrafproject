@@ -47,6 +47,7 @@ from ginga.qtw.ImageViewQt import CanvasView
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
+from myrafgui.marks import Layers
 from myrafgui.picking import REACH, Overlay, Picker
 from myrafgui.ui.ui_viewer import Ui_Viewer
 from myraflib.config import config
@@ -238,6 +239,7 @@ class Viewer(QtWidgets.QWidget):
         self._pressed: QtCore.QPoint | None = None  # where the right button went down
         self.picker: Picker | None = None  # what a form picks here, if any
         self._overlays: list[tuple[CanvasView, Overlay]] = []
+        self.layers: Layers | None = None  # the marks of result tables
         self._down: QtCore.QPointF | None = None  # where the left button went down, while picking
         self._taken = self._dragging = False  # the press is the picker's; it has moved
         self._group_before = 0  # the button group shown before picking
@@ -662,6 +664,35 @@ class Viewer(QtWidgets.QWidget):
         """Open a context menu and wait for the choice (tests replace this)."""
         menu.exec(position)
 
+    # ----- marks of result tables ---------------------------------------------
+
+    def show_layers(self, layers: Layers) -> None:
+        """Draw the marks of result tables on the images from now on, under what is picked."""
+        self.layers = layers
+        for view in self.canvases:
+            view.get_canvas().add(Overlay(self._draw_layers))
+        layers.changed.connect(self._redraw_layers)
+
+    def _draw_layers(self, view: CanvasView, context: Any) -> None:
+        frame = self.frame_on(view)
+        if frame is not None and self.layers is not None:
+            self.layers.draw(frame.path, view, context)
+
+    def _redraw_layers(self) -> None:
+        for view in self.canvases:
+            view.redraw(whence=3)
+
+    def frame_on(self, view: CanvasView) -> Frame | None:
+        """Return the frame ``view`` shows."""
+        return self.frame
+
+    def look_at(self, path: Path, x: float, y: float) -> None:
+        """Show the frame of ``path`` with ``(x, y)`` in the middle; a view that shows the whole image stays."""
+        self.set_playing(False)
+        self.show_frame(self.paths.index(path))
+        if not self.auto_fit:
+            self.canvas.set_pan(x, y)
+
     # ----- picking ----------------------------------------------------------
 
     def set_picker(self, picker: Picker | None) -> None:
@@ -684,7 +715,7 @@ class Viewer(QtWidgets.QWidget):
             self.set_playing(False)
             self.addActions(picker.actions())
             for view in self.canvases:
-                overlay = Overlay(picker)
+                overlay = Overlay(picker.draw)
                 view.get_canvas().add(overlay)
                 self._overlays.append((view, overlay))
             picker.changed.connect(self._picks_changed)

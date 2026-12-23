@@ -92,6 +92,10 @@ class CompareViewer(Viewer):
 
     # ----- the two images -----------------------------------------------------
 
+    def frame_on(self, view: CanvasView) -> Frame | None:
+        """Return the frame ``view`` shows (A for A − B, which has A's pixel positions)."""
+        return self.second_frame if view is self.second else self.frame
+
     def _show_second(self) -> None:
         """Show B, and what depends on both images."""
         try:

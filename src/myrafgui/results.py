@@ -11,6 +11,10 @@
 - Copy (Ctrl+C) puts the selected cells on the clipboard with their column
   titles, ready for a spreadsheet; without a selection, the whole table.
 - Copy, Export and Plot work on what is shown: the filtered rows, as sorted.
+- A table with pixel positions can mark them on the images in the viewers
+  (Marks; :mod:`myrafgui.marks`): the rows shown are marked, the selected
+  ones in orange. Show (Ctrl+I, or a double-click on a row) goes to the row's
+  position in a viewer.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import numpy.typing as npt
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
+from myrafgui.marks import TableMarks, position_columns
 from myrafgui.ui.ui_results import Ui_Results
 from myraflib.utils import Fixer
 
@@ -296,6 +301,7 @@ class ResultWindow(QtWidgets.QWidget):
         self.plot_action = self._action("Plot…", "Ctrl+P", self.plot, self.ui.plotButton)
         self.plot_action.setEnabled(any(map(self.model.numeric, range(len(self.model.names)))))
         self.ui.plotButton.setEnabled(self.plot_action.isEnabled())
+        self._add_marks()
         view.customContextMenuRequested.connect(self._context_menu)
         self.typing = QtCore.QTimer(self, singleShot=True, interval=200)  # filter once the typing pauses
         self.typing.timeout.connect(self.apply_filter)
@@ -314,6 +320,85 @@ class ResultWindow(QtWidgets.QWidget):
         self.addAction(action)
         return action
 
+    # ----- marks on the images ----------------------------------------------------
+
+    def _add_marks(self) -> None:
+        """Offer marks and Show for a table with images and pixel positions; hide their buttons for others."""
+        self.marks: TableMarks | None = None
+        self.changed_images: set[Path] = set()  # written since the table was made
+        ui, columns = self.ui, position_columns(self.model.names)
+        for button in (ui.marksButton, ui.showButton):
+            button.setVisible(columns is not None)
+        if columns is None:
+            return
+        images, xs, ys = (self.model.values[self.model.names.index(name)] for name in ("image", *columns))
+        self.marks = TableMarks(images, xs, ys, self._row_names(), self)
+        self.marks_action: QtGui.QAction = self._action(
+            "Marks", "", lambda: self.show_marks(self.marks_action.isChecked()), ui.marksButton)
+        self.marks_action.setCheckable(True)
+        ui.marksButton.setToolTip("Mark the rows shown on the images in the viewers")
+        self.show_action = self._action("Show", "Ctrl+I", self.show_on_image, ui.showButton)
+        ui.showButton.setToolTip("Go to the row's position on its image (Ctrl+I, or double-click the row)")
+        ui.table.doubleClicked.connect(lambda index: self.show_on_image())
+        ui.table.selectionModel().selectionChanged.connect(lambda *args: self._mark_rows())
+        self.model.modelReset.connect(self._mark_rows)
+        self.main.files_changed.connect(self._images_changed)
+
+    def _row_names(self) -> list[str]:
+        """Return what each mark is called: the row's ``id`` or ``label``, else its number in the table."""
+        for name in ("id", "label"):
+            if name in self.model.names:
+                return [str(value) for value in self.model.values[self.model.names.index(name)].tolist()]
+        return [str(number) for number in range(1, len(self.model.plain) + 1)]
+
+    def show_marks(self, on: bool = True) -> None:
+        """Mark the rows shown on the images, or stop."""
+        if self.marks is None:
+            return
+        self.marks_action.setChecked(on)
+        self.ui.marksButton.setChecked(on)
+        if on:
+            self.main.layers.add(self.marks)
+        else:
+            self.main.layers.remove(self.marks)
+        self.ui.marksButton.setIcon(style.dot_icon(self.marks.colour) if on else QtGui.QIcon())
+
+    def _mark_rows(self) -> None:
+        """Mark the rows shown, the selected ones highlighted."""
+        if self.marks is not None:
+            ranges = list(self.ui.table.selectionModel().selection())
+            places = sorted({row for each in ranges for row in range(each.top(), each.bottom() + 1)})
+            chosen = [row for row in places if row < len(self.model.rows)]  # a new filter keeps no selection
+            self.marks.set_rows(self.model.rows, self.model.rows[chosen])
+
+    def show_on_image(self) -> None:
+        """Go to the current row's position (without one, the first row's) in a viewer; open one if none has it."""
+        if self.marks is None or not len(self.model.rows):
+            return
+        current = self.ui.table.currentIndex()
+        path, x, y = self.marks.place(int(self.model.rows[current.row() if current.isValid() else 0]))
+        viewer = self.main.viewer_of(path)
+        if viewer is None:
+            files = self.marks.files()
+            if path not in files:
+                self.main.show_message(f"{path.name} is not there any more", error=True)
+                return
+            viewer = self.main.display(files, self.title)
+        viewer.look_at(path, x, y)
+        self.show_marks()
+        self.main.activate(viewer)
+
+    def _images_changed(self, paths: list[Path]) -> None:
+        """Say that an image was written since: the positions may not fit it any more."""
+        if self.marks is not None:
+            self.changed_images |= set(paths) & set(self.marks.images)
+            self._summary()
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802 (Qt's name)
+        """Take the marks off the images."""
+        self.show_marks(False)
+        super().closeEvent(event)
+
     # ----- filtering ------------------------------------------------------------
 
     def apply_filter(self) -> None:
@@ -331,6 +416,8 @@ class ResultWindow(QtWidgets.QWidget):
         text = f"{shown} of {total} rows" if shown != total else f"{total} row" + ("" if total == 1 else "s")
         if Fixer.origin_note(self.model.plain):
             text += " · positions count from 0"
+        if self.changed_images:
+            text += f" · {len(self.changed_images)} image(s) changed since"
         self.ui.summary.setText(text)
 
     # ----- copy, export, plot -----------------------------------------------------
@@ -361,5 +448,8 @@ class ResultWindow(QtWidgets.QWidget):
 
     def _context_menu(self, position: QtCore.QPoint) -> None:
         menu = QtWidgets.QMenu(self)
+        if self.marks is not None:
+            menu.addActions([self.marks_action, self.show_action])
+            menu.addSeparator()
         menu.addActions([self.copy_action, self.export_action, self.plot_action])
         self.main.show_menu(menu, self.ui.table.viewport().mapToGlobal(position))

@@ -645,6 +645,24 @@ class Fits:
         """Return the 2-D background and its RMS (photutils ``Background2D``, SExtractor's defaults)."""
         return _detection.background(self._loaded(), box_size, filter_size)
 
+    def background_level(self, box_size: int = 64, filter_size: int = 3) -> QTable:
+        """Return the sky's level and noise, the medians of :meth:`background`: ``image, background, rms``."""
+        table = _detection.background_level(self._loaded(), box_size, filter_size)
+        table.add_column([self._label], name="image", index=0)
+        return table
+
+    def background_map(self, save_to: str | Path, box_size: int = 64, filter_size: int = 3, rms: bool = False) -> Fits:
+        """Return the 2-D background (with ``rms`` its RMS) as an image, written to the folder ``save_to``.
+
+        It is another image, not a change of this one, so ``save_to`` is required.
+        """
+        return self._settle(self._background_map(box_size, filter_size, rms), save_to)
+
+    def _background_map(self, box_size: int = 64, filter_size: int = 3, rms: bool = False) -> Fits:
+        """Return the result of :meth:`background_map` as a new image in memory."""
+        return self._derived(_detection.background_map(self._loaded(), box_size, filter_size, rms), "background_map",
+                             {"box_size": box_size, "filter_size": filter_size, "rms": rms})
+
     def extract(self, threshold: float = 1.5, n_pixels: int = 5, deblend: bool = True, n_levels: int = 32,
                 contrast: float = 0.005, box_size: int = 64, filter_size: int = 3) -> QTable:
         """Return the sources in the image, SExtractor style, with photutils ``SourceCatalog``'s default columns.

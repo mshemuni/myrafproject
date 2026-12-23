@@ -244,7 +244,7 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 | `cosmic_clean` / Cosmic cleaner form | `myraf clean` |
 | `zero/dark/flat_correction`, `ccdproc` / CCDProc form | `myraf ccdproc` |
 | `combine`, `zero/dark/flat_combine` / Combine form | `myraf combine --kind zero|dark|flat|plain` |
-| `background`, `extract`, `daofind` / Detection form | `myraf background`, `myraf extract`, `myraf daofind` |
+| `background`, `background_level`, `background_map`, `extract`, `daofind` / Detection form | `myraf background`, `myraf extract`, `myraf daofind` |
 | `photometry` / Photometry form | `myraf phot` |
 | `pixels_to_skys`, `skys_to_pixels`, `map_to_sky` / WCS form | `myraf p2s`, `myraf s2p`, `myraf map2sky` |
 | `solve_field` / Astrometry form | `myraf solve` |
@@ -304,6 +304,7 @@ src/myrafgui/
   viewer.py         image window (ginga): Single and Play modes, Blink, view controls, the picking mode
   keywords.py       choosing header keywords and their order: Group by and Hselect
   picking.py        what a form picks on the image: marks, or a rectangle; undo, actions, drawing
+  marks.py          marks on the images for the rows of result tables
   positions.py      a form's list of positions, in step with the marks: Pick on image, Detect, Load, Save
   compare.py        Compare: two linked images in one viewer, A − B, Swap
   results.py        result window for any QTable: sort, filter, Copy, Export, Plot
@@ -351,7 +352,15 @@ src/myrafgui/
 - **Photometry form:** fields for the IRAF parameters (apertures, annulus, dannulus, zmag, itime, epadu, readnoise, centering and sky algorithms) and for tracking (`track`, `reference`), passed to `photometry(...)`. The readnoise field's tooltip says it is recorded only and does not change the errors. The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
 - **Theme setting:** "System" or a qt-themes theme (default `one_dark_two`); v3's custom colours (`SCHEMA`) become a MYRaf theme.
 - **Analyze storage window** (Tools → Analyze storage): lists leftover temporary sessions with size, date, frames and status, with Restore (opens the finished frames) and Delete for each. It never opens on its own. At startup and before spilling, the GUI checks free disk space; only if it is low and MYRaf leftovers use space does a small notice offer to open the window.
-- **Detection form:** `background` opens as an image in the "unsaved" group; stars from `extract` and `daofind` show as marks in the viewer, and the result table has "Use in Photometry", which copies them into the Photometry form's list.
+- **Detection form** (issue #44): one list chooses what to find, and only its options show.
+  - Sources (`extract`) and stars (`daofind`) open in a result window and are marked on the images; a viewer opens if none has one of the files. The noise of `daofind` is measured on each image unless given, and is not kept in the settings.
+  - Sky background: a table of each image's level and RMS (`background_level`), or with "Save to" its maps, background or RMS (`background_map`), as a new group. There is no "unsaved" group: maps are always files.
+  - Options are kept under v3's keys (`operations.photometry.sextractor`); new files start with SExtractor's and IRAF's defaults, "Defaults" sets them.
+- **Marks of result tables** (`marks.py`, issue #44): any result table with `image` and pixel positions has Marks and Show.
+  - Marks draws the rows shown on their own image in every viewer, Compare included: the filter hides marks, the selected rows are orange, each table has its own colour. Closing the table removes them. They only show; picking is drawn over them.
+  - Show (Ctrl+I, or a double-click on the row) goes to the row's frame and position, and opens a viewer if none has the image.
+  - The table says when one of its images was changed since.
+  - "Use in Photometry", which copies the rows shown into the Photometry form's list, comes with that form (issue #45).
 - **Astrometry form:** calls `solve_field`, with the astrometry.net API key field from the settings.
 - **Import form:** `from_image` (pictures), `from_video` and `from_cube`; the frames go to the "unsaved" group until saved.
 - **WCS form:** `skys_to_pixels` accepts typed RA/Dec in degrees or sexagesimal.
@@ -379,7 +388,7 @@ src/myrafgui/
     | Viewer, while picking | Select all (Ctrl+A), Deselect all (Esc), Remove selected (Delete), Remove all (asks when there are many), Snap to star, Add mark here, Undo (Ctrl+Z), Finish picking |
     | Viewer, otherwise | Fit (Home), Reset view, Copy position (x, y, and RA/Dec with a WCS; Ctrl+C copies the cursor's) |
     | File tree | Rename group (F2), Merge groups (Ctrl+M), Group by…, Show, Show in new viewer, Play, Compare (two selected), Remove from list (Delete), Show in folder, Save as… |
-    | Result table | Copy, Export…, Plot… |
+    | Result table | Marks, Show (tables with pixel positions); Copy, Export…, Plot… |
     | Empty MDI area | Tile, Cascade, Tabs |
 - **Settings:**
   - `settings.json` and `observatories.json` keep their current file names and structure, so existing users keep their settings.
@@ -460,7 +469,7 @@ src/myrafgui/
    - **7b.** Working with files: the tool panel, the rest of the menu bar, Ctrl+K, the status bar's segmented progress and Cancel, `BaseForm`, `viewer.py` (Single, Play, Compare, view controls, picking), `results.py`, and the context menus. In four parts (split in v0.0.104), each with its context menus: the window shell and `BaseForm` (issue #24), the result window with the Statistics form brought forward from 7e (#25), Compare and Blink (#26), picking (#27).
    - **7c.** Header forms: Header, Hedit, Hselect, Hcalc, history. In two parts: Header (with history) and Hselect (issue #32), the header calculator (#33); Hedit was built in 7a.
    - **7d.** Processing forms: Arithmetic, Shift, Rotate, Crop, Bin, Align, Cosmic, CCDProc, Combine. In three parts: Shift, Rotate, Crop and Bin (issue #37); Arithmetic and Align, which need a second image (#38); CCDProc, Combine and Cosmic clean (#39).
-   - **7e.** Measurement forms: Detection, Photometry (with tracking), WCS, Astrometry.
+   - **7e.** Measurement forms: Detection, Photometry (with tracking), WCS, Astrometry. In three parts: Detection and the marks on the images (issue #44); Photometry with tracking (#45); WCS and Astrometry (#46).
    - **7f.** Tools: import video and cubes, Analyze storage window and disk notice, Observatories, Settings, About, Log.
 8. **Docs.**
    - Write the docs fresh: an overview of the in-memory model, per-method API pages (generated), the CLI with tab-completion setup, the GUI, and example notebooks.
@@ -565,10 +574,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.112**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.113**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.113 | 2026-12-23 | Detection form and marks of result tables on the images described (issue #44); phase 7e split into three parts (#44–#46). New library methods `background_level` (level and RMS as a table) and `background_map` (written to a folder), shared by the form and `myraf background`; background maps no longer go to an "unsaved" group, which v0.0.101 removed. A batch may have images without sources, and mix images with and without a WCS (`sky_centroid` is then missing for those without). |
 | v0.0.112 | 2026-12-23 | Calibration forms described (issue #39), the last part of phase 7d: CCDProc, Combine and Cosmic clean. Corrections check every image before changing any and refuse a master that is one of the images in place; default options in the settings are now IRAF's and the library's, v3 files keep their own. |
 | v0.0.111 | 2026-12-23 | Arithmetic and Align forms described (issue #38), with one field for choosing a second image (`choosing.py`). In place, an operand, reference or master that is itself one of the images is copied before the batch; crossed pairs are refused. |
 | v0.0.110 | 2026-12-23 | Phase 7d split into three parts (issues #37–#39). Geometry forms described (#37): shared resampling options, the rectangle of Crop drawn or typed, `FitsArray.crop` refuses before any file has changed; forms say how many files they changed or wrote. |

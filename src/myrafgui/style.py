@@ -178,6 +178,19 @@ def tool_icon(name: str) -> QtGui.QIcon:
     return QtGui.QIcon(pixmap)
 
 
+def dot_icon(colour: str) -> QtGui.QIcon:
+    """Return a round dot in ``colour``."""
+    pixmap = QtGui.QPixmap(32, 32)
+    pixmap.fill(QtGui.QColor(0, 0, 0, 0))
+    painter = QtGui.QPainter(pixmap)
+    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    painter.setBrush(QtGui.QColor(colour))
+    painter.setPen(QtGui.QColor(colours().border))
+    painter.drawEllipse(4, 4, 24, 24)
+    painter.end()
+    return QtGui.QIcon(pixmap)
+
+
 def colours() -> Colours:
     """Return the colours of the flat theme in use, or ones read from the application's palette."""
     app = QtWidgets.QApplication.instance()

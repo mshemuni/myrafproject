@@ -71,8 +71,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
             "apertures": [],
             "headers_to_extract": [],
             "sextractor": {
-                "extract": {"sigma": 5.0, "maximum_area": 5.0},
-                "daofind": {"sigma": 3.0, "fwhm": 3.0, "threshold": 5.0},
+                # SExtractor's and IRAF's options. sigma: extract's threshold; maximum_area: its fewest pixels.
+                "extract": {"sigma": 1.5, "maximum_area": 5.0, "deblend": True, "n_levels": 32, "contrast": 0.005,
+                            "box_size": 64, "filter_size": 3},
+                # sigma: v3's clipping of the sky statistics, which v4 does not have.
+                "daofind": {"sigma": 3.0, "fwhm": 2.5, "threshold": 4.0, "ratio": 1.0, "theta": 0.0,
+                            "sigma_radius": 1.5, "sharpness_low": 0.2, "sharpness_high": 1.0, "roundness_low": -1.0,
+                            "roundness_high": 1.0, "exclude_border": False},
             },
         },
     },

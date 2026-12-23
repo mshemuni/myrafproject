@@ -111,6 +111,7 @@ class BaseForm(QtWidgets.QWidget):
         self.confirmed = False
         self.subject = ""  # what the last run worked on, for titles
         self.save_to: Path | None = None  # where the last run wrote; None: the files themselves
+        self.paths: list[Path] = []  # the files the last run worked on
         self.ui.outputRow.setVisible(self.makes_images)
         self.ui.defaultsButton.setVisible(self.has_defaults)
         if self.one_file:
@@ -251,7 +252,7 @@ class BaseForm(QtWidgets.QWidget):
         if self.one_file and save_to is not None and not self._may_replace(save_to):
             return None
         self.save_settings()
-        self.save_to = save_to
+        self.save_to, self.paths = save_to, paths
         self.subject = name if whole else paths[0].name if len(paths) == 1 else f"{len(paths)} files of {name}"
 
         def ended() -> None:

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from myrafgui.forms.align import AlignForm
 from myrafgui.forms.arithmetic import ArithmeticForm
 from myrafgui.forms.calibration import CCDProcForm, CombineForm, CosmicCleanForm
+from myrafgui.forms.detection import DetectionForm
 from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
 from myrafgui.forms.header import HeaderCalculatorForm, HeaderForm, HselectForm
 from myrafgui.forms.statistics import StatisticsForm
@@ -54,7 +55,8 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
     "Measure": (
         Tool("Statistics", "Image statistics (imstat) and pixel values",
              lambda window: window.open_once(StatisticsForm, "Statistics", 580, 480)),
-        Tool("Detection", "Background and star finding (extract, daofind)"),
+        Tool("Detection", "Background and star finding (extract, daofind)",
+             lambda window: window.open_once(DetectionForm, "Detection", 440, 470)),
         Tool("Photometry", "Aperture photometry (phot), with star tracking"),
         Tool("WCS", "Convert between pixels and sky coordinates"),
         Tool("Astrometry", "Plate solving with astrometry.net"),

@@ -20,6 +20,7 @@ from myrafgui.filetree import FileTree
 from myrafgui.hedit import HeditWindow
 from myrafgui.importing import FILE_FILTER, ImportDialog, read_in_background
 from myrafgui.jobs import Job, Jobs
+from myrafgui.marks import Layers
 from myrafgui.palette import CommandPalette, entries
 from myrafgui.results import ResultWindow
 from myrafgui.statusbar import StatusBar
@@ -53,6 +54,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setWindowIcon(icon())
         self.setWindowTitle(f"MYRaf {version_string()}")
         self.jobs = Jobs(self)
+        self.layers = Layers(self)  # the marks of result tables, drawn by every viewer
         self.files = FileTree(self.ui.fileTree, self)
         self.files.display_requested.connect(self.display)
         self.status = StatusBar(self.ui.statusbar, self.jobs)
@@ -149,6 +151,7 @@ class MainWindow(QtWidgets.QMainWindow):
             active.setWindowTitle(title)
             return viewer
         viewer = Viewer(paths)
+        viewer.show_layers(self.layers)
         viewer.cursor_moved.connect(self.status.show_cursor)
         window = self.add_window(viewer, title)
         window.resize(640, 860)  # tall enough for a square image under the info and buttons
@@ -157,6 +160,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def compare(self, first: str | Path, second: str | Path) -> CompareViewer:
         """Show two files side by side in a new window."""
         viewer = CompareViewer(first, second)
+        viewer.show_layers(self.layers)
         viewer.cursor_moved.connect(self.status.show_cursor)
         self.add_window(viewer, viewer.windowTitle()).resize(960, 720)
         return viewer
@@ -166,6 +170,13 @@ class MainWindow(QtWidgets.QMainWindow):
         order = QtWidgets.QMdiArea.WindowOrder.ActivationHistoryOrder
         viewers = [window.widget() for window in self.ui.mdi.subWindowList(order)]
         return next((viewer for viewer in reversed(viewers) if isinstance(viewer, Viewer)), None)
+
+    def viewer_of(self, path: Path) -> Viewer | None:
+        """Return the viewer used last among those with ``path`` as a frame, or ``None``."""
+        order = QtWidgets.QMdiArea.WindowOrder.ActivationHistoryOrder
+        viewers = [window.widget() for window in self.ui.mdi.subWindowList(order)]
+        return next((viewer for viewer in reversed(viewers) if isinstance(viewer, Viewer) and path in viewer.paths),
+                    None)
 
     def activate(self, widget: QtWidgets.QWidget) -> None:
         """Bring the window of ``widget`` to the front."""

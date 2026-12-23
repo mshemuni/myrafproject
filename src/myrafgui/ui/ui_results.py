@@ -54,6 +54,17 @@ class Ui_Results(object):
 
         self.buttonLayout.addWidget(self.summary)
 
+        self.marksButton = QPushButton(Results)
+        self.marksButton.setObjectName(u"marksButton")
+        self.marksButton.setCheckable(True)
+
+        self.buttonLayout.addWidget(self.marksButton)
+
+        self.showButton = QPushButton(Results)
+        self.showButton.setObjectName(u"showButton")
+
+        self.buttonLayout.addWidget(self.showButton)
+
         self.copyButton = QPushButton(Results)
         self.copyButton.setObjectName(u"copyButton")
 
@@ -80,6 +91,8 @@ class Ui_Results(object):
 
     def retranslateUi(self, Results):
         self.filter.setPlaceholderText(QCoreApplication.translate("Results", u"Filter: words, or a condition such as mean > 100", None))
+        self.marksButton.setText(QCoreApplication.translate("Results", u"Marks", None))
+        self.showButton.setText(QCoreApplication.translate("Results", u"Show", None))
         self.copyButton.setText(QCoreApplication.translate("Results", u"Copy", None))
         self.exportButton.setText(QCoreApplication.translate("Results", u"Export\u2026", None))
         self.plotButton.setText(QCoreApplication.translate("Results", u"Plot\u2026", None))
