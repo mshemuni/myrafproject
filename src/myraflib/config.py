@@ -1,21 +1,18 @@
-"""Settings and observatories, shared by the library, the CLI and the GUI (no Qt).
+"""MYRaf's settings and your observatories: the same for the library, the command line and the window.
 
-``config`` is the one ``Config`` object (``Config()`` always returns it).
+``config`` is the one :class:`Config` there is:
 
-- Files: ``settings.json`` and ``observatories.json`` in v3's folder
-  (``~/.config/MYRaf`` on Linux, ``~/Library/Application Support/MYRaf`` on
-  macOS, ``~/AppData/Local/MYRaf`` on Windows), with v3's structure, so
-  existing users keep their settings. The folder is created when something
-  is first written.
-- Files are read on every call, so a CLI command and an open GUI always see
-  the same values; writes replace the file in one step.
-- Settings: dotted keys (``"edit.wcs.astrometry_apikey"``) with aliases
-  (``"api_key"``). Values are converted to the default's type, so text from
-  the CLI works (``config.set("temp.auto_clean", "false")``).
-- Observatories: the user's own (``lat``/``lon`` in degrees, east-positive,
-  ``height`` in metres) plus every site astropy knows
-  (``EarthLocation.get_site_names()``). Users cannot shadow or remove an
-  astropy site.
+>>> from myraflib.config import config
+>>> config.set("workers", 4)
+4
+>>> config.get("workers")
+4
+
+They are in the files ``settings.json`` and ``observatories.json``, which are read on every
+call: what a command changes, an open window sees. They are in one folder:
+``~/.config/MYRaf`` on Linux, ``~/Library/Application Support/MYRaf`` on macOS, and
+``~/AppData/Local/MYRaf`` on Windows. MYRaf 3 used the same files, so its settings and
+observatories are kept.
 """
 
 from __future__ import annotations
@@ -132,7 +129,7 @@ def _default_folder() -> Path:
 
 
 class Config:
-    """The settings and observatories store; there is only one (a singleton)."""
+    """The settings and the observatories. Use ``config``, the one there is."""
 
     _instance: Config | None = None
     _lock = threading.Lock()
@@ -147,7 +144,7 @@ class Config:
 
     @property
     def folder(self) -> Path:
-        """Return the settings folder (it may not exist yet)."""
+        """The folder of the two files; it is made when something is stored."""
         return _default_folder()
 
     def _read(self, name: str, default: dict[str, Any]) -> dict[str, Any]:
@@ -195,11 +192,11 @@ class Config:
     # ----- settings -------------------------------------------------------
 
     def settings(self) -> dict[str, Any]:
-        """Return every setting (the defaults updated with the stored values), nested as in the file."""
+        """Return every setting as a nested dictionary, as in the file, with the defaults for what is not stored."""
         return Fixer.merge(DEFAULT_SETTINGS, self._read(SETTINGS_FILE, {}))
 
     def keys(self) -> list[str]:
-        """Return the dotted setting keys, then the aliases."""
+        """Return the names of all the settings, then the short names some have (``api_key``)."""
         return sorted(Fixer.flatten(DEFAULT_SETTINGS)) + sorted(ALIASES)
 
     def _key(self, key: str) -> str:
@@ -208,18 +205,21 @@ class Config:
         return key
 
     def get(self, key: str) -> Any:
-        """Return one setting by its dotted key or alias."""
+        """Return the setting ``key``, such as ``"memory.fraction"``."""
         node: Any = self.settings()
         for part in self._key(key).split("."):
             node = node[part]
         return node
 
     def default(self, key: str) -> Any:
-        """Return the default of one setting, whatever is stored."""
+        """Return the default of the setting ``key``, whatever is stored."""
         return copy.deepcopy(Fixer.flatten(DEFAULT_SETTINGS)[self._key(key)])
 
     def set(self, key: str, value: Any) -> Any:
-        """Store one setting, converted to its default's type; return the stored value."""
+        """Store the setting ``key`` and return what was stored: ``value`` as the type its default has.
+
+        Text is therefore fine for any setting: ``config.set("temp.auto_clean", "false")``.
+        """
         key = self._key(key)
         default = Fixer.flatten(DEFAULT_SETTINGS)[key]
         try:
@@ -238,7 +238,7 @@ class Config:
         return converted
 
     def reset(self, key: str | None = None) -> None:
-        """Put one setting, or all of them, back to the default."""
+        """Put the setting ``key`` back to its default, or all settings without it."""
         if key is None:
             self._write(SETTINGS_FILE, copy.deepcopy(DEFAULT_SETTINGS))
             return
@@ -258,15 +258,15 @@ class Config:
             return []
 
     def own_observatories(self) -> list[str]:
-        """Return the names of the user's own observatories."""
+        """Return the names of your own observatories."""
         return sorted(name for name in self._own() if name != RESERVED_OBSERVATORY)
 
     def observatories(self) -> list[str]:
-        """Return the user's observatories, then every site astropy knows."""
+        """Return the names of your own observatories, then of all that astropy knows."""
         return self.own_observatories() + [name for name in self._astropy_sites() if name]
 
     def observatory(self, name: str) -> EarthLocation:
-        """Return the place of a user observatory or an astropy site (``EarthLocation``)."""
+        """Return the place of an observatory, your own or one astropy knows, as an astropy ``EarthLocation``."""
         own = self._own()
         if name in own and name != RESERVED_OBSERVATORY:
             values = own[name]
@@ -283,9 +283,10 @@ class Config:
             raise ConfigError(f"unknown observatory {name!r}; add it with config.add_observatory") from exc
 
     def add_observatory(self, name: str, lat: float, lon: float, height: float = 0.0) -> None:
-        """Add or update one of the user's observatories (degrees; metres).
+        """Store an observatory of your own, or change one: ``lat`` and ``lon`` in degrees, ``height`` in metres.
 
-        ``lon`` counts to the east: -180..180, or 0..360.
+        ``lon`` counts to the east, from -180 to 180 or from 0 to 360. The names astropy knows are
+        refused.
         """
         name = name.strip()
         if not name:
@@ -306,7 +307,7 @@ class Config:
         self._write(OBSERVATORIES_FILE, own)
 
     def remove_observatory(self, name: str) -> None:
-        """Remove one of the user's observatories (astropy sites cannot be removed)."""
+        """Delete one of your own observatories."""
         own = self._own()
         if name not in own or name == RESERVED_OBSERVATORY:
             raise ConfigError(f"{name!r} is not one of your observatories")

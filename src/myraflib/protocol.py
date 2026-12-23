@@ -157,25 +157,27 @@ METHODS: tuple[str, ...] = tuple(
 
 
 class Progress(Protocol):
-    """A progress reporter a ``FitsArray`` accepts as ``progress`` (besides ``True`` and ``False``).
+    """What a ``FitsArray`` takes as ``progress``, besides ``True`` and ``False``: an object with these three methods.
 
-    ``start`` is called once per operation with one size per segment (one
-    segment per worker, or one in all without workers), ``advance`` each time
-    a frame of ``segment`` finishes, and ``close`` at the end, also after an
-    error or a cancel. The GUI passes one that emits Qt signals.
+    They are called in the process, and on the thread, that runs the operation. MYRaf's
+    window gives an object that draws the progress in its status bar.
     """
 
-    def start(self, desc: str, sizes: Sequence[int]) -> None: ...
+    def start(self, desc: str, sizes: Sequence[int]) -> None:
+        """An operation named ``desc`` begins; ``sizes`` has the number of images for each worker, or for all."""
 
-    def advance(self, segment: int) -> None: ...
+    def advance(self, segment: int) -> None:
+        """One more image of the worker number ``segment``, from 0, is finished."""
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """The operation is over: it is done, has failed or was cancelled."""
 
 
 class CancelEvent(Protocol):
-    """What ``FitsArray(cancel=...)`` accepts, such as ``threading.Event``: set means stop."""
+    """What a ``FitsArray`` takes as ``cancel``, such as a :class:`threading.Event`."""
 
-    def is_set(self) -> bool: ...
+    def is_set(self) -> bool:
+        """Return whether to stop; it is asked again and again while an operation runs."""
 
 
 if TYPE_CHECKING:

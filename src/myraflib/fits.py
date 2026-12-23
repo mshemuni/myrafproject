@@ -1,7 +1,9 @@
-"""``Fits``: one image, held in memory, loaded lazily and never changed in place.
+"""``Fits``: one image, read from its file when first needed.
 
-Every method is a few lines that call a private helper module. Operations
-return a new ``Fits`` and leave the original unchanged; only ``save()`` writes.
+Each method is a few lines that call a private helper module. An operation that
+makes an image has two parts: the private one (``_crop``) returns the result as a
+new image in memory, and the public one (``crop``) puts it in place of this image,
+or writes it to ``save_to`` (see ``Fits._settle``).
 """
 
 from __future__ import annotations
@@ -41,10 +43,12 @@ def _next_memory_label() -> str:
 
 
 class Fits:
-    """One astronomical image.
+    """One astronomical image: its pixels, header and WCS, with a mask and uncertainties if it has them.
 
-    Create it with :meth:`from_path`, :meth:`from_data_header`, :meth:`from_image`
-    or :meth:`sample`, not with ``Fits(...)`` directly.
+    Make one with :meth:`from_path`, :meth:`from_data_header`, :meth:`from_image` or
+    :meth:`sample`, not with ``Fits(...)`` itself. An image with a file is read when it is
+    first needed; one made from an array, a picture or a calculation is only in memory
+    until it is saved.
     """
 
     def __init__(self, path: Path | None = None, ccd: CCDData | None = None, hdu: int | str | None = None) -> None:
@@ -67,11 +71,11 @@ class Fits:
 
     @classmethod
     def from_path(cls, path: str | Path, hdu: int | str | None = None) -> Fits:
-        """Return the image in ``path`` (read when first needed).
+        """Return the image in the FITS file ``path``; it is read when first needed.
 
-        ``.fits`` and ``.fit``, plain or compressed (``.gz``, ``.bz2``, fpack ``.fz``).
-        For multi-extension files the first extension holding an image is used,
-        or the one given by ``hdu``.
+        The file may be compressed: ``.gz``, ``.bz2``, or ``.fz`` as fpack makes. When it has
+        several extensions, the first one with an image is used, or the one ``hdu`` says, a
+        number or a name. The planes of a cube are read with :meth:`FitsArray.from_cube`.
         """
         file = Path(path)
         if not file.is_file():
@@ -80,7 +84,15 @@ class Fits:
 
     @classmethod
     def from_data_header(cls, data: npt.ArrayLike, header: fits.Header | None = None) -> Fits:
-        """Return an unsaved image made from ``data`` and an optional ``header``."""
+        """Return an image in memory made from the array ``data`` and, if given, a ``header``.
+
+        ``data`` has two dimensions, rows first. The header's ``BUNIT`` gives the unit (ADU
+        without it), and its WCS keywords the sky positions.
+
+        >>> image = Fits.from_data_header(np.arange(12).reshape(3, 4))  # 3 rows of 4 pixels
+        >>> image.value(x=3, y=0)
+        np.int64(3)
+        """
         array = np.asarray(data)
         if array.ndim != 2:
             raise FileFormatError(f"an image needs 2-D data, got {array.ndim}-D")
@@ -93,7 +105,10 @@ class Fits:
 
     @classmethod
     def from_image(cls, path: str | Path) -> Fits:
-        """Return an unsaved image read from a picture (PNG, JPEG, ...), converted to grey."""
+        """Return an image in memory read from a picture (PNG, JPEG, TIFF...), converted to grey.
+
+        The picture's top row becomes row 0, which :meth:`show` draws at the bottom.
+        """
         import cv2
 
         file = Path(path)
@@ -111,7 +126,10 @@ class Fits:
 
     @classmethod
     def sample(cls) -> Fits:
-        """Return MYRaf's sample image in memory, labelled ``sample``: operations never change the installed file."""
+        """Return MYRaf's sample image, in memory and labelled ``sample``, to try things on.
+
+        It is the Horsehead Nebula from the Digitized Sky Survey: 891 x 893 pixels, with a WCS.
+        """
         with resources.as_file(resources.files("myraflib") / "sample.fits") as sample:
             image = cls(ccd=_storage.load(sample))
         image._label = "sample"
@@ -121,12 +139,12 @@ class Fits:
 
     @property
     def path(self) -> Path | None:
-        """The file this image was loaded from or saved to; ``None`` if unsaved."""
+        """The file this image was read from or saved to; ``None`` while it is only in memory."""
         return self._path
 
     @property
     def label(self) -> str:
-        """The name used in tables: the path, or ``memory_N`` if unsaved."""
+        """The image's name in tables and messages: the path of its file, or ``memory_N`` without one."""
         return self._label
 
     def __repr__(self) -> str:
@@ -191,49 +209,83 @@ class Fits:
         return np.asarray(table["x"].value, dtype=np.float64), np.asarray(table["y"].value, dtype=np.float64)
 
     def data(self) -> npt.NDArray[Any]:
-        """Return the pixels as a read-only array, in the file's own type."""
+        """Return the pixels as a read-only array, in the file's own type.
+
+        ``image.data()[y, x]`` is the pixel at column ``x``, row ``y``. To change pixels, change a
+        copy (``image.data().copy()``) and make an image of it with :meth:`from_data_header`.
+        """
         view = np.asarray(self._loaded().data).view()
         view.flags.writeable = False
         return view
 
     def ccd(self) -> CCDData:
-        """Return a copy of the image as ``CCDData``."""
+        """Return a copy of the image as an astropy :class:`~astropy.nddata.CCDData`.
+
+        It holds the pixels with their unit, the header, the WCS, the mask and the uncertainty,
+        and goes straight into other packages, such as ccdproc and photutils.
+        """
         return self._loaded().copy()
 
     def pure_header(self) -> fits.Header:
-        """Return the header, with the current WCS and unit written in.
+        """Return a copy of the header as an astropy :class:`~astropy.io.fits.Header`, with the current WCS and unit.
 
-        An image whose pixels are not in memory has only its file's header
-        read, so header tables of many large files are quick.
+        When the pixels are not in memory yet, only the file's header is read, which is quick
+        for large files too. To change keywords, use :meth:`hedit`.
         """
         if self._ccd is None and self._path is not None:
             return _storage.read_header(self._path, self._hdu)
         return _storage.full_header(self._loaded())
 
     def header(self) -> QTable:
-        """Return the header as a ``QTable`` of ``image, key, value, comment``, one row per card.
+        """Return the header as a table of ``image``, ``key``, ``value`` and ``comment``, one row per card.
 
         ``HISTORY`` and ``COMMENT`` cards are left out (see :meth:`history`).
         """
         return _header.header_table(self.pure_header(), self._label)
 
     def hselect(self, keys: str | Sequence[str]) -> QTable:
-        """Return the header keywords ``keys`` as a ``QTable`` of ``image, key, value, comment``, like IRAF ``hselect``.
+        """Return the header keywords ``keys`` as a table, like IRAF ``hselect``.
 
-        One row per keyword, in the order given; a keyword the header lacks keeps
-        its row with ``value`` and ``comment`` masked.
+        The columns are ``image``, ``key``, ``value`` and ``comment``, with one row per keyword, in
+        the order given. A keyword the header lacks keeps its row, with the value and the
+        comment masked.
+
+        >>> table = Fits.sample().hselect(["DATE-OBS", "AIRMASS", "GAIN"])
+        >>> print(table["key", "value"])
+          key           value
+        -------- -------------------
+        DATE-OBS 1990-12-22T13:49:00
+         AIRMASS             1.11587
+            GAIN                  --
         """
         return _header.header_table(self.pure_header(), self._label, keys)
 
     def history(self, myraf_only: bool = True) -> list[str]:
-        """Return MYRaf's history entries, or every ``HISTORY`` card if ``myraf_only`` is False."""
+        """Return MYRaf's entries in the header's history, the oldest first.
+
+        Each one is the call that changed the image, with MYRaf's version and the time (UTC).
+        ``myraf_only=False`` returns every ``HISTORY`` card instead.
+
+        >>> image = Fits.sample().bin(2)
+        >>> image.history()
+        ["bin(factor=2, method='average') # ..."]
+        """
         header = self.pure_header()
         if myraf_only:
             return _header.myraf_entries(header)
         return _header.history_cards(header)
 
     def value(self, x: npt.ArrayLike, y: npt.ArrayLike) -> Any:
-        """Return the pixel value(s) at column ``x``, row ``y`` (0-based)."""
+        """Return the pixel value at column ``x``, row ``y``, both counted from 0.
+
+        ``x`` and ``y`` are whole numbers, or two lists of them for an array of values.
+
+        >>> image = Fits.sample()
+        >>> image.value(107, 519)
+        np.int16(20398)
+        >>> image.value([107, 108], [519, 519])
+        array([20398, 19000], dtype=int16)
+        """
         xs, ys = np.asarray(x), np.asarray(y)
         if not (np.issubdtype(xs.dtype, np.integer) and np.issubdtype(ys.dtype, np.integer)):
             raise TypeError("x and y must be integer pixel positions")
@@ -243,9 +295,10 @@ class Fits:
         return self._loaded().data[ys, xs]
 
     def imstat(self) -> QTable:
-        """Return IRAF ``imstatistics``-style statistics as a one-row ``QTable``: image, npix, mean, stddev, min, max.
+        """Return the image's statistics as a one-row table, like IRAF ``imstatistics``.
 
-        Masked pixels are left out. ``stddev`` is the sample standard deviation.
+        The columns are ``image``, ``npix``, ``mean``, ``stddev``, ``min`` and ``max``. Masked pixels
+        are left out.
         """
         ccd = self._loaded()
         pixels = np.asarray(ccd.data, dtype=np.float64)
@@ -265,11 +318,18 @@ class Fits:
     # ----- writing ------------------------------------------------------
 
     def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None) -> Fits:
-        """Write the image to ``path`` and return a ``Fits`` that points at it.
+        """Write the image to the file ``path`` and return the image of that file.
 
-        Whole-number pixels are stored in the smallest integer type that fits,
-        pixels with fractions as float32; ``dtype`` overrides the choice.
-        Mask and uncertainty are written as ``MASK`` and ``UNCERT`` extensions.
+        The folder is made if needed, and a file that is there already is refused unless
+        ``overwrite``. The name says whether to compress: ``.gz``, ``.bz2``, or ``.fz`` as fpack does,
+        without loss.
+
+        Pixels that are whole numbers are written in the smallest integer type that holds them,
+        others as float32; ``dtype`` names another type. A mask and uncertainties are written as
+        the extensions ``MASK`` and ``UNCERT``, which :meth:`from_path` reads again.
+
+        This image keeps its own file, if it has one: work on with the image returned to change
+        the new file.
         """
         file = Path(path)
         _storage.save(self._loaded(), file, overwrite=overwrite, dtype=dtype)
@@ -281,18 +341,21 @@ class Fits:
               delete: bool = False, value_is_key: bool = False, save_to: str | Path | None = None) -> Fits:
         """Set header keywords, or remove them with ``delete=True``, like IRAF ``hedit``.
 
-        ``keys``, ``values`` and ``comments`` are one item or lists of the same
-        length. ``value_is_key=True`` copies the value of the keyword named in
-        ``values``. Keywords describing the stored array (``BITPIX``, ``NAXIS``,
-        ...) are refused. Editing a WCS keyword rebuilds the WCS; ``BUNIT`` sets the unit.
+        ``values`` and ``comments`` are one item for all the ``keys``, or lists with one for each.
+        ``value_is_key=True`` copies the value of the keyword that ``values`` names. A WCS
+        keyword changes the image's WCS and ``BUNIT`` its unit. Keywords that describe how the
+        pixels are stored (``BITPIX``, ``NAXIS``...) are refused.
 
-        Without ``save_to`` the edit is made in place and this ``Fits`` is
-        returned: an image from a file has only the header in its file
-        updated (pixels untouched, history entry included); an image only in
-        memory has its own header changed. With ``save_to`` (a folder) the
-        edited image is written there under its file name (``memory_N.fits``
-        if it has none; an existing file is refused) and returned, and this
-        image is unchanged.
+        >>> image = Fits.sample().hedit(["OBSERVER", "FILTER"], ["A. Reader", "R"])
+        >>> print(image.hselect(["OBSERVER", "FILTER"])["key", "value"])
+          key      value
+        -------- ---------
+        OBSERVER A. Reader
+          FILTER         R
+
+        Without ``save_to`` this image changes in place and is returned; in its file only the
+        header is written. With ``save_to`` (a folder) a changed copy is written there and
+        returned instead, and this image is unchanged.
         """
         params = {"keys": keys, "values": values, "comments": comments, "delete": delete,
                   "value_is_key": value_is_key}
@@ -362,13 +425,19 @@ class Fits:
 
     def imarith(self, other: float | int | npt.ArrayLike | Fits, operator: str, reverse: bool = False,
                 save_to: str | Path | None = None) -> Fits:
-        """Return ``self <operator> other`` (``other <operator> self`` if ``reverse``) as a new image.
+        """Calculate ``image <operator> other`` for every pixel, like IRAF ``imarith``.
 
-        ``operator`` is one of ``+ - * / **``. The result is float32.
+        ``operator`` is ``"+"``, ``"-"``, ``"*"``, ``"/"`` or ``"**"``. ``other`` is a number, or an array or a
+        ``Fits`` of the same size; for ``"**"`` only a number. ``reverse=True`` calculates
+        ``other <operator> image``. An image to add or subtract must have the same unit. The
+        result is float32, masks are joined, and uncertainties are carried through.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        The operators do the same (``image * 2``, ``100 - image``), but always return a new image
+        in memory: they never change this one or its file.
+
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._imarith(other=other, operator=operator, reverse=reverse), save_to)
 
@@ -408,13 +477,18 @@ class Fits:
     # ----- geometry -----------------------------------------------------
 
     def crop(self, x: int, y: int, width: int, height: int, save_to: str | Path | None = None) -> Fits:
-        """Return the ``width`` x ``height`` part whose first pixel is column ``x``, row ``y`` (0-based).
+        """Cut out the ``width`` x ``height`` pixels from column ``x``, row ``y``, both counted from 0.
 
-        Pixels are copied exactly; the WCS moves with them.
+        The pixels are copied exactly, and the WCS stays right. A part that does not fit on the
+        image is refused.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        >>> image = Fits.sample().crop(400, 300, width=300, height=350)
+        >>> image.data().shape
+        (350, 300)
+
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._crop(x=x, y=y, width=width, height=height), save_to)
 
@@ -424,14 +498,15 @@ class Fits:
         return self._derived(result, "crop", {"x": x, "y": y, "width": width, "height": height})
 
     def bin(self, factor: int | tuple[int, int], method: str = "average", save_to: str | Path | None = None) -> Fits:
-        """Return the image binned by ``factor`` (one number, or ``(x, y)``), like IRAF ``blkavg``.
+        """Make one pixel of every ``factor`` x ``factor`` pixels, like IRAF ``blkavg``.
 
-        ``method`` is ``"average"`` or ``"sum"``. The result is float32; the WCS
-        (including SIP terms) is rescaled exactly.
+        ``factor`` is one number, or two for ``(x, y)``. ``method`` is ``"average"`` or ``"sum"``. At the
+        right and upper edges, pixels that do not fill a block make one of their own. The result
+        is float32, and the WCS stays right.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._bin(factor=factor, method=method), save_to)
 
@@ -443,18 +518,20 @@ class Fits:
 
     def shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: str = "linear", boundary: str = "nearest",
               constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> Fits:
-        """Return the image moved by ``(x_shift, y_shift)`` pixels, like IRAF ``imshift``.
+        """Move the image by ``x_shift`` columns and ``y_shift`` rows, like IRAF ``imshift``.
 
-        Whole-pixel shifts copy pixels exactly; others interpolate (float32).
-        ``boundary`` is ``nearest``, ``constant`` (filled with ``constant``),
-        ``reflect`` or ``wrap``. The WCS moves with the pixels.
-        ``match_iraf=True`` computes the pixels exactly as IRAF ``imshift`` does,
-        with any IRAF interpolant (``poly3``, ``poly5``, ``sinc``, ``lsinc``,
-        ``drizzle`` too).
+        The size stays the same, and the WCS stays right. A shift by whole pixels copies them
+        exactly; any other calculates new ones, in float32.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        - ``interpolant``: how pixels between pixels are calculated: ``nearest``, ``linear`` or
+          ``spline3``; with ``match_iraf`` also ``poly3``, ``poly5``, ``sinc``, ``lsinc`` or ``drizzle``.
+        - ``boundary``: what comes in at the edges: ``nearest`` (the edge again), ``constant`` (the
+          value ``constant``), ``reflect`` or ``wrap``.
+        - ``match_iraf``: calculate every pixel exactly as IRAF does.
+
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._shift(x_shift=x_shift, y_shift=y_shift, interpolant=interpolant, boundary=boundary,
                                         constant=constant, match_iraf=match_iraf), save_to)
@@ -470,15 +547,16 @@ class Fits:
 
     def rotate(self, angle: float, interpolant: str = "linear", boundary: str = "nearest",
                constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> Fits:
-        """Return the image turned ``angle`` degrees counter-clockwise about its centre, like IRAF ``rotate``.
+        """Turn the image ``angle`` degrees counter-clockwise about its centre, like IRAF ``rotate``.
 
-        The size stays the same. Options are as for :meth:`shift`; with
-        ``match_iraf=True`` the pixels are computed exactly as IRAF ``rotate``
-        (``geotran``) does. The WCS (including SIP terms) turns with the pixels.
+        The size stays the same, so the corners may be cut off, and the WCS stays right. When
+        every pixel lands on a pixel, as in a half turn, they are copied exactly; otherwise new
+        ones are calculated, in float32. ``interpolant``, ``boundary``, ``constant`` and ``match_iraf``
+        are as for :meth:`shift`.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._rotate(angle=angle, interpolant=interpolant, boundary=boundary, constant=constant,
                                          match_iraf=match_iraf), save_to)
@@ -494,18 +572,24 @@ class Fits:
 
     def align(self, reference: Fits, method: str = "stars", interpolant: str = "linear", boundary: str = "nearest",
               constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> Fits:
-        """Return the image resampled onto ``reference``'s pixel grid, so the same stars sit on the same pixels.
+        """Put the image on the pixels of ``reference``, so that every star is at the same place on both.
 
-        ``method="stars"`` matches the star patterns of both images (shift,
-        rotation and scale; the images need not be plate solved).
-        ``method="wcs"`` maps every pixel through RA/Dec and needs both images
-        plate solved. The result has the reference's size and WCS. Other
-        options are as for :meth:`shift`; ``match_iraf=True`` interpolates as
-        IRAF ``geotran`` does, on the transformation found here.
+        ``reference`` is another ``Fits``. ``method`` says how the two are brought together:
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        - ``stars``: by the pattern of their stars, which finds the shift, the turn and the scale;
+          no WCS is needed.
+        - ``wcs``: through RA and Dec, pixel by pixel; both images need a WCS.
+
+        The result has the size and the WCS of the reference. ``interpolant``, ``boundary``,
+        ``constant`` and ``match_iraf`` are as for :meth:`shift`.
+
+        >>> reference = Fits.sample()
+        >>> moved = reference.rotate(3, save_to="turned")
+        >>> aligned = moved.align(reference)
+
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._align(reference=reference, method=method, interpolant=interpolant,
                                         boundary=boundary, constant=constant, match_iraf=match_iraf), save_to)
@@ -523,13 +607,14 @@ class Fits:
     # ----- calibration --------------------------------------------------
 
     def zero_correction(self, zero: Fits, force: bool = False, save_to: str | Path | None = None) -> Fits:
-        """Return the image minus the master zero (bias), like IRAF ``ccdproc``.
+        """Subtract the master zero (bias), like IRAF ``ccdproc``.
 
-        Sets ``ZEROCOR``; an image that already has it is refused unless ``force=True``.
+        The result is float32 and has ``ZEROCOR`` in its header. An image that has it already is
+        refused unless ``force=True``.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._zero_correction(zero=zero, force=force), save_to)
 
@@ -540,15 +625,16 @@ class Fits:
 
     def dark_correction(self, dark: Fits, exposure: str | None = "auto", force: bool = False,
                         save_to: str | Path | None = None) -> Fits:
-        """Return the image minus the master dark scaled by exposure, like IRAF ``ccdproc``.
+        """Subtract the master dark, scaled to this image's exposure, like IRAF ``ccdproc``.
 
-        ``exposure="auto"`` scales by ``DARKTIME`` (else ``EXPTIME``) of the image
-        over that of the dark; a keyword name uses that keyword; ``None`` does not
-        scale. Sets ``DARKCOR``; refused again unless ``force=True``.
+        ``exposure`` is the header keyword to scale by; ``"auto"`` uses ``DARKTIME`` when both images
+        have it, else ``EXPTIME``, and ``None`` subtracts the dark as it is. The result is float32
+        and has ``DARKCOR`` in its header. An image that has it already is refused unless
+        ``force=True``.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._dark_correction(dark=dark, exposure=exposure, force=force), save_to)
 
@@ -558,13 +644,14 @@ class Fits:
         return self._derived(result, "dark_correction", {"dark": dark, "exposure": exposure, "force": force})
 
     def flat_correction(self, flat: Fits, force: bool = False, save_to: str | Path | None = None) -> Fits:
-        """Return the image divided by the master flat normalised to its mean, like IRAF ``ccdproc``.
+        """Divide by the master flat, brought to a mean of 1, like IRAF ``ccdproc``.
 
-        Sets ``FLATCOR``; refused again unless ``force=True``.
+        The result is float32 and has ``FLATCOR`` in its header. An image that has it already is
+        refused unless ``force=True``.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._flat_correction(flat=flat, force=force), save_to)
 
@@ -575,11 +662,14 @@ class Fits:
 
     def ccdproc(self, zero: Fits | None = None, dark: Fits | None = None, flat: Fits | None = None,
                 exposure: str | None = "auto", force: bool = False, save_to: str | Path | None = None) -> Fits:
-        """Return the image with the given corrections applied in IRAF's order: zero, dark, flat.
+        """Apply the zero, dark and flat corrections given, in this order, like IRAF ``ccdproc``.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        Give at least one of the three masters. ``exposure`` is as for :meth:`dark_correction`; an
+        image that has one of the corrections already is refused unless ``force=True``.
+
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._ccdproc(zero=zero, dark=dark, flat=flat, exposure=exposure, force=force), save_to)
 
@@ -606,14 +696,23 @@ class Fits:
         psffwhm: float = 2.5, psfsize: int = 7, psfk: npt.ArrayLike | None = None, psfbeta: float = 4.765,
         gain_apply: bool = True, save_to: str | Path | None = None,
     ) -> Fits:
-        """Return the image with cosmic rays removed by L.A.Cosmic (astroscrappy via ccdproc).
+        """Remove cosmic rays with L.A.Cosmic (van Dokkum 2001), as astroscrappy and ccdproc do it.
 
-        Parameters and defaults are those of ``ccdproc.cosmicray_lacosmic``. The
-        cleaned pixels are added to the mask.
+        The pixels that were hit get a value from their neighbours and are added to the mask.
+        The options are those of :func:`ccdproc.cosmicray_lacosmic`, where all are described.
+        Those that matter most:
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        - ``sigclip``: how far above the noise a pixel must be; a lower number finds more.
+        - ``objlim``: raise it if the centres of bright stars are taken for cosmic rays.
+        - ``gain`` (electrons per ADU) and ``readnoise`` (electrons): the camera's, for the noise.
+        - ``satlevel``: from this level (electrons) a pixel counts as saturated.
+        - ``niter``: how many times to search.
+
+        The result is in electrons: ``gain_apply=False`` keeps ADU.
+
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._cosmic_clean(sigclip=sigclip, sigfrac=sigfrac, objlim=objlim, gain=gain,
                                                readnoise=readnoise, satlevel=satlevel, niter=niter, sepmed=sepmed,
@@ -642,19 +741,29 @@ class Fits:
     # ----- detection ----------------------------------------------------
 
     def background(self, box_size: int = 64, filter_size: int = 3) -> Background2D:
-        """Return the 2-D background and its RMS (photutils ``Background2D``, SExtractor's defaults)."""
+        """Return the sky background as a map, with its noise: a photutils :class:`~photutils.background.Background2D`.
+
+        Its ``background`` and ``background_rms`` are arrays of the image's size. The sky is measured
+        in boxes of ``box_size`` pixels and smoothed over ``filter_size`` boxes, with SExtractor's
+        method and defaults.
+        """
         return _detection.background(self._loaded(), box_size, filter_size)
 
     def background_level(self, box_size: int = 64, filter_size: int = 3) -> QTable:
-        """Return the sky's level and noise, the medians of :meth:`background`: ``image, background, rms``."""
+        """Return the level and the noise of the sky as a one-row table of ``image``, ``background`` and ``rms``.
+
+        They are the medians of the maps that :meth:`background` makes with the same options.
+        """
         table = _detection.background_level(self._loaded(), box_size, filter_size)
         table.add_column([self._label], name="image", index=0)
         return table
 
     def background_map(self, save_to: str | Path, box_size: int = 64, filter_size: int = 3, rms: bool = False) -> Fits:
-        """Return the 2-D background (with ``rms`` its RMS) as an image, written to the folder ``save_to``.
+        """Write the sky background as an image to the folder ``save_to``, and return it.
 
-        It is another image, not a change of this one, so ``save_to`` is required.
+        ``rms=True`` writes the noise of the background instead; ``box_size`` and ``filter_size`` are
+        as for :meth:`background`. The map has this image's size, header, WCS and file name. This
+        image is unchanged.
         """
         return self._settle(self._background_map(box_size, filter_size, rms), save_to)
 
@@ -665,11 +774,17 @@ class Fits:
 
     def extract(self, threshold: float = 1.5, n_pixels: int = 5, deblend: bool = True, n_levels: int = 32,
                 contrast: float = 0.005, box_size: int = 64, filter_size: int = 3) -> QTable:
-        """Return the sources in the image, SExtractor style, with photutils ``SourceCatalog``'s default columns.
+        """Return the sources in the image, found as SExtractor does, as a table.
 
-        Defaults are SExtractor's: ``threshold`` 1.5 x background RMS on the
-        filtered image, at least ``n_pixels`` 5 connected pixels, deblending with
-        ``n_levels`` 32 and ``contrast`` 0.005.
+        There is one row per source, with photutils' columns: ``label``, ``x_centroid`` and
+        ``y_centroid`` (pixels from 0), ``sky_centroid``, the box around it, ``area``, its shape, and
+        ``segment_flux`` and ``kron_flux`` with their errors. The defaults are SExtractor's.
+
+        - ``threshold``: how far above the background a pixel must be, in units of its noise.
+        - ``n_pixels``: how many such pixels must touch to make a source.
+        - ``deblend``: separate sources that touch, looking at ``n_levels`` levels; a part with more
+          than ``contrast`` of the flux becomes a source of its own.
+        - ``box_size``, ``filter_size``: as for :meth:`background`.
         """
         return _detection.extract(self._loaded(), threshold, n_pixels, deblend, n_levels, contrast,
                                   box_size, filter_size)
@@ -677,10 +792,24 @@ class Fits:
     def daofind(self, fwhm: float = 2.5, threshold: float = 4.0, sigma: float | None = None, ratio: float = 1.0,
                 theta: float = 0.0, sigma_radius: float = 1.5, sharpness: tuple[float, float] = (0.2, 1.0),
                 roundness: tuple[float, float] = (-1.0, 1.0), exclude_border: bool = False) -> QTable:
-        """Return the stars found by DAOFIND (photutils ``DAOStarFinder``) with IRAF's defaults.
+        """Return the stars in the image, found as IRAF ``daofind`` does, as a table.
 
-        ``threshold`` is in units of ``sigma`` (the background noise; measured
-        from the background map when not given).
+        There is one row per star, with photutils' columns: ``id``, ``x_centroid`` and ``y_centroid``
+        (pixels from 0), ``sharpness``, ``roundness1``, ``roundness2``, ``n_pixels``, ``peak``, ``flux``, ``mag`` and
+        ``daofind_mag``. The defaults are IRAF's.
+
+        - ``fwhm``: the width of the stars in pixels; the option that matters most.
+        - ``threshold``: how far above the background a star must be, in units of ``sigma``, the noise,
+          which is measured when not given.
+        - ``ratio``, ``theta``: for stars that are not round, the short width divided by the long one,
+          and the direction of the long one in degrees; ``sigma_radius``: how far from the centre to
+          look, in widths (sigma) of the star.
+        - ``sharpness``, ``roundness``: the lowest and highest values to accept.
+        - ``exclude_border``: leave out stars at the image's edge.
+
+        >>> stars = Fits.sample().daofind(fwhm=5, threshold=10)
+        >>> len(stars)
+        162
         """
         return _detection.daofind(self._loaded(), fwhm, threshold, sigma, ratio, theta, sigma_radius,
                                   sharpness, roundness, exclude_border)
@@ -693,18 +822,52 @@ class Fits:
         readnoise: float = 0.0, calgorithm: str = "none", cbox: float = 5.0, salgorithm: str = "mode",
         headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
     ) -> QTable:
-        """Return aperture photometry of the stars at ``(xs, ys)`` (0-based pixels), like IRAF ``phot``.
+        """Measure the brightness of stars in round apertures, like IRAF ``phot``; return a table.
 
-        ``xs`` alone may be a table of positions (from ``extract``, ``daofind``,
-        ``coordinate_picker``...), (x, y) pairs, or sky positions: a ``SkyCoord``
-        or a table with a ``sky`` column (placed with this image's WCS).
+        The stars are at the pixels ``xs`` and ``ys``, counted from 0. ``xs`` alone may be a table
+        (from :meth:`extract`, :meth:`daofind` or :meth:`coordinate_picker`), pairs of ``(x, y)``, or sky
+        positions: a ``SkyCoord``, or a table with a ``sky`` column. The defaults are IRAF's.
 
-        Defaults are IRAF's. ``itime`` and ``epadu`` take a number or a header
-        keyword (e.g. ``"EXPTIME"``). ``readnoise`` is recorded in ``table.meta``
-        only: as in IRAF ``phot`` for stars, it does not change ``flux_error`` or
-        ``mag_err``. ``headers`` adds header values as columns
-        named ``<KEY>_hea``. ``fwhm_gauss=True`` also fits a 2-D Gaussian per
-        star (slow). One row per star and aperture; see ``_photometry.COLUMNS``.
+        - ``apertures``: the radius in pixels, or a list of radii.
+        - ``annulus``, ``dannulus``: the inner radius and the width of the ring where the sky is measured.
+        - ``zmag``: the magnitude of a flux of 1 per second.
+        - ``itime``, ``epadu``: the exposure in seconds and the gain in electrons per ADU: a number, or
+          the header keyword that holds it, such as ``"EXPTIME"``. The magnitudes and the time in the
+          table are only right with the true exposure.
+        - ``salgorithm``: the sky's level in the ring: its ``mode``, ``median``, ``mean`` or ``centroid``.
+        - ``calgorithm``: ``none`` measures at the positions given, ``centroid`` first finds each star's
+          centre in a box of ``cbox`` pixels.
+        - ``headers``: header keywords to add as columns, named ``<KEYWORD>_hea``.
+        - ``fwhm_gauss``: also fit a 2-D Gaussian to every star, which is slow.
+        - ``readnoise``: only noted in the table; as in IRAF, it does not change the errors.
+
+        There is one row per star and aperture, with these columns:
+
+        - ``order``, ``file``, ``method``: the image's number in a batch, its label, and how it was
+          measured; ``datetime``: the middle of its exposure, which is ``DATE-AVG`` or, without it,
+          ``DATE-OBS`` plus half of ``itime``.
+        - ``id``, ``x``, ``y``: the star's number and the position given; ``x_centroid``, ``y_centroid``, ``ra``,
+          ``dec``: where it was measured, in pixels and on the sky.
+        - ``aperture``, ``area``: the radius, and the pixels inside it; ``flux``, ``flux_error``: their sum
+          without the sky; ``snr``, ``mag``, ``mag_err``: the same as signal to noise and as a magnitude.
+        - ``sky``, ``sky_std``, ``nsky``: the sky's level for one pixel, its scatter, and the pixels used.
+        - ``fwhm_gauss``, ``fwhm_moment``, ``fwhm_radial``: the star's width, measured in three ways.
+        - ``flag``: what went wrong, in words: ``off image``, ``centering failed``, ``low SNR`` (below 3) or
+          ``frame not matched``; ``cier``, ``sier``, ``pier``: IRAF's error codes for the centre, the sky and
+          the flux, 0 without an error.
+
+        The options are kept in the table's ``meta``.
+
+        >>> table = Fits.sample().photometry([(107, 519), (325, 590)], apertures=[4, 6])
+        >>> table.round(2)
+        >>> print(table["id", "aperture", "flux", "mag", "mag_err"])
+         id aperture    flux    mag  mag_err
+              pix       adu     mag    mag
+        --- -------- --------- ----- -------
+          1      4.0 300015.87 11.31    0.01
+          1      6.0 331517.51  11.2    0.02
+          2      4.0 430186.81 10.92    0.01
+          2      6.0 516657.76 10.72    0.01
         """
         x_values, y_values = self._pixels(xs, ys)
         return _photometry.photometry(
@@ -722,42 +885,61 @@ class Fits:
     # ----- astrometry ---------------------------------------------------
 
     def pixels_to_skys(self, xs: Any, ys: npt.ArrayLike | None = None) -> QTable:
-        """Return ``image, x, y, sky`` for 0-based pixel positions, using the image's WCS.
+        """Return where pixels are on the sky, as a table of ``image``, ``x``, ``y`` and ``sky``.
 
-        ``xs`` alone may be a table of positions (from ``extract``, ``daofind``,
-        ``coordinate_picker``...) or (x, y) pairs; see ``Fixer.positions``.
+        The positions are the pixels ``xs`` and ``ys``, counted from 0. ``xs`` alone may be a table
+        (from :meth:`extract`, :meth:`daofind` or :meth:`coordinate_picker`) or pairs of ``(x, y)``. ``sky``
+        is a ``SkyCoord`` column. The image needs a WCS: :meth:`solve_field` finds it.
+
+        >>> table = Fits.sample().pixels_to_skys(107, 519)
+        >>> print(table["sky"][0].to_string("hmsdms", precision=1))
+        05h41m28.8s -02d26m16.7s
         """
         x_values, y_values = Fixer.positions(xs, ys)
         return _astrometry.pixels_to_skys(self._loaded(), x_values, y_values, self._label)
 
     def skys_to_pixels(self, skys: Any = None, ra: Any = None, dec: Any = None) -> QTable:
-        """Return ``image, x, y, sky`` (0-based pixels) for sky positions.
+        """Return the pixels of sky positions, as a table of ``image``, ``x``, ``y`` and ``sky``.
 
-        Give ``skys`` (``SkyCoord``, or strings such as ``"05:41:00 -02:27:00"``)
-        or ``ra`` and ``dec`` (degrees, or sexagesimal strings: RA in hours).
+        Give ``skys``, a ``SkyCoord`` or text such as ``"05:41:00 -02:27:00"``, one or many; or ``ra`` and
+        ``dec``, as numbers in degrees or as text with the RA in hours. The pixels count from 0
+        and may be outside the image. The image needs a WCS: :meth:`solve_field` finds it.
+
+        >>> table = Fits.sample().skys_to_pixels("05:41:00 -02:27:00")
+        >>> table.round(1)
+        >>> print(table["x", "y"])
+          x     y
+         pix   pix
+        ----- -----
+        534.1 475.6
         """
         return _astrometry.skys_to_pixels(self._loaded(), skys, ra, dec, self._label)
 
     def map_to_sky(self, server: str | None = None) -> QTable:
-        """Return the Simbad objects inside the image: ``image, name, x, y, sky`` (needs a network).
+        """Return the objects Simbad knows inside the image, as a table.
 
-        ``server`` is the Simbad server to ask, a name of ``astroquery.simbad.conf.servers_list``;
-        without it the one in the settings (``edit.wcs.simbad_server``, by default CDS's own).
+        The columns are ``image``, ``name``, ``x``, ``y`` (pixels from 0) and ``sky``. The image needs a WCS,
+        and the computer a network. ``server`` is the Simbad server to ask, a name in
+        ``astroquery.simbad.conf.servers_list``; without it, the one in the settings
+        (``edit.wcs.simbad_server``), at first the CDS's own.
         """
         return _astrometry.map_to_sky(self._loaded(), self._label, server)
 
     def solve_field(self, api_key: str | None = None, timeout: int = 120, force_image_upload: bool = False,
                     save_to: str | Path | None = None) -> Fits:
-        """Return the image with a WCS from astrometry.net (needs a network and an API key).
+        """Find the image's WCS with astrometry.net (plate solving).
 
-        Uploads only the clean sources found by MYRaf (or the bzip2-compressed
-        image when there are fewer than 10, or with ``force_image_upload``) and
-        downloads only the WCS. Without ``api_key`` the key comes from the
-        settings (``config.set("api_key", ...)``). It is never written to the history.
+        It needs a network and an API key, free from https://nova.astrometry.net: give it as
+        ``api_key``, or store it once in the settings with ``config.set("api_key", "...")``. It is
+        never written to the history.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        Only the positions of the stars MYRaf finds are sent. The image itself is sent when there
+        are fewer than 10, or with ``force_image_upload=True``. After ``timeout`` seconds without an
+        answer the image counts as not solved.
+
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._solve_field(api_key=api_key, timeout=timeout,
                                               force_image_upload=force_image_upload), save_to)
@@ -777,34 +959,51 @@ class Fits:
     # ----- display ------------------------------------------------------
 
     def show(self, scale: bool = True, sources: Any = None, output: str | Path | None = None) -> Path | None:
-        """Show the image (origin bottom left, IRAF zscale), or write it to ``output`` and return the path.
+        """Show the image in a window, or draw it to the file ``output`` and return its path.
 
-        ``sources`` marks positions: a table with ``x_centroid``/``y_centroid``
-        (or ``x``/``y``) columns, such as ``extract()`` returns, (x, y) pairs, or
-        sky positions (a ``SkyCoord`` or a table with a ``sky`` column).
-        Writing a file needs no display; a window needs Qt (``myraf[gui]``) or Tk.
+        Row 0 is at the bottom. ``scale=True`` chooses the grey levels as IRAF's zscale does, and
+        ``False`` from the lowest to the highest pixel. ``sources`` are positions to circle, in any
+        form :meth:`photometry` takes.
+
+        The file is a PNG, a PDF or any other kind Matplotlib writes, by its name, and needs no
+        display. A window needs Qt (``pip install "myraf[gui]"``) or Tk.
+
+        >>> image = Fits.sample()
+        >>> image.show(output="stars.png", sources=image.daofind(fwhm=5, threshold=10))
+        PosixPath('stars.png')
         """
         xs, ys = self._pixels(sources) if sources is not None else (None, None)
         return _plotting.show(self.data(), scale=scale, xs=xs, ys=ys, title=self._label, output=output)
 
     def coordinate_picker(self, scale: bool = True) -> QTable:
-        """Show the image and return the points clicked on it, as a table of ``x, y`` (0-based pixels)."""
+        """Show the image, and return the points clicked on it as a table of ``x`` and ``y``, pixels from 0.
+
+        Close the window when done. The table can be given to :meth:`photometry` as it is. ``scale``
+        is as for :meth:`show`.
+        """
         return _plotting.coordinate_picker(self.data(), scale=scale, title=self._label)
 
     # ----- timing -------------------------------------------------------
 
     def shift_time(self, amount: Any, unit: str | None = None, key: str = "DATE-OBS",
                    output_key: str = _timing.KEYS["time"], save_to: str | Path | None = None) -> Fits:
-        """Return the image with header ``key`` moved by ``amount`` written to ``output_key``.
+        """Write the header's time, moved by ``amount``, to the header.
 
-        ``amount`` is a time ``Quantity`` (``30 * u.min``) or a number in
-        ``unit``: an astropy time unit name (seconds when ``None``), or
-        ``"month"``/``"year"`` for whole calendar steps. Give ``output_key=key``
-        to replace the time.
+        ``amount`` is a number in ``unit``, or a quantity such as ``30 * u.min``. ``unit`` is ``"second"``
+        (when not given), ``"minute"``, ``"hour"``, ``"day"`` or any other time unit of astropy's, or
+        ``"month"`` or ``"year"`` for steps on the calendar. The time comes from the keyword ``key``
+        and goes to ``output_key``: name the same one twice to replace it.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        >>> image = Fits.sample().shift_time(1, "hour")
+        >>> print(image.hselect(["DATE-OBS", "MY-DATE"])["key", "value"])
+          key             value
+        -------- -----------------------
+        DATE-OBS     1990-12-22T13:49:00
+         MY-DATE 1990-12-22T14:49:00.000
+
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._shift_time(amount=amount, unit=unit, key=key, output_key=output_key), save_to)
 
@@ -821,22 +1020,28 @@ class Fits:
     def timing(self, target: Any = None, location: Any = None, time: str = "mid",
                exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
                airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE) -> _timing.Timing:
-        """Return JD (UTC), HJD (UTC), BJD (TDB), airmass and altitude of the observation.
+        """Return the JD, HJD, BJD, airmass and altitude of the observation.
 
-        ``target``: a ``SkyCoord``, a header keyword, a position string or an
-        object name (looked up online); ``None`` reads RA/DEC or OBJECT from the
-        header. ``location``: an ``EarthLocation``, ``(lat, lon, height_m)``, a
-        header keyword or an astropy site name; ``None`` reads OBSGEO/SITELAT
-        keywords, east-positive (``west_longitude=True`` reads ``SITELONG`` and
-        ``LONG-OBS`` as west-positive, as DSS and IRAF-style headers write
-        them). ``time="mid"`` uses mid-exposure (``exposure`` in seconds or a
-        header keyword), otherwise the header keyword named by ``time``.
+        The result has them as ``jd`` and ``hjd`` (UTC), ``bjd`` (TDB), ``airmass`` and ``altitude`` (degrees).
 
-        The airmass is IRAF ``setairmass``'s over the exposure, which is
-        centred on mid-exposure whatever ``time`` names: ``airmass`` is
-        ``effective`` (start, middle and end weighted 1:4:1), ``beginning``,
-        ``middle`` or ``end``; ``scale`` is IRAF's atmospheric scale height
-        (750), ``None`` for plain sec z.
+        - ``target``: a ``SkyCoord``, a position such as ``"05:41:00 -02:27:00"``, an object's name, which
+          is looked up online, or the header keyword that holds one of these. Without it, the
+          header's position (``RA`` and ``DEC``, and others like them) or ``OBJECT`` is used.
+        - ``location``: an observatory's name, your own or one astropy knows; ``(latitude,
+          longitude, height)`` in degrees and metres, east positive; an ``EarthLocation``; or the
+          header keyword that holds a name. Without it, the header's ``OBSGEO-X``, ``SITELAT`` or
+          ``LAT-OBS`` and those that go with them are used, with ``west_longitude=True`` if they count
+          the longitude to the west, as DSS and IRAF headers do.
+        - ``time``: ``"mid"`` for the middle of the exposure, or the header keyword to use.
+        - ``exposure``: seconds, or the header keyword that holds them.
+        - ``airmass``: ``"effective"``, over the whole exposure as IRAF ``setairmass`` does, or at its
+          ``"beginning"``, ``"middle"`` or ``"end"``. It is NaN if the target is below the horizon.
+        - ``scale``: the scale height of the atmosphere in IRAF's formula; ``None`` for a plain sec z.
+
+        >>> image = Fits.sample()
+        >>> times = image.timing("05:41:00 -02:27:00", west_longitude=True, exposure=3900)
+        >>> print(f"JD {times.jd:.5f}, BJD {times.bjd:.5f}, airmass {times.airmass:.3f}")
+        JD 2448248.09826, BJD 2448248.10402, airmass 1.163
         """
         header = self.pure_header()
         moment = _timing.observation_time(header, time, exposure)
@@ -853,18 +1058,17 @@ class Fits:
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
                    airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE,
                    iraf_keys: bool = False, save_to: str | Path | None = None) -> Fits:
-        """Return the image with JD, HJD, BJD and airmass written to the header (see ``timing``).
+        """Write the JD, HJD, BJD and airmass of the observation to the header.
 
-        Keys: ``MY-JD``, ``MY-HJD``, ``MY-BJD``, ``MY-ARMSS`` (``_timing.KEYS``),
-        which never clash with the telescope's own keywords. ``iraf_keys=True``
-        writes IRAF's ``JD``, ``HJD`` and ``AIRMASS`` instead (``_timing.IRAF_KEYS``;
-        BJD stays ``MY-BJD``), replacing any values already there, as IRAF
-        ``setjd``/``setairmass`` do. An airmass that is not defined (the target
-        is below the horizon) is not written, with a warning.
+        The options are as for :meth:`timing`. The keywords are ``MY-JD``, ``MY-HJD``, ``MY-BJD`` and
+        ``MY-ARMSS``, which never clash with the telescope's own. ``iraf_keys=True`` writes IRAF's
+        ``JD``, ``HJD`` and ``AIRMASS`` instead, in place of any that are there; the BJD stays in
+        ``MY-BJD``. An airmass that is NaN, of a target below the horizon, is left out with a
+        warning.
 
-        Without ``save_to`` this image changes in place and is returned; with
-        ``save_to`` (a folder) the result is written there and returned, and this
-        image is unchanged (see :meth:`_settle`).
+        Without ``save_to`` this image changes in place, in its file too, and is returned.
+        With ``save_to`` (a folder) the result is written there and returned instead, and
+        this image is unchanged.
         """
         return self._settle(self._set_timing(target=target, location=location, time=time, exposure=exposure,
                                              west_longitude=west_longitude, airmass=airmass, scale=scale,

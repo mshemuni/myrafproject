@@ -202,7 +202,7 @@ def daofind(
         found: Any = finder(data, mask=_mask(ccd))
     if found is None:
         return QTable(names=("id", "x_centroid", "y_centroid", "sharpness", "roundness1", "roundness2",
-                             "n_pixels", "peak", "flux", "mag"), meta={"note": "no stars found"})
+                             "n_pixels", "peak", "flux", "mag", "daofind_mag"), meta={"note": "no stars found"})
     table = QTable(found)
     table.meta.update({"sigma": noise, "background": float(bkg.background_median)})
     return table

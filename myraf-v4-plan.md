@@ -489,7 +489,7 @@ src/myrafgui/
      | `myraf` | library and `myraf` CLI: astropy, astroquery, ccdproc, photutils, scikit-image, numpy, scipy, matplotlib, mpl_point_clicker, opencv-python-headless, tqdm, argcomplete, psutil |
      | `myraf[gui]` | PySide6, ginga, qt-themes |
      | `myraf[test]` | `myraf[gui]`, pytest, pytest-cov, pytest-qt, mypy, flake8, tox, nbconvert |
-     | `myraf[docs]` | sphinx, furo, sphinx-typo3-theme, sphinx-copybutton, nbsphinx, nbconvert |
+     | `myraf[docs]` | sphinx, furo, sphinx-copybutton, nbsphinx, nbconvert |
 
    - No `requirements*.txt` files: the extras above are the only dependency lists.
 2. **Core.** Write `_storage`, `utils` (`Checker`, `Fixer`), and the `Fits` skeleton: constructors, `data`/`header`/`pure_header`/`ccd`/`value`/`imstat`, `save`, and the operators. Add tests.
@@ -510,19 +510,25 @@ src/myrafgui/
    - **7d.** Processing forms: Arithmetic, Shift, Rotate, Crop, Bin, Align, Cosmic, CCDProc, Combine. In three parts: Shift, Rotate, Crop and Bin (issue #37); Arithmetic and Align, which need a second image (#38); CCDProc, Combine and Cosmic clean (#39).
    - **7e.** Measurement forms: Detection, Photometry (with tracking), WCS, Astrometry. In three parts: Detection and the marks on the images (issue #44); Photometry with tracking (#45); WCS and Astrometry (#46).
    - **7f.** Tools: import video and cubes, Analyze storage window and disk notice, Observatories, Settings, About, Log. In three parts: the import form (issue #52); Analyze storage and the disk notice (#53); Settings, Observatories, Log and About (#54).
-8. **Docs.**
-   - Write the docs fresh: an overview of the in-memory model, per-method API pages (generated), the CLI with tab-completion setup, the GUI, and example notebooks.
-   - Add a v3 to v4 migration page and a changelog. Both, and the README, state that v3 is discontinued.
-   - The migration page says that v3's pandas results (`header()`, `imstat()`, ...) are astropy `QTable`s now, with `image` as a column, not the index; `.to_pandas()` converts.
-   - The migration page states the pixel origin: positions stay 0-based, as in v3; IRAF, DS9 and WCSTools positions are MYRaf's plus 1, and the CLI's `--one-based` flag uses theirs.
+8. **Docs**, written fresh, in four parts (split in v0.0.120):
+   - **8a.** The set-up, the pages "Getting started" and "How MYRaf works" (the in-memory model), and the API pages (issue #58).
+     - `docs/` is built with Sphinx and furo. `tox -e docs` builds it, in CI too, and `.readthedocs.yaml` on Read the Docs. Every warning is an error, and so is a name that leads nowhere. If the site of another project does not answer, the docs are built without links to it.
+     - Each method of `Fits` and `FitsArray` has a page made from its docstring; `config`, `temp`, `errors` and the progress and cancel protocols have one page each. Docstrings are therefore written for users: every option, what is returned, and whether the image changes in place.
+     - `tests/test_docs.py` runs every Python example of the pages and the docstrings, and the `myraf` commands of the pages, and compares the results with the text. It fails when a public method has no page or no docstring.
+     - `docs/pictures.py` draws the pictures, so they can be made again when the window changes.
+   - **8b.** The command line, with the set-up of tab completion, and the GUI (#59).
+   - **8c.** Example notebooks (#60).
+   - **8d.** The v3 to v4 migration page, the changelog and the README (#61); all three state that v3 is discontinued.
+     - The migration page says that v3's pandas results (`header()`, `imstat()`, ...) are astropy `QTable`s now, with `image` as a column, not the index; `.to_pandas()` converts.
+     - The migration page states the pixel origin: positions stay 0-based, as in v3; IRAF, DS9 and WCSTools positions are MYRaf's plus 1, and the CLI's `--one-based` flag uses theirs.
 
 ## Verification
-- `tox` passes: pytest with coverage enforced (CI fails below it): at least 90% for `myraflib` and `myrafcli`, at least 70% for `myrafgui`, flake8 and mypy, including the protocol conformance check.
+- `tox` passes: pytest with coverage enforced (CI fails below it): at least 90% for `myraflib` and `myrafcli`, at least 70% for `myrafgui`, flake8 and mypy, including the protocol conformance check, and the docs build without a warning.
 - Golden tests match the reference set of phase 0 at strict tolerance (floating-point precision, no extra slack). Positions from 1-based tools (IRAF, WCSTools, SExtractor, DS9) are converted by subtracting 1 before comparing.
 - Install the built wheel into a fresh virtual environment, first as plain `myraf` (no Qt), then as `myraf[gui]`:
   - with plain `myraf`: Qt is not installed, `myraf show --output preview.png` writes the image, and `myraf gui` prints the "install myraf[gui]" message;
   - `myraf --help`, `myraf --version`, `myraf stat <sample.fits>` and `myraf phot ...` work;
-  - after `eval "$(im completion bash)"`, `myraf ph<Tab>` completes to `phot` and `myraf phot --back<Tab>` to `--backend`;
+  - after `eval "$(myraf completion bash)"`, `myraf ph<Tab>` completes to `phot` and `myraf phot --back<Tab>` to `--backend`;
   - `QT_QPA_PLATFORM=offscreen` starts the `MainWindow` and closes it cleanly, and the window icon loads.
 - Manual GUI check: open files, then run photometry, ccdproc, align and combine, and save the results.
 - Run the notebooks with nbconvert, with no errors.
@@ -613,10 +619,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.119**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.120**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.120 | 2026-12-23 | Phase 8 split into four parts (issues #58–#61); the first described as built (#58): the docs' set-up, "Getting started", "How MYRaf works" and the API pages. Docstrings are the API pages' text, so they were rewritten for users. The examples in the docs are tests. `sphinx-typo3-theme` dropped from the `docs` extra. `daofind` returns the same columns whether it finds stars or not. |
 | v0.0.119 | 2026-12-23 | Settings, Observatories, Log and About described as built (issue #54), the last part of phase 7f. The default theme is `flat-dark`, no longer `one_dark_two`; a new theme applies to open windows too. Windows tell each other when a shared setting or the user's observatories change. The store refuses shares that are not finite (an infinite `memory.fraction` made every batch fail), longitudes outside −180..360 and heights that are not numbers; a file broken by hand is kept as `….broken` instead of being replaced. Tools without a form no longer exist, so none is shown disabled. |
 | v0.0.118 | 2026-12-23 | Analyze storage window and disk notice described as built (issue #53). Restore writes the frames to a folder instead of opening them in the session folder, where deleting the session would lose them. New `temp.batches` and `myraf analyze --batches`; `FitsArray.restore` takes `save_to` and `overwrite`; `finished` in `temp.analyze` counts only frames that can still be restored. |
 | v0.0.117 | 2026-12-23 | Import form described as built (issue #52); phase 7f split into three parts (#52–#54). New library method `FitsArray.from_images`; it, `from_video` and `from_cube` take `save_to` and `overwrite`, so frames go straight to the folder. Imported frames no longer go to an "unsaved" group, which v0.0.101 removed. Reading a video's date no longer reads the whole file. |

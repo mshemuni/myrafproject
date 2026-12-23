@@ -22,6 +22,7 @@ coverage.xml
 
 # Docs
 docs/_build/
+docs/api/generated/
 
 # Editors and OS
 .idea/

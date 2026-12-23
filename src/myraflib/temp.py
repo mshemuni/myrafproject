@@ -1,30 +1,19 @@
-"""Temporary files: the memory budget, spilled results, sessions and leftovers.
+"""Temporary files: where the results of large batches go, and how to get them back.
 
-- **Memory budget.** A batch may use a share (``memory.fraction``, default
-  half) of the RAM available when it starts (``psutil``). ``FitsArray``
-  estimates the result size first (frames x pixels x bytes per pixel); over
-  budget, results spill to temporary files and are kept as lazily loaded
-  ``Fits``, so memory stays flat.
-- **Sessions.** One folder per Python process, ``myraf-<pid>-<random>``, in the
-  system temp folder (or ``temp.folder``), with a ``manifest.json`` recording,
-  for every spilled batch, the operation, the original images, which frames
-  finished, and the date.
-- **Working folders** (:func:`working_folder`): short-lived folders for one step,
-  such as a plate solve, ``myraf-<pid>-<purpose>-<random>``, next to the session
-  folders. They have no manifest; the process number in the name tells whether
-  they are in use.
-- **Clean-up.** A spilled frame is deleted when its ``Fits`` is no longer used
-  (``weakref.finalize``); the session folder is deleted when Python exits.
-- **Leftovers** (after a crash or kill): with ``temp.auto_clean`` (default) the
-  first spill of the next MYRaf process (or :func:`auto_clean`, which the CLI
-  and GUI call at start) deletes session folders whose process is gone and
-  logs what it freed. Otherwise :func:`analyze` lists them (:func:`batches`
-  what one holds), ``FitsArray.restore`` reopens their finished frames, and
+New images made from many others (``images * 2``) stay in memory when they fit in the
+memory budget: a share of the memory that is free at the start, the setting
+``memory.fraction`` (half, unless changed). Otherwise each one is written to a temporary
+file as soon as it is calculated, and read again when needed.
+
+- Every Python process that needs them has a folder of its own, its session, named
+  ``myraf-<process>-<random>``. It is in the folder that the setting ``temp.folder`` names,
+  else in the system's folder for temporary files.
+- A file is deleted when its image is no longer used, and the folder when Python ends.
+- After a crash the folder is left over. The next process that needs temporary files
+  deletes such leftovers, and so do the command line and the window when they start. With
+  the setting ``temp.auto_clean`` off they are kept: :func:`analyze` lists them,
+  :func:`batches` says what one holds, ``FitsArray.restore`` opens its finished images, and
   :func:`clean` deletes them.
-- **Disk check** (:func:`disk_check`, before spilling and at GUI start): a
-  message only when the disk is nearly full (``temp.low_free``) **and**
-  MYRaf's leftovers use a real share of it (``temp.min_share``). It is logged,
-  and given to :data:`on_disk_notice` when a program (the GUI) sets that.
 """
 
 from __future__ import annotations
@@ -59,14 +48,15 @@ _lock = threading.Lock()
 _session: Session | None = None
 _leftovers_checked = False
 
-on_disk_notice: Callable[[str], object] | None = None  # given the disk check's message, on the thread that found it
+on_disk_notice: Callable[[str], object] | None = None
+"""A function that is given the warning of :func:`disk_check`, on the thread that found it; the window sets it."""
 
 
 # ----- the memory budget ----------------------------------------------------------------
 
 
 def budget_bytes() -> int:
-    """Return how many bytes a batch may keep in memory: ``memory.fraction`` of the RAM available now."""
+    """Return how many bytes the results of a batch may take in memory: ``memory.fraction`` of what is free now."""
     from myraflib.config import config
 
     return int(psutil.virtual_memory().available * float(config.get("memory.fraction")))
@@ -86,7 +76,7 @@ def fits_in_memory(estimate: int) -> bool:
 
 
 def folder() -> Path:
-    """Return the folder that holds the session folders: ``temp.folder``, else the system temp folder."""
+    """Return the folder that the session folders are in: ``temp.folder``, else the system's temporary folder."""
     from myraflib.config import config
 
     chosen = str(config.get("temp.folder") or "").strip()
@@ -105,8 +95,9 @@ def size_text(count: float) -> str:
 def working_folder(purpose: str) -> tempfile.TemporaryDirectory[str]:
     """Return a new temporary folder for one step of this process (``purpose``, e.g. ``"solve"``); use it in ``with``.
 
-    Its name holds the process number, so other MYRaf processes keep it while
-    this one runs, and clean it as a leftover if this one was killed.
+    It is next to the session folders and has no manifest. Its name holds the process
+    number (``myraf-<pid>-<purpose>-<random>``), so other MYRaf processes keep it while this
+    one runs, and clean it as a leftover if this one was killed.
     """
     base = folder()
     base.mkdir(parents=True, exist_ok=True)
@@ -177,7 +168,11 @@ def _remove(path: Path) -> int:
 
 
 class Session:
-    """This process's temporary folder and its manifest."""
+    """This process's temporary folder and its manifest.
+
+    ``manifest.json`` records, for every batch written here, the operation, the original
+    images, which frames finished, and the date.
+    """
 
     def __init__(self) -> None:
         base = folder()
@@ -292,9 +287,9 @@ def _check_leftovers_once() -> None:
 
 
 def auto_clean() -> int:
-    """Delete leftover session folders if ``temp.auto_clean`` is on; return the bytes freed.
+    """Delete what crashed processes left over, if the setting ``temp.auto_clean`` is on; return the bytes freed.
 
-    Logs one line with what was removed. Does nothing when the setting is off.
+    One line in the log says what was deleted.
     """
     from myraflib.config import config
 
@@ -310,11 +305,12 @@ def auto_clean() -> int:
 
 
 def analyze() -> QTable:
-    """Return the session folders on disk: ``session, date, size, batches, frames, finished, status``.
+    """Return the session folders on the disk as a table, one row for each.
 
-    ``finished`` counts the frames that can be restored: written, and not
-    deleted since (a frame no longer used is). ``status`` is ``running`` (its
-    process is alive, e.g. this one) or ``leftover``.
+    The columns are ``session`` (its name), ``date``, ``size`` (bytes), ``batches``, ``frames``, ``finished``
+    and ``status``. ``finished`` counts the images that can still be opened: written, and not
+    deleted since. ``status`` is ``running`` while the session's process is, this one for
+    example, and else ``leftover``.
     """
     rows = []
     for path in _sessions():
@@ -337,9 +333,10 @@ def analyze() -> QTable:
 
 
 def batches(which: str) -> QTable:
-    """Return the batches of session ``which``: ``batch, operation, date, frames, finished`` (see :func:`analyze`).
+    """Return the batches of the session ``which``, a name from :func:`analyze`, as a table.
 
-    A folder without a manifest (of a plate solve, say) has none.
+    The columns are ``batch`` (its number), ``operation``, ``date``, ``frames`` and ``finished``. The
+    folder of a single step, such as a plate solve, has none.
     """
     path = _session_path(which)
     rows = [{"batch": number, "operation": str(batch.get("operation", "")), "date": str(batch.get("date", "")),
@@ -352,9 +349,10 @@ def batches(which: str) -> QTable:
 
 
 def clean(which: str) -> int:
-    """Delete leftover session ``which`` (a name from :func:`analyze`), or every leftover with ``"all"``.
+    """Delete a leftover session, or all of them; return the bytes freed.
 
-    A running session is never deleted. Returns the bytes freed.
+    ``which`` is a name from :func:`analyze`, or ``"all"``. The session of a process that is
+    running is never deleted.
     """
     if which == "all":
         targets = _leftovers()
@@ -398,11 +396,12 @@ def output_name(file: Path) -> str:
 
 
 def disk_check() -> str | None:
-    """Return (and log) a warning when the temp disk is nearly full and MYRaf's leftovers are a real part of it.
+    """Return a warning when the disk is nearly full and MYRaf's leftovers are a real part of that, else ``None``.
 
-    Thresholds: ``temp.low_free`` (free share below which to warn) and
-    ``temp.min_share`` (share of the disk the leftovers must use). Otherwise
-    ``None``. The warning also goes to :data:`on_disk_notice`, if set.
+    The setting ``temp.low_free`` is the share of the disk that should be free (0.1), and
+    ``temp.min_share`` the share the leftovers must take to be worth a warning (0.05). The
+    warning is logged, and given to :data:`on_disk_notice`. MYRaf looks before a batch writes
+    temporary files, and the window when it opens.
     """
     from myraflib.config import config
 
