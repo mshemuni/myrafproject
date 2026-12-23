@@ -253,6 +253,32 @@ def test_the_scale_histeq_is_shared_unless_per_image(qtbot: Any, tmp_path: Path)
     assert bar is second and len(gone.bar.numbers(gone.colorbar)) > 2  # B's own, when A cannot be read
 
 
+def test_zooming_shows_no_other_place_on_the_way(qtbot: Any, tmp_path: Path) -> None:
+    """Zoom and place are set one after the other. B, which shares them, would jump for a moment at every notch."""
+    shown = _compare(qtbot, [_write(tmp_path / name, np.arange(600).reshape(20, 30)) for name in ("a.fits", "b.fits")])
+    drawn: list[tuple[Any, ...]] = []
+    for view in (shown.canvas, shown.second):
+        view.add_callback("redraw", lambda view, whence: drawn.append((view.get_scale(), *view.get_pan()[:2])))
+    widget = shown.canvas.get_widget()
+    for change in (lambda: _notch(widget), shown.ui.zoomIn.click, shown.fit, shown.ui.rotate90.click,
+                   shown.reset_view):
+        qtbot.wait(100)  # after a while without a redraw, ginga draws at once
+        drawn.clear()
+        change()
+        qtbot.wait(100)
+        assert {tuple(np.round(state, 6)) for state in drawn} == {
+            tuple(np.round((shown.canvas.get_scale(), *shown.canvas.get_pan()[:2]), 6))}
+
+
+def _notch(widget: QtWidgets.QWidget) -> None:
+    """Turn the wheel by one notch, away from the middle of the image."""
+    place = QtCore.QPointF(20, 30)
+    QtWidgets.QApplication.sendEvent(widget, QtGui.QWheelEvent(
+        place, QtCore.QPointF(widget.mapToGlobal(place)), QtCore.QPoint(), QtCore.QPoint(0, 120),
+        QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.Qt.ScrollPhase.NoScrollPhase, False))
+
+
 def test_images_of_different_sizes(qtbot: Any, pair: list[Path], tmp_path: Path) -> None:
     large = _write(tmp_path / "large.fits", np.ones((60, 90), dtype=np.float32))
     shown = _compare(qtbot, [pair[0], large])

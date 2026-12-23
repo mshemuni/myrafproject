@@ -499,7 +499,7 @@
             <string>in</string>
            </property>
            <property name="toolTip">
-            <string>Zoom in (x2)</string>
+            <string>Zoom in, x2 (+)</string>
            </property>
           </widget>
          </item>
@@ -509,7 +509,7 @@
             <string>out</string>
            </property>
            <property name="toolTip">
-            <string>Zoom out (/2)</string>
+            <string>Zoom out, /2 (-)</string>
            </property>
           </widget>
          </item>

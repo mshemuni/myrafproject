@@ -6,10 +6,13 @@ magnifier beside them); a row that picks a group of buttons (frame, zoom, scale,
 color, region, analysis) and under it the group's buttons, in two rows for scale
 and color; the image; a colour bar with the limits.
 
-- Mouse: the wheel zooms at the cursor; left or wheel-press drag pans;
-  Shift+wheel rotates; right drag sets contrast. These change only the view.
-  A right click without dragging opens the menu: Fit, Reset view, Copy
-  position (Ctrl+C copies the cursor's).
+- Mouse: the wheel zooms at the cursor (also with Ctrl); left or wheel-press
+  drag pans; Shift+wheel rotates; right drag sets contrast. On a touchpad,
+  two fingers pan and a pinch zooms. These change only the view. A right
+  click without dragging opens the menu: Fit, Reset view, Copy position
+  (Ctrl+C copies the cursor's, or a text selected in the info panel).
+- Keys: those of the viewer's shortcuts, named in the tooltips. ginga's own
+  are off (:mod:`myrafgui.canvas`).
 - Info: 0-based ``x``, ``y``, the pixel value, and α/δ (ICRS, whatever the
   axes and the equinox of the WCS) where the image has them. Dragging in the
   panner pans.
@@ -29,11 +32,13 @@ and color; the image; a colour bar with the limits.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import math
 import threading
 import typing
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +52,7 @@ from astropy.wcs import WCS
 from ginga import ColorDist, cmap
 from ginga.AutoCuts import get_autocuts
 from ginga.canvas.CanvasObject import get_canvas_types
+from ginga.qtw.QtHelp import get_scroll_event_source
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
@@ -68,6 +74,9 @@ DRAG = 3  # how far the mouse moves before a press on a mark is a drag, in Qt's 
 REGION_GROUP = 4  # the picker's buttons' place in Viewer.groups
 
 PANEL_ZOOM = 4  # the magnifier's zoom over the image's
+NOTCH = math.sqrt(2)  # how much a notch of the wheel zooms: two are a click on "in"
+TURN = 5  # how much a notch of the wheel rotates with Shift, in degrees
+SEEN = 4  # pixels of the image that stay in the window at the highest zoom
 COLOR_BUTTONS = {"grey": "gray", "a": "ds9_a", "b": "ds9_b", "bb": "ds9_bb", "he": "ds9_he", "i8": "ds9_i8",
                  "cool": "ds9_cool", "heat": "heat", "hsv": "hsv", "rainbow": "rainbow", "viridis": "viridis"}
 SHARED = ["transforms", "rotation", "cutlevels", "rgbmap"]
@@ -261,6 +270,7 @@ class Viewer(QtWidgets.QWidget):
         self.picker: Picker | None = None  # what a form picks here, if any
         self._overlays: list[tuple[CanvasView, Overlay]] = []
         self.layers: Layers | None = None  # the marks of result tables
+        self._turned = 0.0  # notches of the wheel with Shift that are not a whole one yet
         self._down: QtCore.QPointF | None = None  # where the left button went down, while picking
         self._taken = self._dragging = False  # the press is the picker's; it has moved
         self._group_before = 0  # the button group shown before picking
@@ -298,15 +308,15 @@ class Viewer(QtWidgets.QWidget):
         view.enable_autocuts("off")  # found by find_limits
         view.set_bg(0.1, 0.1, 0.1)
         bindings = view.get_bindings()
-        bindings.enable(pan=True, zoom=True, cut=True, cmap=True, flip=True, rotate=True)  # all start off
+        bindings.enable(pan=True, cmap=True)  # all start off; these are for the drags that pan and set the contrast
         bindings.settings.set(
             ms_pan=["left", "middle"], ms_cursor=[], ms_panset=[], ms_draw=["draw+left"],
             ms_contrast=["right"], ms_contrast_restore=[], ms_rotate=[], ms_rotate_reset=[],
-            sc_zoom=[], sc_zoom_origin=["scroll"], sc_pan=[])
+            sc_zoom=[], sc_zoom_origin=[], sc_pan=[], pa_pan=[], pi_zoom=[], pi_zoom_origin=[])  # the wheel: _wheel
         bindmap = view.get_bindmap()
         bindings.setup_settings_events(view, bindmap)
-        bindmap.map_event(None, ("shift",), "sc_scroll", "myraf_rotate")
-        view.set_callback("myraf_rotate-scroll", self._scroll_rotate)
+        bindmap.map_event(None, (), "pi_pinch", "myraf_zoom")
+        view.set_callback("myraf_zoom-pinch", self._pinch)
         view.add_callback("redraw", self._follow_mouse)
         widget = view.get_widget()
         widget.setMinimumSize(150, 150)
@@ -436,7 +446,8 @@ class Viewer(QtWidgets.QWidget):
         self.panner.get_widget().installEventFilter(self)
         shortcuts = {"Home": self.fit, "Left": lambda: self.step(-1), "Right": lambda: self.step(1),
                      "Space": self.ui.play.toggle, "B": self.ui.blink.toggle,
-                     "Ctrl+C": self.copy_position, "Ctrl+Left": lambda: self.show_frame(0),
+                     "+": self.ui.zoomIn.click, "=": self.ui.zoomIn.click, "-": self.ui.zoomOut.click,
+                     "Ctrl+C": self._copy, "Ctrl+Left": lambda: self.show_frame(0),
                      "Ctrl+Right": lambda: self.show_frame(len(self.paths) - 1)}
         for key, slot in shortcuts.items():
             shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), self)
@@ -495,7 +506,7 @@ class Viewer(QtWidgets.QWidget):
             return
         self.frame = frame
         self.image = ginga_image(frame.data)
-        with self.canvas.suppress_redraw:  # drawn once, with its own limits
+        with self._drawn_once():
             self.canvas.set_image(self.image)
             if self.auto_fit:
                 self._fit()
@@ -681,11 +692,14 @@ class Viewer(QtWidgets.QWidget):
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:  # noqa: N802 (Qt's name)
         """The panner: a press or drag with the left button pans the main view there; a resize refits it.
 
-        An image: the lines follow the mouse; a right click that does not drag opens the menu; a picker gets the
-        left button.
+        An image: the wheel zooms; the lines follow the mouse; a right click that does not drag opens the menu; a
+        picker gets the left button.
         """
         view = next((view for view in self.canvases if watched is view.get_widget()), None)
         if view is not None:
+            if event.type() == QtCore.QEvent.Type.Wheel:
+                self._wheel(view, typing.cast(QtGui.QWheelEvent, event))
+                return True
             self._mouse_event(view, event)
             self._right_click(view, event)
             return self._pick(view, event)
@@ -707,6 +721,30 @@ class Viewer(QtWidgets.QWidget):
             self._motion(view, None, *view.position_at(self._mouse[1]))
         elif event.type() == QtCore.QEvent.Type.Leave:
             self._mouse = None
+
+    def _wheel(self, view: CanvasView, event: QtGui.QWheelEvent) -> None:
+        """Zoom at the mouse, or with Shift rotate. Two fingers on a touchpad pan, unless Shift or Ctrl is pressed.
+
+        The keys are those of the event: ginga knows only the ones pressed while the image has the focus.
+        """
+        angle, keys = event.angleDelta(), event.modifiers()
+        notches = (angle.y() or angle.x()) / 120  # with Shift, macOS turns the wheel sideways
+        if keys & QtCore.Qt.KeyboardModifier.ShiftModifier:
+            self._turned += notches
+            whole = int(self._turned)
+            self._turned -= whole
+            if whole:
+                self.canvas.rotate((self.canvas.get_rotation() + TURN * whole) % 360)
+        elif keys & QtCore.Qt.KeyboardModifier.ControlModifier or get_scroll_event_source(event) == "wheel":
+            self._zoom(NOTCH ** notches, view, view.position_at(event.position()))
+        else:
+            view.slide(event.pixelDelta())
+
+    def _pinch(self, view: CanvasView, event: Any) -> bool:
+        """Two fingers on a touchpad or a touch screen move apart or together: zoom at the mouse."""
+        if event.state == "move":
+            self._zoom(event.scale, view, view.get_data_xy(*view.get_last_win_xy()))
+        return True
 
     def _follow_mouse(self, view: Any, whence: Any) -> None:
         """The view was redrawn: when it moved under the mouse, do as if the mouse had moved."""
@@ -895,13 +933,33 @@ class Viewer(QtWidgets.QWidget):
     def _magnify(self, x: float, y: float) -> None:
         if self.timer.isActive() or self.image is None:
             return
-        scale = self.canvas.get_scale() * PANEL_ZOOM
+        scale = min(self.canvas.get_scale() * PANEL_ZOOM, min(self.magnifier.get_window_size()) / SEEN)
         self.magnifier.scale_to(scale, scale)
         self.magnifier.set_pan(x, y)
 
-    def _zoom(self, factor: float) -> None:
-        scale = self.canvas.get_scale() * factor
-        self.canvas.scale_to(scale, scale)
+    def _zoom(self, factor: float, view: CanvasView | None = None, at: tuple[float, float] | None = None) -> None:
+        """Zoom by ``factor``, as far as something of the image is left to see.
+
+        The position ``at`` of the image stays where it is in ``view``, or else what is in the middle.
+        """
+        extent = self._extent()
+        if extent is None:
+            return
+        view = view or self.canvas
+        now, window = view.get_scale(), view.get_window_size()
+        fitted = min(side / count for side, count in zip(window, extent, strict=True))
+        scale = min(max(now * factor, min(1, fitted / 10)), max(fitted, min(window) / SEEN))
+        if not math.isclose(scale, now, rel_tol=1e-6):
+            with self._drawn_once():
+                view.zoom_at(scale, *(view.get_pan() if at is None else at))
+
+    @contextlib.contextmanager
+    def _drawn_once(self) -> Iterator[None]:
+        """Draw the images only when all is set. On the way, those of Compare would jump to another place."""
+        with contextlib.ExitStack() as later:
+            for view in self.canvases:
+                later.enter_context(view.suppress_redraw)
+            yield
 
     # ----- view -------------------------------------------------------------
 
@@ -920,8 +978,9 @@ class Viewer(QtWidgets.QWidget):
             return
         self._fitting = True
         try:
-            self.canvas.set_limits(((-0.5, -0.5), (extent[0] - 0.5, extent[1] - 0.5)))
-            self.canvas.zoom_fit()
+            with self._drawn_once():
+                self.canvas.set_limits(((-0.5, -0.5), (extent[0] - 0.5, extent[1] - 0.5)))
+                self.canvas.zoom_fit()
         finally:
             self._fitting = False
 
@@ -949,21 +1008,16 @@ class Viewer(QtWidgets.QWidget):
         if self.auto_fit:
             QtCore.QTimer.singleShot(0, self._fit)  # once every view has its new size
         else:
-            self._zoom(factor)
+            scale = self.canvas.get_scale() * factor
+            self.canvas.scale_to(scale, scale)
 
     def reset_view(self) -> None:
         """Undo rotation, flips and the contrast drag, and fit the image to the window."""
-        self.canvas.get_settings().set(contrast=0.5, brightness=0.5)
-        self.canvas.rotate(0)
-        self.canvas.transform(False, False, False)
-        self.fit()
-
-    def _scroll_rotate(self, view: Any, event: Any) -> bool:
-        """Shift+wheel: rotate the view by 5° per notch (either wheel axis, for macOS)."""
-        direction = float(event.direction)
-        step = -5.0 if 90 < direction < 270 else 5.0
-        view.rotate((view.get_rotation() + step) % 360)
-        return True
+        with self._drawn_once():
+            self.canvas.get_settings().set(contrast=0.5, brightness=0.5)
+            self.canvas.rotate(0)
+            self.canvas.transform(False, False, False)
+            self.fit()
 
     # ----- info -------------------------------------------------------------
 
@@ -989,6 +1043,14 @@ class Viewer(QtWidgets.QWidget):
         if frame is not None and frame.wcs is not None:
             parts += sky_position(frame.wcs, x, y)
         QtWidgets.QApplication.clipboard().setText(" ".join(filter(None, parts)))
+
+    def _copy(self) -> None:
+        """Ctrl+C: copy the text selected in a label (which has the focus then), or else the cursor's position."""
+        label = QtWidgets.QApplication.focusWidget()
+        if isinstance(label, QtWidgets.QLabel) and label.hasSelectedText():
+            QtWidgets.QApplication.clipboard().setText(label.selectedText())
+        else:
+            self.copy_position()
 
     def _motion(self, view: Any, button: Any, data_x: float, data_y: float) -> bool:
         self.pointer = (data_x, data_y)

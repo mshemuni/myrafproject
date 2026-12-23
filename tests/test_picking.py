@@ -110,7 +110,6 @@ def _drag(view: Any, start: tuple[float, float], *stops: tuple[float, float]) ->
                                   QtCore.QPointF(widget.mapToGlobal(place)), QtCore.Qt.MouseButton.NoButton, LEFT,
                                   QtCore.Qt.KeyboardModifier.NoModifier)
         QtWidgets.QApplication.sendEvent(widget, event)
-        QTest.qWait(20)  # ginga skips moves that come at once
     QTest.mouseRelease(widget, LEFT, pos=places[-1])
 
 

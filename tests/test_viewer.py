@@ -1,5 +1,6 @@
 """Phase 7a: the image viewer (ginga): colours, scales, limits, readout, frames and animation."""
 
+import string
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -312,26 +313,6 @@ def test_a_colour_map_without_a_button(qtbot: Any, solved: Path) -> None:
     shown.color_buttons["heat"].click()
     shown.color_buttons["grey"].click()
     assert pressed() == ["grey"] and shown.ui.colorMap.currentText() == "gray"
-
-
-def test_shift_wheel_rotates(qtbot: Any, frames: list[Path]) -> None:
-    shown = _viewer(qtbot, frames[:1])
-
-    class Wheel:
-        def __init__(self, direction: float) -> None:
-            self.direction = direction
-
-    shown._scroll_rotate(shown.canvas, Wheel(0.0))
-    assert shown.canvas.get_rotation() == pytest.approx(5.0)
-    shown._scroll_rotate(shown.canvas, Wheel(180.0))
-    shown._scroll_rotate(shown.canvas, Wheel(180.0))
-    assert shown.canvas.get_rotation() == pytest.approx(355.0)
-    events = {(key[1], key[2]): value.name for key, value in shown.canvas.get_bindmap().eventmap.items()
-              if key[0] is None}
-    assert events[(frozenset(), "ms_left")] == "pan" and events[(frozenset(), "ms_middle")] == "pan"
-    assert events[(frozenset(), "ms_right")] == "contrast"
-    assert events[(frozenset(), "sc_scroll")] == "zoom_origin"
-    assert events[(frozenset({"shift"}), "sc_scroll")] == "myraf_rotate"
 
 
 def test_unreadable_and_empty(qtbot: Any, tmp_path: Path) -> None:
@@ -709,6 +690,14 @@ def test_copy_the_cursors_position(qtbot: Any, frames: list[Path]) -> None:
     qtbot.waitUntil(shown.canvas.get_widget().hasFocus, timeout=5000)
     qtbot.keyClick(shown.canvas.get_widget(), QtCore.Qt.Key.Key_C, QtCore.Qt.KeyboardModifier.ControlModifier)
     assert clipboard.text() == "3.25 4.00"  # no WCS: the pixel only
+    name, ctrl_c = shown.ui.fileValue, (QtCore.Qt.Key.Key_C, QtCore.Qt.KeyboardModifier.ControlModifier)
+    name.setFocus()
+    name.setSelection(0, 6)  # with the mouse
+    qtbot.keyClick(name, *ctrl_c)
+    assert clipboard.text() == "frame0"  # the text selected
+    shown.canvas.get_widget().setFocus()
+    qtbot.keyClick(shown.canvas.get_widget(), *ctrl_c)
+    assert clipboard.text() == "3.25 4.00" and not name.hasSelectedText()
 
 
 def test_closing_stops_playing(qtbot: Any, frames: list[Path]) -> None:
@@ -775,33 +764,135 @@ def test_double_click_reuses_the_active_viewer(window: MainWindow, qtbot: Any, f
     assert len(_viewers(window)) == 2
 
 
-def test_mouse_zooms_pans_and_sets_contrast(qtbot: Any, solved: Path) -> None:
+def test_mouse_pans_and_sets_contrast(qtbot: Any, solved: Path) -> None:
     """Through ginga's own event handling, as a real mouse would (its features start switched off)."""
     shown = _viewer(qtbot, [solved])
     qtbot.waitUntil(lambda: shown.panner.get_scale() < 1, timeout=5000)  # ginga has laid out its views
-    bindmap = shown.canvas.get_bindmap()
-    scale = shown.canvas.get_scale()
-    bindmap.window_scroll(shown.canvas, 0.0, 15.0, 100.0, 120.0)  # wheel up at (100, 120)
-    assert shown.canvas.get_scale() > scale
-    bindmap.window_scroll(shown.canvas, 180.0, 15.0, 100.0, 120.0)
-    assert shown.canvas.get_scale() == pytest.approx(scale)
     widget = shown.canvas.get_widget()
     centre = widget.rect().center()
-    for button in (QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.MouseButton.MiddleButton):
-        qtbot.wait(300)  # ginga redraws after a delay; and no double-click
-        pan = shown.canvas.get_pan()
-        QTest.mousePress(widget, button, pos=centre)
-        QTest.mouseMove(widget, centre + QtCore.QPoint(60, 40))
-        QTest.mouseRelease(widget, button, pos=centre + QtCore.QPoint(60, 40))
-        assert shown.canvas.get_pan() != pan
     settings = shown.canvas.get_settings()
-    qtbot.wait(300)
     QTest.mousePress(widget, QtCore.Qt.MouseButton.RightButton, pos=centre)
     QTest.mouseMove(widget, centre + QtCore.QPoint(80, -50))
     QTest.mouseRelease(widget, QtCore.Qt.MouseButton.RightButton, pos=centre + QtCore.QPoint(80, -50))
     assert (settings.get("contrast"), settings.get("brightness")) != (0.5, 0.5)  # DS9-like: not the limits
     shown.reset_view()
     assert (settings.get("contrast"), settings.get("brightness")) == (0.5, 0.5)
+
+
+@pytest.mark.parametrize("button", [QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.MouseButton.MiddleButton])
+def test_a_quick_drag_keeps_up_with_the_mouse(qtbot: Any, solved: Path, button: Any) -> None:
+    """ginga would leave out the moves that come while a redraw waits."""
+    shown = _viewer(qtbot, [solved])
+    qtbot.waitUntil(lambda: shown.panner.get_scale() < 1, timeout=5000)
+    view, widget, types = shown.canvas, shown.canvas.get_widget(), QtCore.QEvent.Type
+    start = QtCore.QPointF(40, 90)
+    pixel = pytest.approx(_position(view, start), abs=1e-6)
+    _send(widget, types.MouseButtonPress, start, button)
+    for step in range(1, 21):  # no time for a redraw in between
+        _send(widget, types.MouseMove, start + step * QtCore.QPointF(4, -3), QtCore.Qt.MouseButton.NoButton, button)
+        assert _position(view, start + step * QtCore.QPointF(4, -3)) == pixel
+    _send(widget, types.MouseButtonRelease, start + QtCore.QPointF(80, -60), button, QtCore.Qt.MouseButton.NoButton)
+    qtbot.wait(60)
+    assert _position(view, start + QtCore.QPointF(80, -60)) == pixel
+    _send(widget, types.MouseMove, start)  # the button is up: the image stays
+    assert _position(view, start + QtCore.QPointF(80, -60)) == pixel
+
+
+def _turn(view: Any, units: int, keys: Any = QtCore.Qt.KeyboardModifier.NoModifier, place: Any = None,
+          sideways: bool = False, fingers: tuple[int, int] | None = None) -> None:
+    """Turn the wheel by ``units`` (120 are a notch), or move two ``fingers`` by so much on a touchpad."""
+    widget, phases = view.get_widget(), QtCore.Qt.ScrollPhase
+    place = QtCore.QPointF(widget.rect().center()) if place is None else place
+    QtWidgets.QApplication.sendEvent(widget, QtGui.QWheelEvent(
+        place, QtCore.QPointF(widget.mapToGlobal(place)), QtCore.QPoint(*(fingers or (0, 0))),
+        QtCore.QPoint(units, 0) if sideways else QtCore.QPoint(0, units), QtCore.Qt.MouseButton.NoButton, keys,
+        phases.ScrollUpdate if fingers else phases.NoScrollPhase, False))
+
+
+@pytest.mark.parametrize("sideways", [False, True])  # macOS turns the wheel sideways with Shift
+def test_the_wheel_with_shift_rotates(qtbot: Any, frames: list[Path], sideways: bool) -> None:
+    """The key is the one of the wheel's event: the image need not have been clicked before."""
+    shown = _viewer(qtbot, frames[:1])
+    scale = shown.canvas.get_scale()
+    for units, angle in ((120, 5), (120, 10), (-120, 5), (-240, 355), (120, 0), (30, 0), (90, 5), (-120, 0)):
+        _turn(shown.canvas, units, QtCore.Qt.KeyboardModifier.ShiftModifier, sideways=sideways)
+        assert shown.canvas.get_rotation() == angle
+    assert shown.canvas.get_scale() == pytest.approx(scale)
+
+
+@pytest.mark.parametrize("keys", [QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.KeyboardModifier.ControlModifier])
+def test_every_notch_of_the_wheel_zooms_the_same(qtbot: Any, solved: Path, keys: Any) -> None:
+    """The pixel under the mouse stays under it. At both ends, some of the image is left to see."""
+    shown = _viewer(qtbot, [solved])
+    qtbot.waitUntil(lambda: shown.panner.get_scale() < 1, timeout=5000)
+    view = shown.canvas
+    place = QtCore.QPointF(40.5, 90.25)  # between the pixels, as it can be on a scaled screen
+    fitted, pixel = view.get_scale(), _position(view, place)
+    for units, factor in ((120, 2 ** 0.5), (120, 2), (240, 4), (-480, 1), (-120, 2 ** -0.5), (30, 2 ** -0.375)):
+        _turn(view, units, keys, place)
+        assert view.get_scale() == pytest.approx(fitted * factor)
+        assert _position(view, place) == pytest.approx(pixel, abs=1e-6)
+    assert not shown.auto_fit
+    lowest, highest = fitted / 10, view.get_window_size()[0] / 4  # four pixels of the image
+    for units, end in ((120, highest), (-120, lowest)):
+        for _ in range(50):
+            _turn(view, units, keys, place)
+        assert view.get_scale() == pytest.approx(end)
+    for button, end in ((shown.ui.zoomIn, highest), (shown.ui.zoomOut, lowest)):
+        for _ in range(20):
+            button.click()
+        assert view.get_scale() == pytest.approx(end)
+
+
+def test_a_touchpad_pans_and_zooms(qtbot: Any, solved: Path) -> None:
+    shown = _viewer(qtbot, [solved])
+    qtbot.waitUntil(lambda: shown.panner.get_scale() < 1, timeout=5000)
+    view, place, by = shown.canvas, QtCore.QPointF(40, 90), QtCore.QPointF(-12, 30)
+    shown.canvas.rotate(30)
+    scale, pixel = view.get_scale(), _position(view, place)
+    _turn(view, 60, place=place, fingers=(-12, 30))  # the image goes with the fingers
+    assert view.get_scale() == scale and _position(view, place + by) == pytest.approx(pixel, abs=1e-6)
+    pixel = _position(view, place)
+    _turn(view, 60, QtCore.Qt.KeyboardModifier.ControlModifier, place, fingers=(0, 30))
+    assert view.get_scale() == pytest.approx(scale * 2 ** 0.25)
+    assert _position(view, place) == pytest.approx(pixel, abs=1e-6)
+    _send(view.get_widget(), QtCore.QEvent.Type.MouseMove, place)
+    for state, factor in (("start", 1.0), ("move", 1.25), ("move", 1.6), ("stop", 1.0)):  # as ginga tells of a pinch
+        view.make_ui_callback_viewer(view, "pinch", state, 0.0, factor)
+    assert view.get_scale() == pytest.approx(scale * 2 ** 0.25 * 2)
+    assert _position(view, place) == pytest.approx(pixel, abs=1e-6)
+
+
+def test_nothing_to_zoom_in_an_empty_view(qtbot: Any, tmp_path: Path) -> None:
+    shown = _viewer(qtbot, [tmp_path / "gone.fits"])
+    scale = shown.canvas.get_scale()
+    shown.ui.zoomIn.click()
+    _turn(shown.canvas, 120)
+    assert shown.canvas.get_scale() == scale and shown.auto_fit
+
+
+def test_only_the_viewers_own_keys_work(qtbot: Any, frames: list[Path]) -> None:
+    """ginga has more than 40 that change the image: a colon takes new limits for every frame from then on."""
+    shown = _viewer(qtbot, frames[:1])
+    qtbot.waitUntil(lambda: shown.panner.get_scale() > 1, timeout=5000)
+    widget = shown.canvas.get_widget()
+    shown.activateWindow()
+    QTest.mouseClick(widget, QtCore.Qt.MouseButton.LeftButton, pos=widget.rect().center())
+    qtbot.waitUntil(widget.hasFocus, timeout=5000)
+
+    def state() -> str:
+        return str((shown.canvas.get_settings().get_dict(), shown.canvas.get_bindmap().current_mode()))
+
+    before, keys = state(), QtCore.Qt.Key
+    for key in sorted(set(string.printable) - set(string.whitespace) - set("bB+=-")):
+        qtbot.keyClick(widget, key)
+    for name in ("Up", "Down", "PageUp", "PageDown", "End", "Insert", "Delete", "Escape", "Return", "F1", "F5"):
+        qtbot.keyClick(widget, getattr(keys, f"Key_{name}"))
+    assert state() == before
+    scale = shown.canvas.get_scale()
+    for key, factor in (("+", 2), ("=", 4), ("-", 2), ("-", 1)):  # as "in" and "out"
+        qtbot.keyClick(widget, key)
+        assert shown.canvas.get_scale() == pytest.approx(scale * factor)
 
 
 def test_square_view_fits_until_the_user_zooms(qtbot: Any, solved: Path) -> None:
@@ -849,11 +940,15 @@ def _seen_at(view: Any) -> QtCore.QPointF:
     return QtCore.QPointF((columns.min() + columns.max() + 1) / 2 / ratio, (rows.min() + rows.max() + 1) / 2 / ratio)
 
 
-def _send(widget: QtWidgets.QWidget, kind: Any, place: QtCore.QPointF, button: Any = None) -> None:
-    """Send a mouse event to ``place``, which may be between two whole numbers, as on a scaled screen."""
+def _send(widget: QtWidgets.QWidget, kind: Any, place: QtCore.QPointF, button: Any = None, down: Any = None) -> None:
+    """Send a mouse event to ``place``, which may be between two whole numbers, as on a scaled screen.
+
+    ``down`` are the buttons down after it: ``button`` when it is not given.
+    """
     button = button or QtCore.Qt.MouseButton.NoButton
     QtWidgets.QApplication.sendEvent(widget, QtGui.QMouseEvent(
-        kind, place, QtCore.QPointF(widget.mapToGlobal(place)), button, button, QtCore.Qt.KeyboardModifier.NoModifier))
+        kind, place, QtCore.QPointF(widget.mapToGlobal(place)), button, button if down is None else down,
+        QtCore.Qt.KeyboardModifier.NoModifier))
 
 
 def test_one_to_one_gives_each_pixel_of_the_image_one_of_the_screen(qtbot: Any, tmp_path: Path) -> None:
@@ -892,10 +987,7 @@ def test_the_mouse_is_on_the_pixel_seen_there(qtbot: Any, tmp_path: Path, monkey
     qtbot.waitUntil(lambda: len(menus) == 1, timeout=5000)
     menus[0][2].trigger()  # Copy position
     assert tuple(float(number) for number in QtWidgets.QApplication.clipboard().text().split()) == there
-    QtWidgets.QApplication.sendEvent(widget, QtGui.QWheelEvent(  # zooms at the mouse: the pixel stays there
-        place, QtCore.QPointF(widget.mapToGlobal(place)), QtCore.QPoint(), QtCore.QPoint(0, 120),
-        QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.NoModifier,
-        QtCore.Qt.ScrollPhase.NoScrollPhase, False))
+    _turn(view, 120, place=place)  # zooms at the mouse: the pixel stays there
     assert not shown.auto_fit and (_seen_at(view) - place).manhattanLength() < 4
     small = _seen_at(shown.panner)
     _send(shown.panner.get_widget(), types.MouseButtonPress, small, left)
