@@ -99,6 +99,37 @@ def test_the_values_follow_the_images(qtbot: Any, pair: list[Path]) -> None:
     assert shown.ui.valueValue.text() == "A 11  B 7  A − B 4"
 
 
+def test_sky_positions_belong_to_the_image_the_mouse_is_on(qtbot: Any, tmp_path: Path,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    keys = {"CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN", "CRPIX1": 6.0, "CRPIX2": 2.0, "CDELT1": -0.01, "CDELT2": 0.01}
+    paths = [_write(tmp_path / f"{name}.fits", np.ones((20, 30)), CRVAL1=ra, CRVAL2=20.0, **keys)
+             for name, ra in (("ten", 10.0), ("fifty", 50.0))]
+    plain = _write(tmp_path / "plain.fits", np.ones((20, 30)))
+    ten, fifty = "00:40:00.00 +20:00:00.0", "03:20:00.00 +20:00:00.0"
+
+    def told(view: Any) -> tuple[str, str]:
+        """The WCS line and what Copy position copies, with the mouse on the pixel (5, 1) of ``view``."""
+        shown._motion(view, None, 5.0, 1.0)
+        shown.copy_position()
+        return shown.ui.wcsValue.text(), QtWidgets.QApplication.clipboard().text()
+
+    def line(letter: str, position: str) -> tuple[str, str]:
+        ra, dec = position.split()
+        return f"{letter}  α {ra}  δ {dec}", f"5.00 1.00 {position}"
+
+    shown = _compare(qtbot, paths)
+    assert told(shown.canvas) == line("A", ten) and told(shown.second) == line("B", fifty)
+    shown.ui.swap.click()  # the mouse stays where it is: on B, which is the other image now
+    assert shown.ui.wcsValue.text() == line("B", ten)[0]
+    shown.ui.difference.click()
+    assert told(shown.difference) == line("A", fifty)  # A − B has the pixels of A
+    shown.copy_position(5.0, 1.0, shown.second)  # the menu: where it was opened
+    assert QtWidgets.QApplication.clipboard().text() == f"5.00 1.00 {ten}"
+    only = _compare(qtbot, [plain, paths[1]])
+    shown = only
+    assert told(only.canvas) == ("", "5.00 1.00") and told(only.second) == line("B", fifty)
+
+
 def test_large_values_have_every_digit(qtbot: Any, tmp_path: Path) -> None:
     paths = [tmp_path / name for name in ("a.fits", "b.fits")]
     for path, value in zip(paths, (3234567.0, 2000000.0), strict=True):
@@ -205,6 +236,28 @@ def test_images_of_different_sizes(qtbot: Any, pair: list[Path], tmp_path: Path)
     assert shown.info(50, 40)["value"] == "B 1" and shown.info(5, 0)["value"] == "A 5  B 1  A − B 4"
     shown._motion(shown.second, None, 50.0, 40.0)
     assert list(shown._crosses) == [0]
+
+
+def test_both_images_are_fitted_whole(qtbot: Any, tmp_path: Path) -> None:
+    wide = _write(tmp_path / "wide.fits", np.ones((10, 42), dtype=np.float32))
+    high = _write(tmp_path / "high.fits", np.ones((40, 10), dtype=np.float32))
+    for first, second in ((wide, high), (high, wide)):
+        shown = _compare(qtbot, [first, second])
+
+        def fitted(shown: CompareViewer = shown) -> bool:
+            window = shown.canvas.get_window_size()[0]
+            return bool(shown.canvas.get_scale() == pytest.approx(window / 42, rel=0.01))  # no smaller than it must be
+
+        qtbot.waitUntil(fitted, timeout=5000)
+        shown.canvas.set_pan(3, 3)
+        shown.ui.zoomIn.click()
+        shown.ui.fit.click()
+        assert fitted()
+        for view in (shown.canvas, shown.second):
+            columns, rows = _pixels(view).shape[::-1]
+            side = view.get_window_size()[0]
+            for corner in ((-0.5, -0.5), (columns - 0.5, rows - 0.5)):
+                assert all(-1 <= place <= side + 1 for place in view.get_canvas_xy(*corner))
 
 
 def test_an_image_that_cannot_be_read(qtbot: Any, pair: list[Path], tmp_path: Path) -> None:

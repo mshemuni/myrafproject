@@ -4,7 +4,7 @@
   colours and scale are the same settings, so moving one moves the other.
   The images are matched pixel by pixel, not by their WCS.
 - The cursor is shown on the other images too, and the Value line has both
-  values and their difference.
+  values and their difference. α/δ are of the image the mouse is on.
 - Limits: both images use A's, so differences in brightness are real; "per
   image" gives each its own. A − B always has its own.
 - Swap exchanges the two. A − B needs images of the same size; it is made
@@ -202,15 +202,14 @@ class CompareViewer(Viewer):
         super()._per_frame(on)
         self._follow_limits()
 
-    def _fit_view(self) -> CanvasView:
-        """Fit the larger image, so that both are seen whole."""
-        sizes = [frame.data.size if frame is not None else 0 for frame in (self.frame, self.second_frame)]
-        return self.canvas if sizes[0] >= sizes[1] else self.second
+    def _extent(self) -> tuple[int, int] | None:
+        """Show both images whole, whatever their shapes."""
+        return self._sides(self.frame, self.second_frame)
 
     # ----- the cursor -----------------------------------------------------------
 
     def info(self, x: float, y: float) -> dict[str, str]:
-        """Return the info panel's lines, with both values and their difference."""
+        """Return the info panel's lines: both values and their difference, α/δ of the image the mouse is on."""
         info = super().info(x, y)
         first = pixel_value(self.frame.data if self.frame is not None else None, x, y)
         second = pixel_value(self.second_frame.data if self.second_frame is not None else None, x, y)
@@ -219,6 +218,8 @@ class CompareViewer(Viewer):
         if first is not None and second is not None:
             values.append(f"A − B {format_number(first - second)}")
         info["value"] = "  ".join(values)
+        if info["wcs"]:
+            info["wcs"] = f"{'B' if self.pointed is self.second else 'A'}  {info['wcs']}"
         return info
 
     def _motion(self, view: Any, button: Any, data_x: float, data_y: float) -> bool:
