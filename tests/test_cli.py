@@ -903,3 +903,16 @@ def test_align_reference_by_position(capsys: pytest.CaptureFixture[str], star_fi
     np.testing.assert_allclose(fits.getdata(first, memmap=False), original, rtol=1e-6)  # the reference onto itself
     code, _, err = run(capsys, "align", str(first), "-r", "3", "--method", "wcs")
     assert code == 1 and "reference=3 is outside the 1 items" in err
+
+
+def test_a_file_is_taken_once(capsys: pytest.CaptureFixture[str], tmp_path: Path,
+                              monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in (("x1", 0), ("x2", 30)):
+        fits.writeto(tmp_path / f"{name}.fits", np.full((4, 4), value, np.float32))
+    monkeypatch.chdir(tmp_path)
+    given = ("x2.fits", str(tmp_path / "x*.fits"), "./x1.fits")
+    code, out, err = run(capsys, "stat", *given, "--format", "json")
+    assert code == 0 and [Path(row["image"]).name for row in rows(out)] == ["x2.fits", "x1.fits"]
+    assert "left out 2 file(s) that were given more than once" in err
+    code, _, err = run(capsys, "combine", *given, "--output", "mean.fits", "-q")
+    assert code == 0 and np.all(fits.getdata("mean.fits") == 15) and not err
