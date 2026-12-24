@@ -47,6 +47,8 @@ gui = [
 test = [
     "myraf[gui]",
     "flake8",
+    "ipykernel",
+    "ipywidgets",
     "mypy",
     "nbconvert",
     "pytest",
@@ -57,8 +59,8 @@ test = [
 ]
 docs = [
     "furo",
-    "nbconvert",
-    "nbsphinx",
+    "ipywidgets",
+    "myst-nb",
     "sphinx",
     "sphinx-copybutton",
 ]

@@ -20,6 +20,7 @@ extensions = [
     "sphinx.ext.viewcode",
     "sphinx_copybutton",
     "commands",  # the pages of the myraf commands, made from their parser
+    "myst_nb",  # the example notebooks
 ]
 templates_path = ["_templates"]
 exclude_patterns = ["_build"]
@@ -59,6 +60,14 @@ class _Unreachable(logging.Filter):
 
 logging.getLogger("sphinx.sphinx.ext.intersphinx").addFilter(_Unreachable())
 
+# ----- the example notebooks --------------------------------------------------
+
+nb_execution_mode = "force"  # they are stored without results, and run here
+nb_execution_in_temp = True
+nb_execution_timeout = 180  # seconds for one cell
+nb_execution_raise_on_error = True
+nb_output_stderr = "warn"  # a message from a cell is a fault
+
 # ----- the pages --------------------------------------------------------------
 
 html_theme = "furo"
@@ -67,3 +76,4 @@ html_logo = html_favicon = "../src/myrafgui/assets/myraf.png"
 
 copybutton_prompt_text = r">>> |\.\.\. |\$ "  # the copy button leaves the prompts and the output out
 copybutton_prompt_is_regexp = True
+copybutton_selector = ":not(.output) > div.highlight pre"  # not on what a notebook's cell prints
