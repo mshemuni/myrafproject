@@ -146,5 +146,6 @@ Where to go next
 ----------------
 
 - :doc:`overview` explains how MYRaf handles images, files, many images at once, tables and settings.
+- :doc:`notebooks/index` do whole tasks in Python, from raw images to a light curve.
 - :doc:`gui/index` is a guide to the window, task by task.
 - :doc:`cli/index` describes every command, and :doc:`api/index` every method, with their options.
