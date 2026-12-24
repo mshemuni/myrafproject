@@ -281,7 +281,7 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 - Boolean options use `argparse.BooleanOptionalAction`, so `--sepmed/--no-sepmed` both work. This fixes the options that couldn't be turned off.
 - New commands cover the photometry workflow and close the parity gaps: `ccdproc`, `combine`, `background`, `extract`, `daofind`, `phot`, `solve`, `hcalc`, `group`, `from-image`, `from-video`, `config`, `observatory` and `completion`. All of them are in v4.0.
 - `s2p` accepts degrees or sexagesimal strings, the same as `Fits.skys_to_pixels`.
-- `myraf show` needs no Qt: it draws with matplotlib, which uses Qt when `myraf[gui]` is installed and Tk (`tkinter`) otherwise. `myraf show --output preview.png` saves the image instead of opening a window, so it also works over SSH and on headless servers. When no window can open, `myraf show` prints a one-line message pointing to `--output`, `python3-tk` or `myraf[gui]` instead of doing nothing.
+- `myraf show` needs no Qt: it draws with matplotlib, which uses Qt when `myraf[gui]` is installed and Tk (`tkinter`) otherwise. `myraf show --output preview.png` saves the image instead of opening a window, so it also works over SSH and on headless servers. When no window can open, `myraf show` prints a one-line message pointing to `--output`, `python3-tk` or `myraf[gui]` instead of doing nothing. In a Jupyter notebook, `Fits.show` draws the image below the cell (since v0.0.128).
 - Expected errors (missing file, unsolved plate, bad operator) print a one-line message and exit with a non-zero code. Library messages that name a Python argument ("pass overwrite=True") name the CLI option instead ("use --overwrite"). `--debug` shows the full traceback.
 - `--log-level` sets the logging level (default WARNING).
 - `myraf --version` prints the package version.
@@ -504,8 +504,8 @@ src/myrafgui/
      |---|---|
      | `myraf` | library and `myraf` CLI: astropy, astroquery, ccdproc, photutils, scikit-image, numpy, scipy, matplotlib, mpl_point_clicker, opencv-python-headless, tqdm, argcomplete, psutil |
      | `myraf[gui]` | PySide6, ginga, qt-themes |
-     | `myraf[test]` | `myraf[gui]`, pytest, pytest-cov, pytest-qt, mypy, flake8, tox, nbconvert |
-     | `myraf[docs]` | sphinx, furo, sphinx-copybutton, nbsphinx, nbconvert |
+     | `myraf[test]` | `myraf[gui]`, pytest, pytest-cov, pytest-qt, mypy, flake8, tox, nbconvert, ipykernel, ipywidgets |
+     | `myraf[docs]` | sphinx, furo, sphinx-copybutton, myst-nb, ipywidgets |
 
    - No `requirements*.txt` files: the extras above are the only dependency lists.
 2. **Core.** Write `_storage`, `utils` (`Checker`, `Fixer`), and the `Fits` skeleton: constructors, `data`/`header`/`pure_header`/`ccd`/`value`/`imstat`, `save`, and the operators. Add tests.
@@ -538,6 +538,11 @@ src/myrafgui/
      - `docs/pictures.py` draws the windows of the guide too, with simulated images where a night of data is needed.
      - Tests: every command has a page with every option, and the commands that are only shown can be parsed. In the guide, every tool has its section and every key is listed, and each menu, button and field it names is in the window (`tests/test_docs_window.py`).
    - **8c.** Example notebooks (#60).
+     - Four in `docs/notebooks/`: one image (opening, header, arithmetic, crop, history), the stars on one image (detection, aperture, photometry, sky positions, times), calibrating a night (groups, masters, corrections, cosmic rays), and a light curve (times, star tracking, aligning, combining).
+     - They use the sample image, or simulate a night in their first cell. They need no network and no files, and write only to a temporary folder.
+     - They are stored without results. The docs run them on every build, with myst-nb, so what the pages show is always what this version gives. myst-nb was chosen over nbsphinx because it needs no program outside of pip; nbsphinx needs pandoc.
+     - `tests/test_notebooks.py` runs them with nbconvert, without a network and away from the user's settings. It fails when a cell prints a warning, and when a result is not what the text says.
+     - In a notebook `Fits.show` draws the image below the cell. `coordinate_picker` and `FitsArray.show` without `output` need a window, and say so there.
    - **8d.** The v3 to v4 migration page, the changelog and the README (#61); all three state that v3 is discontinued.
      - The migration page says that v3's pandas results (`header()`, `imstat()`, ...) are astropy `QTable`s now, with `image` as a column, not the index; `.to_pandas()` converts.
      - The migration page states the pixel origin: positions stay 0-based, as in v3; IRAF, DS9 and WCSTools positions are MYRaf's plus 1, and the CLI's `--one-based` flag uses theirs.
@@ -639,10 +644,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.127**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.128**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.128 | 2026-12-24 | Phase 8c as built (issue #60): four example notebooks, stored without results and run by the docs and by the tests. myst-nb instead of nbsphinx, as it needs no pandoc. `Fits.show` draws in a notebook, where it raised an error. `extract` returns a plain `QTable`, no longer photutils' own kind. |
 | v0.0.127 | 2026-12-24 | Phase 8b as built (issue #59): the pages of the commands come from the parser, and the guide to the window goes by task, with pictures made by a script. Tests compare both with the program. The saturation level of the cosmic ray cleaning is in electrons, not ADU, in the help and the form. |
 | v0.0.126 | 2026-12-24 | Four faults that the check of the viewer had shown (issues #89–#92). RA and Dec are read in their own unit, from Python, the forms and the command line, and rows without a position are left out. A file that is cut off or damaged is named with the reason, and a `.gz` file is compared with its checksum. Window titles can be read in every theme (`titles.py` added). The image areas refuse files that are dropped on them, as the rest of the window does. |
 | v0.0.125 | 2026-12-23 | Small viewers described (issue #87; `room.py` added): one that gets smaller leaves out the panner and the magnifier, then the lines at the top, then the buttons, so the images of tiled viewers are larger. With a large font, a new viewer opens wider than 640. |
