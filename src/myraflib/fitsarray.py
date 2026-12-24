@@ -621,6 +621,9 @@ class FitsArray:
             other = self._unchanged(other, save_to)
         return self._images_of("imarith", save_to, other, operator, reverse)
 
+    # numpy leaves ``array * images`` to this class, instead of making an array of images.
+    __array_ufunc__ = None
+
     def _operator(self, other: Any, operator: str, reverse: bool = False) -> FitsArray:
         """Return ``image <operator> other`` for every image as new images (operators never work in place)."""
         if isinstance(other, FitsArray):
