@@ -141,7 +141,7 @@ def extract(
     catalog, _ = _catalog(ccd, threshold, n_pixels, deblend, n_levels, contrast, box_size, filter_size)
     if catalog is None:
         return _empty_extract_table()
-    return catalog.to_table()
+    return QTable(catalog.to_table())  # photutils gives a kind of its own, for the old names of its columns
 
 
 def _empty_extract_table() -> QTable:
