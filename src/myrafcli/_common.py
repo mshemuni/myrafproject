@@ -114,18 +114,20 @@ def add_resampling(parser: argparse.ArgumentParser) -> None:
 
 
 def load(args: argparse.Namespace) -> FitsArray:
-    """Return the images named by ``args.file`` (paths or patterns), in order."""
+    """Return the images named by ``args.file`` (paths or patterns), in order.
+
+    A file that is named more than once, however its path is written, is taken
+    once, where it comes first: ``combine`` would count it twice.
+    """
     from myraflib.fitsarray import FitsArray
 
-    images: FitsArray | None = None
+    images = FitsArray([], progress=progress(args), workers=args.workers)
     for pattern in args.file:
-        found = FitsArray.from_pattern(pattern, progress=progress(args), workers=args.workers)
-        if images is None:
-            images = found
-        else:
-            images.merge(found)
-    assert images is not None  # argparse asks for at least one file
-    return images
+        images.merge(FitsArray.from_pattern(pattern))
+    first = {path: position for position, path in reversed(list(enumerate(images.files())))}
+    if len(first) < len(images):
+        note(args, f"left out {len(images) - len(first)} file(s) that were given more than once")
+    return images[sorted(first.values())]
 
 
 def progress(args: argparse.Namespace) -> bool:
