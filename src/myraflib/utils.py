@@ -16,9 +16,11 @@ import numpy.typing as npt
 
 from myraflib.errors import (
     ApiKeyError, DisplayError, NotSolvedError, OperatorError, OverCorrectionError, ShapeMismatchError,
+    UnitMismatchError,
 )
 
 if TYPE_CHECKING:
+    from astropy import units as u
     from astropy.table import QTable
 
 T = TypeVar("T")
@@ -47,6 +49,12 @@ class Checker:
         """Raise :class:`ShapeMismatchError` if the two shapes differ."""
         if tuple(expected) != tuple(actual):
             raise ShapeMismatchError(f"{what} has shape {tuple(actual)}, expected {tuple(expected)}")
+
+    @staticmethod
+    def unit(expected: u.UnitBase, actual: u.UnitBase, what: str = "operand", convert: bool = False) -> None:
+        """Raise :class:`UnitMismatchError` if the two units differ; with ``convert``, one of the same kind will do."""
+        if actual != expected and not (convert and actual.is_equivalent(expected)):
+            raise UnitMismatchError(f"{what} is in {str(actual) or 'no unit'}, expected {str(expected) or 'no unit'}")
 
     @staticmethod
     def number(value: object, name: str = "value") -> None:

@@ -514,6 +514,7 @@ def _frames(folder: Path, **headers: dict[str, object]) -> dict[str, Path]:
 @pytest.mark.parametrize(("bad", "message"), [
     ({"ZEROCOR": "done", "EXPTIME": 10}, "the image is already zero corrected"),
     ({"size": 5, "EXPTIME": 10}, r"zero has shape \(6, 8\), expected \(5, 8\)"),
+    ({"BUNIT": "electron", "EXPTIME": 10}, "zero is in adu, expected electron"),
     ({}, "header keyword 'EXPTIME' is missing"),
 ])
 def test_ccdproc_checks_every_image_first(tmp_path: Path, bad: dict[str, object], message: str) -> None:

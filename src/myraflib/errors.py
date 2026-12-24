@@ -18,7 +18,7 @@ class ShapeMismatchError(MYRafError, ValueError):
 
 
 class UnitMismatchError(MYRafError, ValueError):
-    """Two images to add or subtract do not have the same unit."""
+    """Two images to add, subtract or combine do not have the same unit."""
 
 
 class OperatorError(MYRafError, ValueError):
