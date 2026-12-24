@@ -561,6 +561,11 @@ src/myrafgui/
      5. Light curves: variable minus comparison and check minus comparison, with the same times for all, BJD (TDB) at mid-exposure. The times of the package, the CLI and the GUI are compared first. The position of the observatory is given, as `SITELONG` in these headers looks like hours, not degrees.
      6. Eclipse time: all light curves are fitted with the same method. MYRaf has no command or form for a differential light curve or an eclipse fit, so one script does both, from the tables of all three and of IRAF.
      7. The package, the CLI and the GUI are compared with each other, then MYRaf, IRAF and the paper. Eclipse depths only with papers that used no filter, as these frames have none.
+   - Second pass (since v0.0.133), when the results are not good enough: a limit is not met, the check star scatters clearly more than its expected noise, single frames stand out, or stars are lost in some frames. First the cause is looked for, then what fits it is added:
+     - Cosmic cleaning (`cosmic_clean`, `myraf clean`, the Cosmic clean form) when cosmic rays fall on the stars or their sky rings; aligning (`align`, `myraf align`, the Align form) when the stars move so that positions or tracking fail; both when both are the case. Cleaning comes before aligning, which spreads a cosmic ray over the pixels around it.
+     - Each is tried alone before both together. The package, the CLI and the GUI have to give exactly the same pixels again, and the photometry of MYRaf and IRAF is compared on the same cleaned or aligned frames. IRAF has no L.A.Cosmic of its own, so cleaned pixels are not compared with it; aligned frames can be (`images.immatch`).
+     - Cleaning gets the gain of the camera, and photometry the gain that fits the units of the cleaned frames (electrons, or ADU with `gain_apply=False`).
+     - It is kept only when the check star scatters less and the stars' own light is not cut; whether the variable comes closer to the paper does not decide it. The results without and with it are both reported.
    - Limits: pixels, tables and times of the package, the CLI and the GUI exactly the same. MYRaf and IRAF: calibrated pixels equal to within rounding; magnitudes of bright stars within 0.001 mag; light curves that differ by much less than the scatter of the check star; eclipse times of the two programs that differ by much less than the error of the fit, and agree with the paper within 2σ of the combined errors. What is outside a limit is explained, not only counted as a failure. Each fault found in MYRaf gets its own issue.
    - `phot` and `ccdproc` of IRAF need the package `iraf-noao` (2.18.1-2, Debian).
 
@@ -661,10 +666,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.132**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.133**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.133 | 2026-12-24 | Phase 9 has a second pass (issue #100): when the results are not good enough, cosmic cleaning, aligning, or both are added. The scatter of the check star decides whether they are kept. |
 | v0.0.132 | 2026-12-24 | Phase 9 is done with the package, the CLI and the GUI (issue #100): the three have to give exactly the same pixels, tables and times, before MYRaf is compared with IRAF and published results. |
 | v0.0.131 | 2026-12-24 | Phase 9 added (issue #100), before 4.0.0a1: MYRaf, IRAF and published results are compared on real data, with the calibration of HU Aqr and the light curve of NSVS 14256825. |
 | v0.0.130 | 2026-12-24 | Open question 59 decided (issue #2): macOS comes back to CI on version tags and `release-*` branches only, on the pinned image `macos-26`. Publishing waits for the full suite on Linux, Windows and macOS. |
