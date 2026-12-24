@@ -550,17 +550,18 @@ src/myrafgui/
      - `CHANGELOG.md` is at the root, and `docs/changelog.md` includes it, so there is one text. It lists the faults of v3 that are fixed.
      - The README has the completion line of each shell and links to the pages of the docs, at `https://myraf.readthedocs.io`. That address has to exist before the release.
      - `tests/test_migration.py` runs all the Python on the right of the tables, parses the commands, and compares the columns and keywords with the results. It fails when a name that v3 had and v4 has not is missing on the page, when the changelog does not begin with this version, and when a link in the README leads to no page.
-9. **Comparison with IRAF and published results** (issue #100), on real data, before 4.0.0a1. Does MYRaf give the same calibration, photometry and light curve as IRAF, and do both agree with the literature? The outputs of IRAF saved so far (phase 0) are for the geometry only; this does not replace the rest of that set.
+9. **Comparison with IRAF and published results** (issue #100), on real data, before 4.0.0a1. Do the package, the CLI and the GUI give the same calibration, photometry and light curve, are these the same as IRAF's, and do they agree with the literature? The outputs of IRAF saved so far (phase 0) are for the geometry only; this does not replace the rest of that set.
    - Data, local and not in the repository: HU Aqr, 26 July 2014 (70 raw frames of 25 s, with 5 bias, 5 dark of 2 s and 8 flat images), for the calibration; NSVS 14256825, 24 July 2014 (333 frames, nearly all of 5 s, over about 3 h 15 min, calibrated already as it seems), for the light curve. The files are only read.
+   - MYRaf is run three ways, with the package, the CLI and the GUI (since v0.0.132), each from the original files to its own results, with the same options written out in full and with clean settings, as the forms remember what was used last. The GUI is used as a user does: files imported, forms filled in and run, tables exported.
    - Steps:
      1. Literature: NASA ADS is searched for eclipse times, ephemerides and light curves of both stars, first for a paper that used these nights.
-     2. Calibration (HU Aqr): master bias and flat in each program with the same settings, then the 70 frames; compared pixel by pixel. No dark in either, since scaling 2 s to 25 s would multiply its noise by 12.5.
+     2. Calibration (HU Aqr): master bias and flat with the package, the CLI, the GUI and IRAF, with the same settings, then the 70 frames; compared pixel by pixel. No dark in any of them, since scaling 2 s to 25 s would multiply its noise by 12.5.
      3. Finding the variable (NSVS 14256825): every good star is measured in all frames; the variable varies more than others of its brightness. It is confirmed to be the known star, and steady comparison and check stars are chosen.
-     4. Photometry: the same frames in both programs with the same positions, aperture, sky ring, sky method and gain; once more with each program centring the stars itself.
-     5. Light curves: variable minus comparison and check minus comparison, with the same times for both, BJD (TDB) at mid-exposure. The position of the observatory is given, as `SITELONG` in these headers looks like hours, not degrees.
-     6. Eclipse time: both light curves are fitted with the same method.
-     7. MYRaf, IRAF and the paper are compared. Eclipse depths only with papers that used no filter, as these frames have none.
-   - Limits: calibrated pixels equal to within rounding; magnitudes of bright stars within 0.001 mag; light curves that differ by much less than the scatter of the check star; eclipse times of the two programs that differ by much less than the error of the fit, and agree with the paper within 2σ of the combined errors. What is outside a limit is explained, not only counted as a failure. Each fault found in MYRaf gets its own issue.
+     4. Photometry: the same frames with the package, the CLI, the GUI and IRAF, with the same positions, aperture, sky ring, sky method and gain; once more with each centring the stars itself.
+     5. Light curves: variable minus comparison and check minus comparison, with the same times for all, BJD (TDB) at mid-exposure. The times of the package, the CLI and the GUI are compared first. The position of the observatory is given, as `SITELONG` in these headers looks like hours, not degrees.
+     6. Eclipse time: all light curves are fitted with the same method. MYRaf has no command or form for a differential light curve or an eclipse fit, so one script does both, from the tables of all three and of IRAF.
+     7. The package, the CLI and the GUI are compared with each other, then MYRaf, IRAF and the paper. Eclipse depths only with papers that used no filter, as these frames have none.
+   - Limits: pixels, tables and times of the package, the CLI and the GUI exactly the same. MYRaf and IRAF: calibrated pixels equal to within rounding; magnitudes of bright stars within 0.001 mag; light curves that differ by much less than the scatter of the check star; eclipse times of the two programs that differ by much less than the error of the fit, and agree with the paper within 2σ of the combined errors. What is outside a limit is explained, not only counted as a failure. Each fault found in MYRaf gets its own issue.
    - `phot` and `ccdproc` of IRAF need the package `iraf-noao` (2.18.1-2, Debian).
 
 ## Verification
@@ -660,10 +661,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.131**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.132**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.132 | 2026-12-24 | Phase 9 is done with the package, the CLI and the GUI (issue #100): the three have to give exactly the same pixels, tables and times, before MYRaf is compared with IRAF and published results. |
 | v0.0.131 | 2026-12-24 | Phase 9 added (issue #100), before 4.0.0a1: MYRaf, IRAF and published results are compared on real data, with the calibration of HU Aqr and the light curve of NSVS 14256825. |
 | v0.0.130 | 2026-12-24 | Open question 59 decided (issue #2): macOS comes back to CI on version tags and `release-*` branches only, on the pinned image `macos-26`. Publishing waits for the full suite on Linux, Windows and macOS. |
 | v0.0.129 | 2026-12-24 | Phase 8d as built (issue #61), the last part of phase 8: the page "From MYRaf 3 to 4", `CHANGELOG.md` and the README, all with tests. The docs' address is taken to be `https://myraf.readthedocs.io`. |
