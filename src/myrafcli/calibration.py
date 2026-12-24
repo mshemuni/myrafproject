@@ -25,7 +25,7 @@ def register(subparsers: Any) -> None:
                         help="contrast limit between a cosmic ray and a star (default: 5)")
     parser.add_argument("--gain", type=float, default=1.0, help="gain, electrons per ADU (default: 1)")
     parser.add_argument("--readnoise", type=float, default=6.5, help="read noise, electrons (default: 6.5)")
-    parser.add_argument("--satlevel", type=float, default=65535.0, help="saturation level, ADU (default: 65535)")
+    parser.add_argument("--satlevel", type=float, default=65535.0, help="saturation level, electrons (default: 65535)")
     parser.add_argument("--niter", type=int, default=4, help="iterations (default: 4)")
     parser.add_argument("--sepmed", action=argparse.BooleanOptionalAction, default=True,
                         help="use the separable median filter (faster; default: yes)")

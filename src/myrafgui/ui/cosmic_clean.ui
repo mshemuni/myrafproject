@@ -152,7 +152,7 @@
        <item row="6" column="1">
         <widget class="QLineEdit" name="satlevel">
          <property name="toolTip">
-          <string>Pixels at this level are left alone, in ADU (satlevel)</string>
+          <string>Pixels at this level are left alone, in electrons (satlevel)</string>
          </property>
         </widget>
        </item>
