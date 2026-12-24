@@ -182,6 +182,11 @@ class Fits:
         assert self._path is not None
         return _storage.stored_shape(self._path, self._hdu)[0]
 
+    def _outline(self) -> _calibration.Outline:
+        """Return the header, shape and unit, without reading the pixels of a file."""
+        header = self.pure_header()
+        return header, self._shape(), self._ccd.unit if self._ccd is not None else _storage._unit_from_header(header)
+
     def _bytes_per_pixel(self) -> int:
         """Return the bytes per pixel as stored, from the header if the pixels are not loaded."""
         if self._ccd is not None:

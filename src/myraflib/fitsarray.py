@@ -24,6 +24,7 @@ from myraflib import (
 )
 from myraflib.errors import (
     Cancelled, FileFormatError, HeaderKeyError, OverCorrectionError, OverwriteError, ShapeMismatchError,
+    UnitMismatchError,
 )
 from myraflib.fits import Fits
 from myraflib.protocol import CancelEvent, Progress
@@ -740,11 +741,11 @@ class FitsArray:
                 if self._identity(master) in images:
                     raise ValueError(f"{master.label} is one of the images: in place it would be corrected with itself "
                                      "and lost; leave it out, or write copies with save_to")
-        outlines = {name: (master.pure_header(), master._shape()) for name, master in masters.items()}
+        outlines = {name: master._outline() for name, master in masters.items()}
         for image in self._images:
             try:
-                _calibration.check_masters((image.pure_header(), image._shape()), outlines, exposure, force)
-            except (OverCorrectionError, ShapeMismatchError, HeaderKeyError) as exc:
+                _calibration.check_masters(image._outline(), outlines, exposure, force)
+            except (OverCorrectionError, ShapeMismatchError, UnitMismatchError, HeaderKeyError) as exc:
                 raise type(exc)(f"{image.label}: {exc.args[0]}") from None
 
     def zero_correction(self, zero: Fits, force: bool = False, save_to: str | Path | None = None) -> FitsArray:
@@ -825,7 +826,7 @@ class FitsArray:
         """Combine the images pixel by pixel into one, like IRAF ``imcombine``, and return it.
 
         It is written to the file ``save_to``; one that is there already is refused unless
-        ``overwrite``. The images must have the same size, and they do not change.
+        ``overwrite``. The images must have the same size and unit, and they do not change.
 
         - ``method``: the ``average``, ``median`` or ``sum`` of the values of each pixel.
         - ``reject``: which values to leave out: ``none``; ``minmax``, the ``nlow`` lowest and the ``nhigh``
@@ -888,7 +889,7 @@ class FitsArray:
         if target.exists() and not overwrite:  # before the work, not after it
             raise OverwriteError(f"{target} exists; pass overwrite=True to replace it")
         ccds = self._each("_loaded", desc=name)
-        result = _calibration.combine(ccds, **params)
+        result = _calibration.combine(ccds, labels=self.labels(), **params)
         return self._images[0]._derived(result, name, {"images": self.labels(), **params}).save(target, overwrite)
 
     # ----- detection and photometry -------------------------------------

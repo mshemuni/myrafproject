@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 ZERO_KEY, DARK_KEY, FLAT_KEY = "ZEROCOR", "DARKCOR", "FLATCOR"
 EXPOSURE_KEYS = ("DARKTIME", "EXPTIME")
 
-Outline = tuple[Mapping[str, Any], tuple[int, ...]]  # an image's header and shape
+Outline = tuple[Mapping[str, Any], tuple[int, ...], u.UnitBase]  # an image's header, shape and unit
 
 COMBINE_METHODS = ("average", "median", "sum")
 REJECTIONS = ("none", "minmax", "avsigclip", "sigclip")
@@ -75,6 +75,7 @@ def zero_correction(ccd: CCDData, zero: CCDData, zero_name: str, force: bool = F
     """Return ``ccd - zero``."""
     Checker.not_corrected(ccd.meta, ZERO_KEY, "zero", force)
     Checker.shape(ccd.shape, zero.shape, "zero")
+    Checker.unit(ccd.unit, zero.unit, "zero", convert=True)
     result = ccdproc.subtract_bias(_as_float(ccd), _as_float(zero))
     return _finish(result, ccd, ZERO_KEY, f"Zero level correction image is {zero_name}")
 
@@ -113,14 +114,16 @@ def dark_scale(header: Mapping[str, Any], dark: Mapping[str, Any], exposure: str
 
 
 def check_masters(image: Outline, masters: Mapping[str, Outline], exposure: str | None, force: bool) -> None:
-    """Raise what correcting ``image`` would raise, from the headers and shapes alone.
+    """Raise what correcting ``image`` would raise, without the pixels.
 
     ``masters`` has the masters given, by name: ``zero``, ``dark`` and ``flat``.
     """
-    header, shape = image
-    for what, (_, master_shape) in masters.items():
+    header, shape, unit = image
+    for what, (_, master_shape, master_unit) in masters.items():
         Checker.not_corrected(header, {"zero": ZERO_KEY, "dark": DARK_KEY, "flat": FLAT_KEY}[what], what, force)
         Checker.shape(shape, master_shape, what)
+        if what != "flat":  # it is divided by its mean, so it has no unit
+            Checker.unit(unit, master_unit, what, convert=True)
     if "dark" in masters and _scale_key(header, masters["dark"][0], exposure) is not None:
         dark_scale(header, masters["dark"][0], exposure)
 
@@ -130,6 +133,7 @@ def dark_correction(ccd: CCDData, dark: CCDData, dark_name: str, exposure: str |
     """Return ``ccd - dark × scale`` (see :func:`dark_scale`)."""
     Checker.not_corrected(ccd.meta, DARK_KEY, "dark", force)
     Checker.shape(ccd.shape, dark.shape, "dark")
+    Checker.unit(ccd.unit, dark.unit, "dark", convert=True)
     scale = dark_scale(ccd.meta, dark.meta, exposure)
     result = ccdproc.subtract_dark(_as_float(ccd), _as_float(dark), dark_exposure=1 * u.s,
                                    data_exposure=scale * u.s, scale=True)
@@ -229,6 +233,7 @@ def combine(
     hsigma: float = 3.0,
     blank: float = 0.0,
     exposure: str = "EXPTIME",
+    labels: Sequence[str] | None = None,
 ) -> CCDData:
     """Return the images in ``ccds`` combined pixel by pixel, as IRAF ``combine``.
 
@@ -240,6 +245,7 @@ def combine(
       IRAF's).
     - ``scale``: ``none``, ``mode``, ``median``, ``mean`` or ``exposure``
       (the ``exposure`` keyword); see :func:`scale_factors`.
+    - ``labels``: what to call the images in an error; else ``image 1``, ``image 2``, ...
 
     Masked pixels are left out; pixels with no values get ``blank`` and are
     masked. The result is float32 with the first image's header and WCS;
@@ -251,8 +257,9 @@ def combine(
     if not ccds:
         raise ValueError("nothing to combine")
     first = ccds[0]
-    for index, ccd in enumerate(ccds[1:], start=2):
-        Checker.shape(first.shape, ccd.shape, f"image {index}")
+    for label, ccd in zip(labels or [f"image {index + 1}" for index in range(len(ccds))], ccds, strict=True):
+        Checker.shape(first.shape, ccd.shape, label)
+        Checker.unit(first.unit, ccd.unit, label)
     if reject == "minmax" and nlow + nhigh >= len(ccds):
         raise ValueError(f"minmax rejection of {nlow}+{nhigh} values leaves nothing from {len(ccds)} images")
 

@@ -11,8 +11,9 @@ from astropy.nddata import CCDData, StdDevUncertainty
 from astropy.wcs import WCS
 
 from myraflib import _calibration
-from myraflib.errors import HeaderKeyError, OverCorrectionError, ShapeMismatchError
+from myraflib.errors import HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError
 from myraflib.fits import Fits
+from myraflib.fitsarray import FitsArray
 
 
 def copy(image: Fits) -> Fits:
@@ -290,6 +291,24 @@ def test_combine_keeps_first_header_and_wcs(small_header: fits.Header) -> None:
     assert out.meta["OBJECT"] == "test"
     assert out.wcs is not None and out.wcs.wcs.crval.tolist() == [10.0, 20.0]
     assert out.mask is None
+
+
+def test_images_with_other_units_are_refused(science: Fits, tmp_path: Path) -> None:
+    images = [_image(10, BUNIT="adu"), _image(20), _image(1000, BUNIT="electron")]
+    with pytest.raises(UnitMismatchError, match=f"{images[2].label} is in electron, expected adu"):
+        FitsArray(images).combine(tmp_path / "mixed.fits")
+    assert not (tmp_path / "mixed.fits").exists()
+    assert FitsArray(images[:2]).combine(tmp_path / "same.fits").ccd().unit == "adu"
+    master = Fits.from_data_header(np.ones((10, 10)), fits.Header({"BUNIT": "electron", "EXPTIME": 10.0}))
+    for correct in (copy(science).zero_correction, copy(science).dark_correction):
+        with pytest.raises(UnitMismatchError, match="(zero|dark) is in electron, expected adu"):
+            correct(master)
+    assert copy(science).flat_correction(master).ccd().unit == "adu"  # a flat has a mean of 1 and no unit
+    ratio = copy(science).imarith(science, "/")
+    with pytest.raises(UnitMismatchError, match="zero is in adu, expected no unit"):
+        FitsArray([copy(science), ratio]).zero_correction(science)
+    kilo = Fits.from_data_header(np.ones((10, 10)), fits.Header({"BUNIT": "10**3 adu"}))
+    assert copy(science).zero_correction(kilo).data()[0, 0] == 0  # 1000 - 1 x 1000: another scale of the same unit
 
 
 def test_combine_errors() -> None:
