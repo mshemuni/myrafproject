@@ -37,7 +37,8 @@ Changing files, or writing copies
    changed 1 file(s) in place
 
 A copy has the name of its file. The folder is made if needed. If a file is there already, the command stops, unless you add
-``--overwrite``.
+``--overwrite``. Then the old files are replaced when all the copies are ready; if the command fails, they stay as they were.
+A file that you name twice, for example with two patterns, is taken once.
 
 Tables
 ------
