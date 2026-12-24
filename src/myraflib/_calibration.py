@@ -23,7 +23,7 @@ from astropy import units as u
 from astropy.io import fits
 from astropy.nddata import CCDData
 
-from myraflib import _imcombine
+from myraflib import _header, _imcombine
 from myraflib.errors import HeaderKeyError
 from myraflib.utils import Checker
 
@@ -53,7 +53,7 @@ PRESETS: dict[str, dict[str, Any]] = {
 
 def _finish(result: CCDData, science: CCDData, key: str, note: str) -> CCDData:
     """Return ``result`` as float32 with the science image's header and WCS, and IRAF's keyword set."""
-    header = fits.Header(science.meta) if science.meta else fits.Header()
+    header = _header.copied(science.meta)
     header[key] = note
     uncertainty = result.uncertainty
     if uncertainty is not None:
@@ -210,7 +210,7 @@ def scale_factors(ccds: Sequence[CCDData], scale: str, exposure: str = "EXPTIME"
 def _output_header(ccds: Sequence[CCDData], scales: np.ndarray) -> fits.Header:
     """The first image's header with IRAF's ``NCOMBINE``, ``EXPTIME`` and ``DARKTIME`` (mean exposures)."""
     first = ccds[0]
-    header = fits.Header(first.meta) if first.meta else fits.Header()
+    header = _header.copied(first.meta)
     header["NCOMBINE"] = len(ccds)
     exposures = [ccd.meta.get("EXPTIME") if ccd.meta else None for ccd in ccds]
     if all(isinstance(value, (int, float)) for value in exposures):

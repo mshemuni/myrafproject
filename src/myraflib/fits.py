@@ -424,7 +424,7 @@ class Fits:
 
     def _derived(self, ccd: CCDData, method: str, params: dict[str, Any]) -> Fits:
         """Return a new unsaved ``Fits`` for ``ccd`` with a history entry for ``method``."""
-        ccd.meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
+        ccd.meta = _header.copied(ccd.meta)
         _header.add_entry(ccd.meta, _header.make_entry(method, params))
         return Fits(ccd=ccd)
 
@@ -1018,7 +1018,7 @@ class Fits:
                     output_key: str = _timing.KEYS["time"]) -> Fits:
         """Return the result of :meth:`shift_time` as a new image in memory; this image is unchanged."""
         ccd = self.ccd()
-        ccd.meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
+        ccd.meta = _header.copied(ccd.meta)
         moment = _timing.shift_time(_timing.header_time(ccd.meta, key), amount, unit)
         ccd.meta[output_key] = (moment.isot, _timing.COMMENTS["time"])
         return self._derived(ccd, "shift_time", {"amount": amount, "unit": unit, "key": key,
@@ -1088,7 +1088,7 @@ class Fits:
         """Return the result of :meth:`set_timing` as a new image in memory; this image is unchanged."""
         values = self.timing(target, location, time, exposure, west_longitude, airmass, scale)
         ccd = self.ccd()
-        ccd.meta = fits.Header(ccd.meta) if ccd.meta else fits.Header()
+        ccd.meta = _header.copied(ccd.meta)
         keys = _timing.IRAF_KEYS if iraf_keys else _timing.KEYS
         comments = dict(_timing.COMMENTS, airmass=_timing.airmass_comment(airmass, scale))
         for name in ("jd", "hjd", "bjd", "airmass"):
