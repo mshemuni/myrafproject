@@ -9,8 +9,9 @@ MYRaf is free software for astronomical image reduction and photometry, built on
 It offers the same operations three ways: as a Python library (`myraflib`), as a command
 line tool (`myraf`), and as a desktop application (`myraf gui`).
 
-> **Status:** MYRaf 4.0.0 "Arf" is in development. MYRaf 3 is discontinued and will get no
-> further releases; users on Python older than 3.14 can keep using the last v3 release.
+> **Status:** MYRaf 4.0.0 "Arf" is in development. **MYRaf 3 is discontinued** and will get no
+> further releases. Scripts written for it need changes:
+> [From MYRaf 3 to 4](https://myraf.readthedocs.io/en/latest/migration.html).
 
 ## Installation
 
@@ -26,6 +27,31 @@ myraf --version
 myraf --help
 myraf gui
 ```
+
+The last MYRaf 3, for Python 3.11, can still be installed with `pip install "myraf<4"`.
+
+### Tab completion
+
+The Tab key completes commands, options, file names and header keywords, once your shell's startup
+file has the line for your shell:
+
+```bash
+eval "$(myraf completion bash)"   # bash, in ~/.bashrc
+eval "$(myraf completion zsh)"    # zsh, in ~/.zshrc, below compinit
+myraf completion fish | source    # fish, in ~/.config/fish/config.fish
+```
+
+## Documentation
+
+- [Getting started](https://myraf.readthedocs.io/en/latest/start.html): a first image in Python, on the
+  command line and in the window
+- [How MYRaf works](https://myraf.readthedocs.io/en/latest/overview.html), above all when it changes your files
+- [Example notebooks](https://myraf.readthedocs.io/en/latest/notebooks/index.html), from raw images to a light curve
+- [The window](https://myraf.readthedocs.io/en/latest/gui/index.html),
+  [the command line](https://myraf.readthedocs.io/en/latest/cli/index.html) and
+  [the Python library](https://myraf.readthedocs.io/en/latest/api/index.html)
+- [From MYRaf 3 to 4](https://myraf.readthedocs.io/en/latest/migration.html), and the
+  [changelog](https://myraf.readthedocs.io/en/latest/changelog.html)
 
 ## Development
 

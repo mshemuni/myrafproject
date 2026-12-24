@@ -70,6 +70,8 @@ myraf = "myrafcli:main"
 
 [project.urls]
 Homepage = "https://github.com/myrafproject/myrafproject"
+Documentation = "https://myraf.readthedocs.io"
+Changelog = "https://myraf.readthedocs.io/en/latest/changelog.html"
 Issues = "https://github.com/myrafproject/myrafproject/issues"
 
 [tool.setuptools.dynamic]
