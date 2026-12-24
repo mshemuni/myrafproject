@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.nddata import CCDData
@@ -439,8 +440,9 @@ class Fits:
 
         ``operator`` is ``"+"``, ``"-"``, ``"*"``, ``"/"`` or ``"**"``. ``other`` is a number, or an array or a
         ``Fits`` of the same size; for ``"**"`` only a number. ``reverse=True`` calculates
-        ``other <operator> image``. An image to add or subtract must have the same unit. The
-        result is float32, masks are joined, and uncertainties are carried through.
+        ``other <operator> image``. An image to add or subtract must have the same unit. A plain
+        number or array has no unit; an astropy ``Quantity`` is used with its own. The result is
+        float32, masks are joined, and uncertainties are carried through.
 
         The operators do the same (``image * 2``, ``100 - image``), but always return a new image
         in memory: they never change this one or its file.
@@ -453,36 +455,48 @@ class Fits:
 
     def _imarith(self, other: float | int | npt.ArrayLike | Fits, operator: str, reverse: bool = False) -> Fits:
         """Return the result of :meth:`imarith` as a new image in memory; this image is unchanged."""
-        operand = other._loaded() if isinstance(other, Fits) else np.asarray(other)
+        operand = (other._loaded() if isinstance(other, Fits)
+                   else other if isinstance(other, u.Quantity) else np.asarray(other))
         result = _arith.imarith(self._loaded(), operand, operator, reverse=reverse)
         return self._derived(result, "imarith", {"other": other, "operator": operator, "reverse": reverse})
 
+    def _operator(self, other: Any, operator: str, reverse: bool = False) -> Any:
+        """Return ``image <operator> other`` as a new image; a ``FitsArray`` is left to its own operator."""
+        from myraflib.fitsarray import FitsArray
+
+        if isinstance(other, FitsArray):
+            return NotImplemented
+        return self._imarith(other, operator, reverse)
+
+    # numpy leaves ``array * image`` to this class, instead of making an array of images.
+    __array_ufunc__ = None
+
     def __add__(self, other: Any) -> Fits:
-        return self._imarith(other, "+")
+        return self._operator(other, "+")
 
     def __radd__(self, other: Any) -> Fits:
-        return self._imarith(other, "+", reverse=True)
+        return self._operator(other, "+", reverse=True)
 
     def __sub__(self, other: Any) -> Fits:
-        return self._imarith(other, "-")
+        return self._operator(other, "-")
 
     def __rsub__(self, other: Any) -> Fits:
-        return self._imarith(other, "-", reverse=True)
+        return self._operator(other, "-", reverse=True)
 
     def __mul__(self, other: Any) -> Fits:
-        return self._imarith(other, "*")
+        return self._operator(other, "*")
 
     def __rmul__(self, other: Any) -> Fits:
-        return self._imarith(other, "*", reverse=True)
+        return self._operator(other, "*", reverse=True)
 
     def __truediv__(self, other: Any) -> Fits:
-        return self._imarith(other, "/")
+        return self._operator(other, "/")
 
     def __rtruediv__(self, other: Any) -> Fits:
-        return self._imarith(other, "/", reverse=True)
+        return self._operator(other, "/", reverse=True)
 
     def __pow__(self, other: Any) -> Fits:
-        return self._imarith(other, "**")
+        return self._operator(other, "**")
 
     # ----- geometry -----------------------------------------------------
 

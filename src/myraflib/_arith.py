@@ -1,4 +1,4 @@
-"""Image arithmetic: ``+ - * / **`` with a number, an array or another image.
+"""Image arithmetic: ``+ - * / **`` with a number, an array, an astropy ``Quantity`` or another image.
 
 Results are float32 so integer pixels never overflow or lose decimals.
 Masks are combined with OR; uncertainties are propagated as standard
@@ -15,7 +15,7 @@ from astropy.nddata import CCDData, StdDevUncertainty
 from myraflib.utils import Checker
 from myraflib.errors import OperatorError, UnitMismatchError
 
-type Operand = float | int | npt.NDArray[np.generic] | CCDData
+type Operand = float | int | npt.NDArray[np.generic] | u.Quantity | CCDData
 FloatArray = npt.NDArray[np.float32]
 
 
@@ -31,10 +31,14 @@ def _std(ccd: CCDData) -> FloatArray | None:
 
 def _split(operand: Operand, shape: tuple[int, ...], unit: u.UnitBase) -> tuple[
         FloatArray, FloatArray | None, npt.NDArray[np.bool_] | None, u.UnitBase]:
-    """Return the data, std, mask and unit of an operand."""
+    """Return the data, std, mask and unit of an operand; a plain number or array gets ``unit``."""
     if isinstance(operand, CCDData):
         Checker.shape(shape, operand.shape)
         return np.asarray(operand.data, dtype=np.float32), _std(operand), operand.mask, operand.unit
+    if isinstance(operand, u.Quantity):
+        # In ``unit`` where it can be (cm for an image in m, percent as a plain number), else in its own.
+        quantity = operand.to(unit) if operand.unit.is_equivalent(unit) else operand
+        operand, unit = np.asarray(quantity.value), quantity.unit
     array: FloatArray = np.asarray(operand, dtype=np.float32)
     if array.ndim:
         Checker.shape(shape, array.shape)
@@ -78,7 +82,7 @@ def imarith(ccd: CCDData, other: Operand, operator: str, reverse: bool = False) 
     elif operator == "/":
         unit = unit_a / unit_b
     else:
-        if isinstance(other, CCDData) or np.ndim(b) or reverse:
+        if isinstance(other, CCDData) or np.ndim(b) or reverse or unit_b != u.dimensionless_unscaled:
             raise OperatorError("'**' supports only an image raised to a plain number")
         unit = unit_a ** float(b)
 

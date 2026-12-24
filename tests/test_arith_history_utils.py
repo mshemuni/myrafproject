@@ -22,6 +22,7 @@ from myraflib.errors import (
     UnitMismatchError,
 )
 from myraflib.fits import Fits
+from myraflib.fitsarray import FitsArray
 from myraflib.utils import FAST_INTERPOLANTS, Checker, Fixer
 
 # ----- arithmetic ----------------------------------------------------------
@@ -90,6 +91,36 @@ def test_unit_mismatch() -> None:
     assert _arith.imarith(a, b, "*").unit == u.adu * u.electron
     assert _arith.imarith(a, b, "/").unit == u.adu / u.electron
     assert _arith.imarith(a, 2, "**").unit == u.adu**2
+
+
+def test_an_operand_of_another_class_on_either_side() -> None:
+    image = Fits.from_data_header(np.full((2, 3), 10.0))
+    images = FitsArray([image, image + 1])
+    for result, expected in ((image + images, [20, 21]), (image - images, [0, -1]), (images - image, [0, 1])):
+        assert isinstance(result, FitsArray) and [one.data()[0, 0] for one in result] == expected
+    twos = np.full((2, 3), 2.0)
+    for one in (twos * image, image * twos, np.float64(2) * image, twos[0, 0] * image):
+        assert isinstance(one, Fits) and np.all(one.data() == 20)
+    for many in (twos * images, np.float64(2) * images):
+        assert isinstance(many, FitsArray) and [one.data()[0, 0] for one in many] == [20, 22]
+
+
+def test_a_quantity_keeps_its_unit() -> None:
+    image = Fits.from_data_header(np.full((2, 3), 10.0))
+    for result, value, unit in (
+            (image * (2 * u.s), 20, u.adu * u.s), ((2 * u.s) * image, 20, u.adu * u.s),
+            (image / (2 * u.s), 5, u.adu / u.s),
+            (image + 5 * u.adu, 15, u.adu), (50 * u.adu - image, 40, u.adu), (image * (50 * u.percent), 5, u.adu),
+            (image + np.full((2, 3), 5) * u.adu, 15, u.adu), (image**(2 * u.one), 100, u.adu**2),
+            (FitsArray([image])[0] / (4 * u.adu), 2.5, u.one)):
+        assert isinstance(result, Fits) and np.all(result.data() == value) and result.ccd().unit == unit
+    scaled = Fits(ccd=CCDData(np.ones((2, 3)), unit="m")) + 50 * u.cm
+    assert np.all(scaled.data() == 1.5) and scaled.ccd().unit == u.m
+    for bad in (lambda: image + 5 * u.min, lambda: 5 * u.min - image, lambda: FitsArray([image]) + 5 * u.min):
+        with pytest.raises(UnitMismatchError, match="min"):
+            bad()
+    with pytest.raises(OperatorError, match="plain number"):
+        image**(2 * u.s)
 
 
 def test_power_restrictions(small: Fits) -> None:
