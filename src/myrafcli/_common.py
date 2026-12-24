@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -212,8 +213,8 @@ def write_images(args: argparse.Namespace, images: FitsArray,
     - No ``--output-dir``: the files themselves change (``save_to=None``).
     - ``--output-dir``: each copy is written there as soon as it is made, and
       an existing file stops the batch.
-    - ``--output-dir`` with ``--overwrite``: the images are first copied there,
-      replacing what is there, and the copies are changed in place.
+    - ``--output-dir`` with ``--overwrite``: the copies replace what is there when
+      all of them are ready. After an error, or Ctrl+C, the folder is as it was.
     """
     if not args.output_dir:
         if args.overwrite:
@@ -222,10 +223,15 @@ def write_images(args: argparse.Namespace, images: FitsArray,
         note(args, f"changed {len(images)} file(s) in place")
         return 0
     if args.overwrite:
-        result = run(images.save(args.output_dir, overwrite=True), None)
+        folder = Path(args.output_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".myraf-", dir=folder) as ready:  # on the same disk
+            count = len(run(images, ready))
+            for path in Path(ready).iterdir():
+                path.replace(folder / path.name)
     else:
-        result = run(images, args.output_dir)
-    note(args, f"wrote {len(result)} image(s) to {args.output_dir}")
+        count = len(run(images, args.output_dir))
+    note(args, f"wrote {count} image(s) to {args.output_dir}")
     return 0
 
 

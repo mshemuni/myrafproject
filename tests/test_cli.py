@@ -905,6 +905,36 @@ def test_align_reference_by_position(capsys: pytest.CaptureFixture[str], star_fi
     assert code == 1 and "reference=3 is outside the 1 items" in err
 
 
+def test_overwrite_replaces_nothing_when_an_image_fails(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    raw.mkdir()
+    out.mkdir()
+    for name, size in (("x1", 60), ("x2", 20), ("x3", 60)):
+        fits.writeto(raw / f"{name}.fits", np.ones((size, size), np.int16))
+        fits.writeto(out / f"{name}.fits", np.full((5, 5), 7, np.int16))
+    before = {path.name: path.read_bytes() for path in out.iterdir()}
+    crop = ("--x", "0", "--y", "0", "--width", "50", "--height", "50", "-o", str(out), "--overwrite")
+    code, _, err = run(capsys, "crop", str(raw / "x*.fits"), *crop)
+    assert code == 1 and "outside the image" in err
+    # this one is found only when the image is reached: x1 is ready by then
+    fits.setval(raw / "x1.fits", "DATE-OBS", value="2020-01-01T00:00:00")
+    shift = ("hcalc", "shift", str(raw / "x*.fits"), "--amount", "5", "--unit", "min", "--workers", "1")
+    code, _, _ = run(capsys, *shift, "-o", str(out), "--overwrite")
+    assert code == 1
+    assert {path.name: path.read_bytes() for path in out.iterdir()} == before  # no hidden files either
+    (raw / "x2.fits").unlink()
+    code, _, err = run(capsys, "crop", str(raw / "x*.fits"), *crop)
+    assert code == 0 and "wrote 2 image(s)" in err
+    assert sorted(path.name for path in out.iterdir()) == ["x1.fits", "x2.fits", "x3.fits"]
+    assert [fits.getdata(out / f"x{number}.fits").shape for number in (1, 2, 3)] == [(50, 50), (5, 5), (50, 50)]
+
+
+def test_overwrite_the_files_that_are_read(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    fits.writeto(tmp_path / "a.fits", np.ones((8, 8), np.int16))
+    code, _, _ = run(capsys, "bin", str(tmp_path / "*.fits"), "--factor", "2", "-o", str(tmp_path), "--overwrite")
+    assert code == 0 and fits.getdata(tmp_path / "a.fits").shape == (4, 4) and len(list(tmp_path.iterdir())) == 1
+
+
 def test_a_file_is_taken_once(capsys: pytest.CaptureFixture[str], tmp_path: Path,
                               monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in (("x1", 0), ("x2", 30)):
