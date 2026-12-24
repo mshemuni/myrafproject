@@ -533,6 +533,10 @@ src/myrafgui/
      - `tests/test_docs.py` runs every Python example of the pages and the docstrings, and the `myraf` commands of the pages, and compares the results with the text. It fails when a public method has no page or no docstring.
      - `docs/pictures.py` draws the pictures, so they can be made again when the window changes.
    - **8b.** The command line, with the set-up of tab completion, and the GUI (#59).
+     - `docs/commands.py`, a small Sphinx extension of our own, writes the description, the usage and the options of a command into its page, from the parser. So a page says what `--help` says. Each page adds examples by hand, and `cli/common` tells what all commands share.
+     - The guide to the window goes by task: files and groups, viewing, calibrating, aligning, measuring, result tables, headers, other tools, and the keys. A tool's options are explained where the choice is not clear; the rest is in the tooltips and on the page of its command.
+     - `docs/pictures.py` draws the windows of the guide too, with simulated images where a night of data is needed.
+     - Tests: every command has a page with every option, and the commands that are only shown can be parsed. In the guide, every tool has its section and every key is listed, and each menu, button and field it names is in the window (`tests/test_docs_window.py`).
    - **8c.** Example notebooks (#60).
    - **8d.** The v3 to v4 migration page, the changelog and the README (#61); all three state that v3 is discontinued.
      - The migration page says that v3's pandas results (`header()`, `imstat()`, ...) are astropy `QTable`s now, with `image` as a column, not the index; `.to_pandas()` converts.
@@ -635,10 +639,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.126**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.127**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.127 | 2026-12-24 | Phase 8b as built (issue #59): the pages of the commands come from the parser, and the guide to the window goes by task, with pictures made by a script. Tests compare both with the program. The saturation level of the cosmic ray cleaning is in electrons, not ADU, in the help and the form. |
 | v0.0.126 | 2026-12-24 | Four faults that the check of the viewer had shown (issues #89–#92). RA and Dec are read in their own unit, from Python, the forms and the command line, and rows without a position are left out. A file that is cut off or damaged is named with the reason, and a `.gz` file is compared with its checksum. Window titles can be read in every theme (`titles.py` added). The image areas refuse files that are dropped on them, as the rest of the window does. |
 | v0.0.125 | 2026-12-23 | Small viewers described (issue #87; `room.py` added): one that gets smaller leaves out the panner and the magnifier, then the lines at the top, then the buttons, so the images of tiled viewers are larger. With a large font, a new viewer opens wider than 640. |
 | v0.0.124 | 2026-12-23 | A check of the whole viewer (issues #79–#87). RA and Dec are ICRS whatever the axes and the equinox of the WCS (`_sky.py` added). A value has one colour in every view and over its number in the colour bar; *histeq* is made from the whole image. Ctrl+wheel, `+` and `-` zoom, a touchpad pans, ginga's own keys are off. The View line has the flips. The frames in memory depend on their size. Long names lose their middle. A mark that is dragged stays on the image. A new window opens inside the area, all of it to be seen, and Tile does not change the size of MYRaf's window. |
