@@ -498,6 +498,51 @@ def test_in_place_refuses_files_with_other_extensions(tmp_path: Path) -> None:
     assert Fits.from_path(path).bin(2, save_to=tmp_path / "out").data().shape == (2, 2)
 
 
+@pytest.mark.parametrize("name", ["a.fits", "a.fits.gz", "a.fits.fz"])
+def test_comments_are_edited_in_the_file_as_in_a_copy(tmp_path: Path, name: str) -> None:
+    def make(folder: str) -> Fits:
+        image = Fits.from_data_header(np.arange(400.0).reshape(20, 20), fits.Header({"OBJECT": "M42"}))
+        for text in ("first", "second"):
+            image.hedit("COMMENT", text)
+        return image.save(tmp_path / folder / name)
+
+    edits: list[dict[str, Any]] = [
+        {"keys": "COMMENT", "values": "good night"}, {"keys": "COMMENT", "values": "long " * 30},
+        {"keys": ["COMMENT", "OBJECT"], "values": ["M1", "M1"]}, {"keys": "HISTORY", "values": "by hand"},
+        {"keys": "COMMENT", "delete": True}]
+
+    def cards(image: Fits) -> tuple[list[str], list[str], bool]:
+        """The comments, MYRaf's entries without the time they were written at, and if the added card is there."""
+        header, entries = image.pure_header(), [entry.partition(" # ")[0] for entry in image.history()]
+        return list(header.get("COMMENT", [])), entries, "by hand" in list(header["HISTORY"])
+
+    for number, edit in enumerate(edits):
+        in_file, in_memory = make(f"{number}"), Fits(ccd=make(f"{number}m").ccd())
+        copied = cards(in_file.hedit(**edit, save_to=tmp_path / f"{number}copy"))
+        assert cards(in_file.hedit(**edit)) == cards(in_memory.hedit(**edit)) == copied
+        assert bool(copied[0]) != ("delete" in edit) and copied[2] == (edit["keys"] == "HISTORY")
+
+
+def test_other_header_changes_keep_the_comments(tmp_path: Path) -> None:
+    header = fits.Header({"DATE-OBS": "2020-01-01T00:00:00"})
+    for text in ("first", "second", "first"):
+        header["COMMENT"] = text
+    path = tmp_path / "a.fits"
+    fits.PrimaryHDU(np.zeros((4, 4), np.int16), header).writeto(path)
+    before = fits.getheader(path)["COMMENT"]
+    Fits.from_path(path).shift_time(5, "min").hedit("OBJECT", "M42")
+    assert list(fits.getheader(path)["COMMENT"]) == list(before)
+
+
+def test_the_history_cannot_be_deleted(tmp_path: Path) -> None:
+    memory = Fits.from_data_header(np.zeros((4, 4))).imarith(1, "+")
+    file = memory.save(tmp_path / "a.fits")
+    for image, save_to in ((memory, None), (file, None), (file, tmp_path / "out")):
+        with pytest.raises(ValueError, match="HISTORY cannot be deleted: it is the record"):
+            image.hedit(["OBJECT", "history"], delete=True, save_to=save_to)
+        assert len(image.history()) == 2
+
+
 def test_in_place_keeps_mask_and_uncertainty(tmp_path: Path) -> None:
     path = tmp_path / "masked.fits"
     mask = np.zeros((4, 4), bool)

@@ -33,4 +33,6 @@ its own header, for example when a telescope has its own names for the position:
    $ myraf hedit "night*.fits" --key GAIN --delete
    changed 4 file(s) in place
 
+``HISTORY`` cannot be deleted: it is the record of what was done to the image.
+
 In the window: :menuselection:`Header --> Hedit`.

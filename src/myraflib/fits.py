@@ -349,7 +349,8 @@ class Fits:
         ``values`` and ``comments`` are one item for all the ``keys``, or lists with one for each.
         ``value_is_key=True`` copies the value of the keyword that ``values`` names. A WCS
         keyword changes the image's WCS and ``BUNIT`` its unit. Keywords that describe how the
-        pixels are stored (``BITPIX``, ``NAXIS``...) are refused.
+        pixels are stored (``BITPIX``, ``NAXIS``...) are refused. A new ``COMMENT`` or ``HISTORY``
+        is added to those that are there; ``HISTORY`` cannot be deleted.
 
         >>> image = Fits.sample().hedit(["OBSERVER", "FILTER"], ["A. Reader", "R"])
         >>> print(image.hselect(["OBSERVER", "FILTER"])["key", "value"])
