@@ -10,7 +10,7 @@ import pytest
 from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
-from astropy.table import QTable
+from astropy.table import MaskedColumn, QTable
 
 import myraflib
 from myraflib import _calibration, _timing
@@ -90,6 +90,24 @@ def test_indexing(files: list[Path]) -> None:
         images[["memory_nothing"]]
     with pytest.raises(TypeError, match="list of labels"):
         images["memory_1"]  # type: ignore[call-overload]
+
+
+def test_a_mask_chooses_images() -> None:
+    images = FitsArray([_image(value) for value in (10, 200, 300)])
+    last_two = images.labels()[1:]
+    bright = images.imstat()["mean"] > 100
+    assert images[bright].labels() == images[list(bright)].labels() == images[bright.tolist()].labels() == last_two
+    unknown = np.ma.masked_array([True, True, False], mask=[True, False, False])  # e.g. a keyword one image lacks
+    assert images[unknown].labels() == images[MaskedColumn(unknown)].labels() == last_two[:1]
+    assert len(images[np.zeros(3, dtype=bool)]) == len(images[np.ma.masked_all(3, dtype=bool)]) == 0
+    assert images[np.array([2, 1])].labels() == last_two[::-1]  # positions, as before
+    for short in ([True, False], np.array([True])):
+        with pytest.raises(ValueError, match=f"the mask has {len(short)} items, expected 3"):
+            images[short]
+    with pytest.raises(TypeError, match="not both"):
+        images[[True, 2, 0]]
+    with pytest.raises(TypeError, match="one value for each image"):
+        images[True]
 
 
 def test_merge_is_in_place_and_append_returns_a_new_array() -> None:

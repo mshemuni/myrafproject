@@ -145,7 +145,8 @@ What a method returns depends on what it returns for one image:
 
 - Anything else comes as a list with one item for each image.
 
-``images[0]`` is one image, a ``Fits``. ``images[1:3]`` and ``images[[0, 3]]`` are smaller groups, and
+``images[0]`` is one image, a ``Fits``. ``images[1:3]`` and ``images[[0, 3]]`` are smaller groups, as are the
+images for which a comparison is true, ``images[images.imstat()["mean"] > 9000]``.
 :meth:`~myraflib.FitsArray.group_by` makes groups by header keywords:
 
 >>> for (band,), group in images.group_by("FILTER").items():

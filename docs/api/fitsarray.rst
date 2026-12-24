@@ -22,7 +22,8 @@ The images in it
 ----------------
 
 ``len(images)`` counts them and ``for image in images`` goes through them. ``images[0]`` is a :class:`Fits`;
-``images[1:4]``, ``images[[0, 5]]`` and ``images[["/data/m51.fits"]]``, a list of labels, are a :class:`FitsArray`.
+``images[1:4]``, ``images[[0, 5]]`` and ``images[["/data/m51.fits"]]``, a list of labels, are a :class:`FitsArray`,
+and so is ``images[images.imstat()["mean"] > 9000]``, a mask with True or False for each image.
 
 .. autosummary::
    :toctree: generated
