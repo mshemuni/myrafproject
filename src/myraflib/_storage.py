@@ -494,25 +494,57 @@ def smallest_dtype(data: npt.NDArray[np.generic]) -> np.dtype[np.generic]:
     return np.dtype(np.float64)
 
 
+def _whole_numbers(data: npt.NDArray[Any], target: np.dtype[Any], path: Path) -> npt.NDArray[Any]:
+    """Return ``data`` in the integer type ``target``, for the file ``path``.
+
+    Decimals are cut off, as IRAF does. A value that does not fit becomes the
+    nearest limit of the type, and the log says how many did: a plain
+    ``astype`` (and IRAF) would make 4464 of 70000. NaN is refused.
+    """
+    name = path.name
+    if data.dtype.kind == "f" and (missing := int(np.count_nonzero(np.isnan(data)))):
+        raise ValueError(f"{name}: {missing} of {data.size} pixels are NaN, which {target} cannot hold: "
+                         "choose a type like float32")
+    limits = np.iinfo(target)
+    whole = np.trunc(data) if data.dtype.kind == "f" else data
+    # The highest number is 2**n - 1, which a float may not hold exactly; 2**n it always does.
+    high = whole >= float(limits.max + 1) if data.dtype.kind == "f" else whole > limits.max
+    low = whole < limits.min
+    with np.errstate(invalid="ignore"):
+        result = data.astype(target)
+    result[high], result[low] = limits.max, limits.min
+    if count := int(np.count_nonzero(high) + np.count_nonzero(low)):
+        logger.warning("%s: %d of %d pixels do not fit %s (%d to %d) and were cut to these limits",
+                       name, count, data.size, target, limits.min, limits.max)
+    return result
+
+
 def save(ccd: CCDData, path: Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None) -> None:
-    """Write ``ccd`` to ``path`` with its header, WCS, mask and uncertainty."""
+    """Write ``ccd`` to ``path`` with its header, WCS, mask and uncertainty.
+
+    ``dtype`` is the type of the pixels, and of the uncertainty too unless it is
+    an integer type: like the sigma images of IRAF, an uncertainty is never
+    stored as whole numbers.
+    """
     if path.exists() and not overwrite:
         raise OverwriteError(f"{path} exists; pass overwrite=True to replace it")
     data = np.asarray(ccd.data)
     target = np.dtype(dtype) if dtype is not None else smallest_dtype(data)
+    # The smallest type is chosen so that everything fits.
+    pixels = _whole_numbers(data, target, path) if dtype is not None and target.kind in "iu" else data.astype(target)
     header = full_header(ccd)
     for keyword in _STORAGE_KEYWORDS:
         header.remove(keyword, ignore_missing=True)
     hdus: list[Any]
     if path.name.lower().endswith(".fz"):  # fpack: lossless (floats are never quantised)
-        hdus = [fits.PrimaryHDU(), fits.CompImageHDU(data=data.astype(target), header=header,
+        hdus = [fits.PrimaryHDU(), fits.CompImageHDU(data=pixels, header=header,
                                                      compression_type="GZIP_2", quantize_level=0.0)]
     else:
-        hdus = [fits.PrimaryHDU(data=data.astype(target), header=header)]
+        hdus = [fits.PrimaryHDU(data=pixels, header=header)]
     if ccd.mask is not None:
         hdus.append(fits.ImageHDU(data=np.asarray(ccd.mask).astype(np.uint8), name=MASK_EXTENSION))
     if ccd.uncertainty is not None:
-        unc_dtype = np.dtype(dtype) if dtype is not None else np.dtype(np.float32)
+        unc_dtype = target if dtype is not None and target.kind == "f" else np.dtype(np.float32)
         unc = fits.ImageHDU(data=np.asarray(ccd.uncertainty.array).astype(unc_dtype), name=UNCERTAINTY_EXTENSION)
         unc.header["UTYPE"] = type(ccd.uncertainty).__name__
         hdus.append(unc)
