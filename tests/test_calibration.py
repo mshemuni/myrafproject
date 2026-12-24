@@ -7,7 +7,7 @@ from unittest import mock
 import numpy as np
 import pytest
 from astropy.io import fits
-from astropy.nddata import CCDData, StdDevUncertainty
+from astropy.nddata import CCDData, InverseVariance, StdDevUncertainty, VarianceUncertainty
 from astropy.wcs import WCS
 
 from myraflib import _calibration
@@ -193,6 +193,21 @@ def test_cosmic_clean_really_runs() -> None:
     out = Fits.from_data_header(data).cosmic_clean(gain_apply=False)
     assert out.data()[20, 20] < 200
     assert out.ccd().mask[20, 20]
+
+
+@pytest.mark.parametrize(("kind", "power"), [(StdDevUncertainty, 1), (VarianceUncertainty, 2), (InverseVariance, -2)])
+@pytest.mark.parametrize(("unit", "gain_apply"), [("adu", True), ("adu", False), ("electron", True)])
+def test_cosmic_clean_units_and_uncertainty(kind: type, power: int, unit: str, gain_apply: bool) -> None:
+    data = np.random.default_rng(3).normal(100, 5, (40, 40))
+    data[20, 20] = 5000.0
+    gain = 2.0 if unit == "adu" else 1.0  # an image in electrons has its gain applied already
+    image = Fits(ccd=CCDData(data, unit=unit, uncertainty=kind(np.full((40, 40), 4.0))))
+    ccd = image.cosmic_clean(gain=gain, gain_apply=gain_apply).ccd()
+    factor = gain if gain_apply else 1.0
+    assert ccd.unit == ("electron" if gain_apply else unit)
+    assert ccd.data.mean() == pytest.approx(100 * factor, rel=0.01) and ccd.mask[20, 20]
+    assert isinstance(ccd.uncertainty, kind) and ccd.uncertainty.array.dtype == np.float32
+    np.testing.assert_allclose(ccd.uncertainty.array, 4 * factor**power)
 
 
 # ----- combine ------------------------------------------------------------------

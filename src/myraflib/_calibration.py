@@ -21,7 +21,7 @@ import ccdproc
 import numpy as np
 from astropy import units as u
 from astropy.io import fits
-from astropy.nddata import CCDData
+from astropy.nddata import CCDData, InverseVariance, NDUncertainty, VarianceUncertainty
 
 from myraflib import _header, _imcombine
 from myraflib.errors import HeaderKeyError
@@ -55,13 +55,10 @@ def _finish(result: CCDData, science: CCDData, key: str, note: str) -> CCDData:
     """Return ``result`` as float32 with the science image's header and WCS, and IRAF's keyword set."""
     header = _header.copied(science.meta)
     header[key] = note
-    uncertainty = result.uncertainty
-    if uncertainty is not None:
-        uncertainty = type(uncertainty)(np.asarray(uncertainty.array, dtype=np.float32))
     return CCDData(
         np.asarray(result.data, dtype=np.float32), unit=result.unit, meta=header,
         wcs=science.wcs.deepcopy() if science.wcs is not None else None,
-        mask=result.mask, uncertainty=uncertainty,
+        mask=result.mask, uncertainty=_scaled(result.uncertainty, 1.0),
     )
 
 
@@ -158,6 +155,8 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
     ``params`` go to ``ccdproc.cosmicray_lacosmic`` unchanged. The cosmic-ray
     pixels are added to the mask. A gain that is not above 0 and a PSF with an
     even side are refused: the pixels would be lost, or moved by half a pixel.
+    With ``gain_apply`` the pixels and the uncertainty are multiplied by the
+    gain and are in electrons; without it both stay as they are.
     """
     if not params.get("gain", 1.0) > 0:
         raise ValueError(f"gain={params['gain']} must be above 0")
@@ -167,12 +166,23 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
         if len(sides) != (1 if psfk is None else 2) or any(side % 2 == 0 for side in sides):
             raise ValueError(f"the PSF must be an image with odd sides, not {' x '.join(map(str, sides))}")
     result = ccdproc.cosmicray_lacosmic(_as_float(ccd), **params)
-    header = fits.Header(ccd.meta) if ccd.meta else fits.Header()
+    # The unit and the uncertainty are ours: ccdproc multiplies the unit by the gain's in every case, and
+    # leaves the uncertainty as it was.
+    applied = params.get("gain_apply", True)
+    unit = ccd.unit * u.electron / u.adu if applied and not ccd.unit.is_equivalent(u.electron) else ccd.unit
     return CCDData(
-        np.asarray(result.data, dtype=np.float32), unit=result.unit, meta=header,
+        np.asarray(result.data, dtype=np.float32), unit=unit, meta=_header.copied(ccd.meta),
         wcs=ccd.wcs.deepcopy() if ccd.wcs is not None else None,
-        mask=result.mask, uncertainty=result.uncertainty,
+        mask=result.mask, uncertainty=_scaled(ccd.uncertainty, params.get("gain", 1.0) if applied else 1.0),
     )
+
+
+def _scaled(uncertainty: NDUncertainty | None, factor: float) -> NDUncertainty | None:
+    """Return the uncertainty, of the same type, of pixels that are multiplied by ``factor``; float32."""
+    if uncertainty is None:
+        return None
+    power = {VarianceUncertainty: 2, InverseVariance: -2}.get(type(uncertainty), 1)
+    return type(uncertainty)(np.asarray(uncertainty.array * factor**power, dtype=np.float32))
 
 
 def read_kernel(path: str | Path) -> np.ndarray:
