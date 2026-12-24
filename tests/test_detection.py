@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from astropy.nddata import CCDData
+from astropy.table import QTable
 from astropy.wcs import WCS
 from photutils.background import Background2D
 
@@ -102,6 +103,7 @@ def test_extract_on_sample(sample: Fits) -> None:
     table = sample.extract(threshold=5)
     assert len(table) > 100
     assert table["sky_centroid"][0] is not None  # the WCS is used
+    assert type(table) is QTable  # not photutils' own kind
 
 
 # ----- clean sources ------------------------------------------------------------
