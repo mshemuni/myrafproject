@@ -317,6 +317,44 @@ def test_the_only_image_of_a_file_takes_the_mask_whatever_its_version(tmp_path: 
     assert ccd.mask is not None and ccd.mask.all()
 
 
+@pytest.mark.parametrize(("dtype", "values", "expected", "cut"), [
+    ("int16", [70000.0, -40000.0, 3.7, -3.7], [32767, -32768, 3, -3], 2),
+    ("int16", [32767.9, -32768.9, np.inf, -np.inf], [32767, -32768, 32767, -32768], 2),
+    ("uint8", [-0.5, 255.5, 256.0, -1.0], [0, 255, 255, 0], 2),
+    ("uint16", [65535.0, 65536.0, 0.0, 1.0], [65535, 65535, 0, 1], 1),
+    ("int32", [3e9, -3e9, 2147483520.0, -2147483648.0], [2147483647, -2147483648, 2147483520, -2147483648], 2),
+])
+@pytest.mark.parametrize("source", [np.float32, np.float64])
+def test_values_that_do_not_fit_an_integer_type_are_cut(
+        tmp_path: Path, dtype: str, values: list[float], expected: list[int], cut: int, source: type,
+        caplog: pytest.LogCaptureFixture) -> None:
+    image = Fits.from_data_header(np.array([values], dtype=source))
+    with caplog.at_level("WARNING", logger="myraflib._storage"):
+        saved = image.save(tmp_path / "cut.fits", dtype=dtype)
+    assert saved.data().tolist() == [expected]
+    assert f"cut.fits: {cut} of 4 pixels do not fit {dtype}" in caplog.text
+
+
+def test_integers_that_do_not_fit_and_nan(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    large = Fits.from_data_header(np.array([[70000, -70000, 5]], dtype=np.int32))
+    assert large.save(tmp_path / "a.fits", dtype="int16").data().tolist() == [[32767, -32768, 5]]
+    assert "2 of 3 pixels do not fit int16 (-32768 to 32767)" in caplog.text
+    caplog.clear()
+    assert large.save(tmp_path / "b.fits", dtype="int32").data().tolist() == [[70000, -70000, 5]]
+    assert large.save(tmp_path / "c.fits", dtype="float64").data().dtype.kind == "f" and not caplog.text
+    with pytest.raises(ValueError, match="1 of 2 pixels are NaN, which int16 cannot hold"):
+        Fits.from_data_header(np.array([[np.nan, 1.0]])).save(tmp_path / "nan.fits", dtype="int16")
+    assert not (tmp_path / "nan.fits").exists()
+
+
+def test_an_integer_type_is_only_for_the_pixels(tmp_path: Path) -> None:
+    image = Fits(ccd=CCDData(np.full((2, 2), 7.0), unit="adu", uncertainty=StdDevUncertainty(np.full((2, 2), 0.5))))
+    for dtype, kind in (("int16", "float32"), ("float64", "float64")):
+        ccd = image.save(tmp_path / f"{dtype}.fits", dtype=dtype).ccd()
+        assert ccd.data.dtype.name == dtype and np.all(ccd.uncertainty.array == 0.5)
+        assert ccd.uncertainty.array.dtype.name == kind
+
+
 def test_save_without_mask_or_uncertainty_writes_one_hdu(tmp_path: Path, small_file: Path) -> None:
     path = tmp_path / "plain.fits"
     _storage.save(_storage.load(small_file), path)

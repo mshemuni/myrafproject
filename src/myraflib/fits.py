@@ -330,8 +330,12 @@ class Fits:
         without loss.
 
         Pixels that are whole numbers are written in the smallest integer type that holds them,
-        others as float32; ``dtype`` names another type. A mask and uncertainties are written as
-        the extensions ``MASK`` and ``UNCERT``, which :meth:`from_path` reads again.
+        others as float32; ``dtype`` names another type. An integer type cuts decimals off, and a
+        value that does not fit becomes the nearest limit of the type, with a warning; NaN is refused.
+
+        A mask and uncertainties are written as the extensions ``MASK`` and ``UNCERT``, which
+        :meth:`from_path` reads again. Uncertainties are float32, or ``dtype`` if it is not an
+        integer type.
 
         This image keeps its own file, if it has one: work on with the image returned to change
         the new file.
