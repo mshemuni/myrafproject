@@ -1,18 +1,22 @@
-"""The documentation: every public method has a page, and every example gives what the page says.
+"""The documentation: every method and command has a page, and every example gives what the page says.
 
 Python examples (``>>>``) are run in the pages and in the docstrings. In the pages the
 commands of ``.. code-block:: console`` are run too, after the page's Python examples and in
-the same folder, which is called ``/data`` in the text. Installation commands and
-``myraf gui`` stand in other blocks and are not run.
+the same folder, which is called ``/data`` in the text. Installation commands and those that
+need a window or the network stand in other blocks. They are not run, but ``myraf`` must know them.
+The guide to the window has its own tests, in ``test_docs_window.py``.
 """
 
+import argparse
 import doctest
+import importlib.util
 import io
 import re
 import shlex
 from collections.abc import Iterator
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -22,7 +26,7 @@ from astropy import units as u
 from myraflib import config, errors, protocol, temp
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray
-from myrafcli import main
+from myrafcli import build_parser, completion, main
 
 DOCS = Path(__file__).parents[1] / "docs"
 PAGES = {str(path.relative_to(DOCS).with_suffix("").as_posix()): path for path in sorted(DOCS.rglob("*.rst"))
@@ -32,6 +36,19 @@ FLAGS = doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE
 DOCSTRINGS = {test.name: test
               for item in (Fits, FitsArray, config, errors, protocol, temp)
               for test in doctest.DocTestFinder().find(item, item.__name__, extraglobs=NAMES) if test.examples}
+
+
+def _describer() -> Any:
+    """Return ``docs/commands.py``, which writes the pages of the commands."""
+    spec = importlib.util.spec_from_file_location("docs_commands", DOCS / "commands.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+describer = _describer()
+COMMANDS: dict[str, argparse.ArgumentParser] = describer.subparsers(build_parser())
 
 
 class SameOutput(doctest.OutputChecker):
@@ -105,6 +122,53 @@ def test_every_public_method_says_what_it_does() -> None:
 @pytest.mark.parametrize("name", DOCSTRINGS)
 def test_examples_of_a_docstring(name: str, folder: Path) -> None:
     run_python(DOCSTRINGS[name], folder)
+
+
+def test_every_command_has_a_page() -> None:
+    names = set(COMMANDS)
+    pages = {name.removeprefix("cli/") for name in PAGES if name.startswith("cli/")} - {"index", "common"}
+    assert pages == names
+    for name in names:
+        assert PAGES[f"cli/{name}"].read_text(encoding="utf-8").count(f"\n.. command:: {name}\n") == 1, name
+    index = PAGES["cli/index"].read_text(encoding="utf-8")
+    listed = " ".join(re.findall(r"^\.\. commands:: (.+)$", index, re.MULTILINE)).split()
+    assert sorted(listed) == sorted(names)
+    assert set(re.findall(r"^   ([\w-]+)$", index.split(":hidden:")[1], re.MULTILINE)) == names | {"common"}
+
+
+@pytest.mark.parametrize("name", COMMANDS)
+def test_page_of_a_command_has_every_option(name: str) -> None:
+    text = describer.expand(PAGES[f"cli/{name}"].read_text(encoding="utf-8"))
+    parsers = [COMMANDS[name]]
+    for parser in parsers:  # the commands of a command are added below
+        assert f".. program:: {parser.prog}\n" in text or describer.subparsers(parser)
+        parsers += describer.subparsers(parser).values()
+        for action in parser._actions:
+            if isinstance(action, argparse._HelpAction | argparse._SubParsersAction):
+                continue
+            for option in action.option_strings or [describer.values(action)]:
+                assert re.search(rf"^\.\. option:: (.*, )?{re.escape(option)}( |,|$)", text, re.MULTILINE), option
+            assert (action.help or "").strip(), f"{parser.prog} {action.dest} has no help"
+
+
+def test_commands_that_are_not_run_exist() -> None:
+    parser, found = build_parser(), 0
+    for name, path in PAGES.items():
+        for block in re.findall(r"^\.\. code-block:: bash\n((?:\n| .*\n?)+)", path.read_text(encoding="utf-8"), re.M):
+            for line in block.splitlines():
+                words = shlex.split(line.partition(" > ")[0])
+                if words[:1] == ["myraf"]:
+                    parser.parse_args(words[1:])  # ends the test when it does not know a word
+                    found += 1
+    assert found > 10
+
+
+def test_completion_page_has_the_line_of_every_shell() -> None:
+    text = PAGES["cli/completion"].read_text(encoding="utf-8")
+    for shell, line in completion.SETUP.items():
+        command, _, file = line.partition("#")
+        assert f"\n{shell}\n{'-' * len(shell)}\n" in text
+        assert f"\n   {command.strip()}\n" in text and f"``{file.strip().removeprefix('in ')}``" in text
 
 
 def test_settings_table() -> None:
