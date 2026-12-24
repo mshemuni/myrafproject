@@ -3,8 +3,8 @@
 A job is a function ``fn(progress, cancel)``. It gets a :class:`Reporter` (a
 ``myraflib.protocol.Progress`` that turns progress into Qt signals) and a
 ``threading.Event`` that the Cancel button sets; it passes both to the
-``FitsArray`` it works on (``progress=``, ``cancel=``). Jobs run one at a time
-because every ``FitsArray`` shares one pool of worker processes; a job
+``FitsArray`` it works on (``progress=``, ``cancel=``). Jobs run one at a time,
+so two never change the same images or compete for the processors; a job
 submitted while another runs waits its turn.
 """
 

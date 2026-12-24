@@ -10,6 +10,7 @@ import pickle
 import queue
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -193,7 +194,8 @@ def test_relative_paths_after_a_change_of_folder(files: list[Path], tmp_path: Pa
     try:
         monkeypatch.chdir(one)
         images.imarith(2, "*", save_to="first")
-        started = [worker.process.pid for worker in pool.get(2)]
+        with pool.lend(2) as started:
+            pass
         monkeypatch.chdir(two)
         saved = images.imarith(3, "*", save_to="out")
         assert saved.files() == [two / "out" / path.name for path in files]
@@ -201,7 +203,8 @@ def test_relative_paths_after_a_change_of_folder(files: list[Path], tmp_path: Pa
         again = FitsArray.from_pattern("out/*.fits", workers=2).imarith(2, "*", save_to="again")
         assert again.files() == [two / "again" / path.name for path in files]
         np.testing.assert_array_equal(again[4].data(), pixels * 6)
-        assert [worker.process.pid for worker in pool.get(2)] == started  # the same workers all the time
+        with pool.lend(2) as workers:
+            assert workers == started  # the same workers all the time
         assert [path.name for path in one.iterdir()] == ["first"]
         with pytest.raises(OverwriteError):  # the files that are there are seen, not returned as the result
             images.imarith(4, "*", save_to="out")
@@ -214,6 +217,56 @@ def test_worker_errors_are_raised_here(files: list[Path]) -> None:
     with pytest.raises(ValueError):
         images.crop(0, 0, 50, 50)
     assert len(images.crop(0, 0, 2, 2)) == 5  # new workers start after the error
+
+
+@pytest.fixture
+def pool(monkeypatch: pytest.MonkeyPatch) -> Iterator[_worker.Pool]:
+    """A pool with no workers yet, in place of the one that the other tests use."""
+    own = _worker.Pool()
+    monkeypatch.setattr(_worker, "pool", own)
+    yield own
+    own.stop()
+
+
+def test_batches_in_threads_keep_their_own_results(tmp_path: Path, pool: _worker.Pool) -> None:
+    """Several batches at a time: each has workers of its own, which the next batches use again."""
+    results: dict[int, list[float]] = {}
+    starts = range(0, 400, 100)
+    for start in starts:
+        for number in range(6):
+            fits.writeto(tmp_path / f"{start:03d}_{number}.fits", np.full((50, 50), start + number, np.float32))
+
+    def measure(start: int) -> None:
+        images = FitsArray.from_pattern(tmp_path / f"{start:03d}_*.fits", workers=2)
+        ready.wait()
+        results[start] = (images + 1).imstat()["mean"].tolist()
+
+    for _ in range(2):
+        ready = threading.Barrier(len(starts))
+        threads = [threading.Thread(target=measure, args=(start,), daemon=True) for start in starts]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        assert results == {start: [start + number + 1 for number in range(6)] for start in starts}
+        results.clear()
+
+
+def test_the_pool_lends_each_worker_once(pool: _worker.Pool) -> None:
+    with pool.lend(2) as first:
+        with pool.lend(1) as second:
+            assert not {id(worker) for worker in first} & {id(worker) for worker in second}
+        with pytest.raises(ValueError), pool.lend(2) as failed:  # one that came back, and a new one
+            assert failed[0] is second[0]
+            raise ValueError
+        assert not any(worker.alive() for worker in failed)  # they may still work on the batch that failed
+        assert all(worker.alive() for worker in first)  # those of the other batch go on
+    with pool.lend(2) as again:
+        assert again == first
+        pool.stop()  # at exit, those at work are stopped too
+        assert not any(worker.alive() for worker in again)
+    with pool.lend(1) as new:
+        assert new[0].alive() and new[0] not in first
 
 
 # ----- cancelling and lost workers -----------------------------------------------------
@@ -235,33 +288,34 @@ class _FakeAnswers:
 class _FakeProcess:
     def __init__(self, *answers: Any) -> None:
         self.answers = _FakeAnswers(*answers)
+        self.stopped = False
 
     def send(self, task: dict[str, Any]) -> None:
         self.task = task
 
+    def stop(self) -> None:
+        self.stopped = True
 
-def test_ctrl_c_stops_workers_and_keeps_finished(monkeypatch: pytest.MonkeyPatch) -> None:
-    stopped, cancelled = [], []
+
+def test_ctrl_c_stops_workers_and_keeps_finished(pool: _worker.Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    cancelled, kept = [], []
     process = _FakeProcess(("value", 0, "first"), KeyboardInterrupt())
-    monkeypatch.setattr(_worker.pool, "get", lambda count: [process])
-    monkeypatch.setattr(_worker.pool, "stop", lambda: stopped.append(True))
-    kept = []
+    monkeypatch.setattr(_worker, "_start", lambda: process)
     with pytest.raises(KeyboardInterrupt):
         _worker.run("imstat", ["a", "b"], [], {}, [{}, {}], [None, None], 1,
-                    lambda kind, index, payload: kept.append(payload), on_cancel=lambda: cancelled.append(True))
-    assert kept == ["first"] and stopped and cancelled
+                    lambda kind, index, payload: kept.append(payload),
+                    on_cancel=lambda: cancelled.append(process.stopped))
+    assert kept == ["first"] and cancelled == [True]  # the workers were stopped before
 
 
-def test_a_lost_worker_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_worker.pool, "get", lambda count: [_FakeProcess(("gone",))])
-    monkeypatch.setattr(_worker.pool, "stop", lambda: None)
+def test_a_lost_worker_is_an_error(pool: _worker.Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_worker, "_start", lambda: _FakeProcess(("gone",)))
     with pytest.raises(RuntimeError, match="stopped unexpectedly"):
         _worker.run("imstat", ["a"], [], {}, [{}], [None], 1, lambda kind, index, payload: payload)
 
 
-def test_an_unreadable_answer_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_worker.pool, "get", lambda count: [_FakeProcess(("unreadable", None, ValueError("bad")))])
-    monkeypatch.setattr(_worker.pool, "stop", lambda: None)
+def test_an_unreadable_answer_is_an_error(pool: _worker.Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_worker, "_start", lambda: _FakeProcess(("unreadable", None, ValueError("bad"))))
     with pytest.raises(RuntimeError, match="could not be read back: ValueError"):
         _worker.run("imstat", ["a"], [], {}, [{}], [None], 1, lambda kind, index, payload: payload)
 
@@ -448,12 +502,11 @@ def test_cancel_before_start(files: list[Path]) -> None:
         FitsArray.from_paths(files, cancel=cancel).imstat()
 
 
-def test_cancel_stops_workers(monkeypatch: pytest.MonkeyPatch) -> None:
-    stopped, cancelled, kept = [], [], []
+def test_cancel_stops_workers(pool: _worker.Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    cancelled, kept = [], []
     cancel = threading.Event()
     process = _FakeProcess(("value", 0, "first"))
-    monkeypatch.setattr(_worker.pool, "get", lambda count: [process])
-    monkeypatch.setattr(_worker.pool, "stop", lambda: stopped.append(True))
+    monkeypatch.setattr(_worker, "_start", lambda: process)
 
     def answer(kind: str, index: int, payload: Any) -> Any:
         kept.append(payload)
@@ -463,8 +516,8 @@ def test_cancel_stops_workers(monkeypatch: pytest.MonkeyPatch) -> None:
     reporter = _Reporter()
     with pytest.raises(Cancelled):
         _worker.run("imstat", ["a", "b"], [], {}, [{}, {}], [None, None], 1, answer,
-                    progress=reporter, on_cancel=lambda: cancelled.append(True), cancel=cancel)
-    assert kept == ["first"] and stopped and cancelled
+                    progress=reporter, on_cancel=lambda: cancelled.append(process.stopped), cancel=cancel)
+    assert kept == ["first"] and cancelled == [True]
     assert reporter.calls[-1] == ("close",)
 
 
