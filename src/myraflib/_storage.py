@@ -38,6 +38,7 @@ from astropy.nddata import (
 )
 from astropy.wcs import WCS, FITSFixedWarning
 
+from myraflib import _header
 from myraflib.errors import FileFormatError, MYRafError, OverwriteError
 
 logger = logging.getLogger(__name__)
@@ -433,7 +434,7 @@ def _unit_from_header(header: fits.Header) -> u.UnitBase:
 
 def full_header(ccd: CCDData) -> fits.Header:
     """Return the image header with the current WCS and unit written back into it."""
-    return _header_with(fits.Header(ccd.meta).copy() if ccd.meta else fits.Header(), ccd.wcs, ccd.unit)
+    return _header_with(_header.copied(ccd.meta), ccd.wcs, ccd.unit)
 
 
 def _header_with(header: fits.Header, wcs: WCS | None, unit: u.UnitBase) -> fits.Header:

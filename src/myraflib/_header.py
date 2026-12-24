@@ -19,7 +19,7 @@ import io
 import logging
 import re
 import tokenize
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -238,6 +238,14 @@ def header_table(header: fits.Header, label: str, keys: str | Sequence[str] | No
 def _keywords(keys: str | Sequence[str]) -> list[str]:
     """Return ``keys`` (one keyword or a list) as a list of upper-case keywords."""
     return [str(key).strip().upper() for key in ([keys] if isinstance(keys, str) else keys)]
+
+
+def copied(header: Mapping[str, Any] | None) -> fits.Header:
+    """Return a copy of ``header`` (an empty header for ``None``) that shares nothing with it.
+
+    ``fits.Header(header)`` alone keeps the same cards: a new value for a keyword would be in both.
+    """
+    return fits.Header(header).copy() if header else fits.Header()
 
 
 def hedit(

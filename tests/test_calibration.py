@@ -311,6 +311,16 @@ def test_images_with_other_units_are_refused(science: Fits, tmp_path: Path) -> N
     assert copy(science).zero_correction(kilo).data()[0, 0] == 0  # 1000 - 1 x 1000: another scale of the same unit
 
 
+def test_the_images_used_keep_their_headers(tmp_path: Path) -> None:
+    images = FitsArray([_image(1, EXPTIME=10.0, DARKTIME=11.0), _image(2, EXPTIME=30.0, DARKTIME=31.0)])
+    assert images.combine(tmp_path / "master.fits").pure_header()["EXPTIME"] == 20
+    assert [image.pure_header()["EXPTIME"] for image in images] == [10, 30]
+    assert images[0].pure_header()["DARKTIME"] == 11
+    corrected = _image(9, ZEROCOR="yesterday")
+    out = FitsArray([corrected]).zero_correction(_image(1), force=True, save_to=tmp_path)
+    assert "memory" in out[0].pure_header()["ZEROCOR"] and corrected.pure_header()["ZEROCOR"] == "yesterday"
+
+
 def test_combine_errors() -> None:
     with pytest.raises(ValueError):
         _calibration.combine([])
