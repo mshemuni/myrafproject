@@ -287,7 +287,7 @@ class Ui_CosmicClean(object):
 #endif // QT_CONFIG(tooltip)
         self.satlevelLabel.setText(QCoreApplication.translate("CosmicClean", u"Saturation", None))
 #if QT_CONFIG(tooltip)
-        self.satlevel.setToolTip(QCoreApplication.translate("CosmicClean", u"Pixels at this level are left alone, in ADU (satlevel)", None))
+        self.satlevel.setToolTip(QCoreApplication.translate("CosmicClean", u"Pixels at this level are left alone, in electrons (satlevel)", None))
 #endif // QT_CONFIG(tooltip)
         self.cleantypeLabel.setText(QCoreApplication.translate("CosmicClean", u"Fill with", None))
         self.cleantype.setItemText(0, QCoreApplication.translate("CosmicClean", u"median", None))
