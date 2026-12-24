@@ -98,12 +98,19 @@ class Checker:
             raise ValueError(f"{name} repeat: {', '.join(repeats)}")
 
     @staticmethod
-    def display() -> None:
-        """Raise ``DisplayError`` unless matplotlib can open a window (an interactive backend is in use)."""
+    def display(notebook: bool = False) -> None:
+        """Raise ``DisplayError`` unless matplotlib can open a window (an interactive backend is in use).
+
+        ``notebook=True`` also accepts a Jupyter notebook, which has no windows but puts a
+        picture under the cell that draws it.
+        """
         import matplotlib
         from matplotlib.backends import BackendFilter, backend_registry
 
-        if matplotlib.get_backend().lower() not in backend_registry.list_builtin(BackendFilter.INTERACTIVE):
+        backend = matplotlib.get_backend().lower()
+        if notebook and backend.endswith("inline"):  # "inline", or "module://matplotlib_inline.backend_inline"
+            return
+        if backend not in backend_registry.list_builtin(BackendFilter.INTERACTIVE):
             raise DisplayError(
                 "no window can be opened here: save to a file instead (output=... in Python, --output in the "
                 "CLI), or install Tk (e.g. the python3-tk package) or the GUI extra (pip install \"myraf[gui]\")")
