@@ -212,3 +212,13 @@ def test_save_keeps_fractions(tmp_path: Path, small: Fits) -> None:
     assert saved.data().dtype.kind == "f"
     assert saved.data()[0, 1] == pytest.approx(1 / 3, rel=1e-6)
     assert saved.history()[0].startswith("imarith(other=3, operator='/', reverse=False)")
+
+
+def test_an_image_does_not_follow_the_array_and_header_it_was_made_from() -> None:
+    array, header = np.zeros((3, 3)), fits.Header({"EXPTIME": 1.0})
+    images = []
+    for number in range(3):  # one array and one header, filled again and again
+        array[:] = header["EXPTIME"] = number
+        images.append(Fits.from_data_header(array, header))
+    assert [image.data()[0, 0] for image in images] == [0, 1, 2]
+    assert [image.pure_header()["EXPTIME"] for image in images] == [0, 1, 2]

@@ -87,16 +87,16 @@ class Fits:
         """Return an image in memory made from the array ``data`` and, if given, a ``header``.
 
         ``data`` has two dimensions, rows first. The header's ``BUNIT`` gives the unit (ADU
-        without it), and its WCS keywords the sky positions.
+        without it), and its WCS keywords the sky positions. The image has copies of both.
 
         >>> image = Fits.from_data_header(np.arange(12).reshape(3, 4))  # 3 rows of 4 pixels
         >>> image.value(x=3, y=0)
         np.int64(3)
         """
-        array = np.asarray(data)
+        array = np.array(data)  # a copy: the caller may fill the same array again
         if array.ndim != 2:
             raise FileFormatError(f"an image needs 2-D data, got {array.ndim}-D")
-        new_header = fits.Header(header) if header is not None else fits.Header()
+        new_header = _header.copied(header)
         ccd = CCDData(array, unit=_storage._unit_from_header(new_header), meta=new_header,
                       wcs=_storage._wcs_from_header(new_header))
         if header is None:
