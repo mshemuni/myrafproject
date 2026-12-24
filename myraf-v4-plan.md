@@ -546,6 +546,10 @@ src/myrafgui/
    - **8d.** The v3 to v4 migration page, the changelog and the README (#61); all three state that v3 is discontinued.
      - The migration page says that v3's pandas results (`header()`, `imstat()`, ...) are astropy `QTable`s now, with `image` as a column, not the index; `.to_pandas()` converts.
      - The migration page states the pixel origin: positions stay 0-based, as in v3; IRAF, DS9 and WCSTools positions are MYRaf's plus 1, and the CLI's `--one-based` flag uses theirs.
+     - `docs/migration.rst` has tables with v3 on the left and v4 on the right: files, one image, many images, columns, header keywords, errors, commands. It was written from the source of v3.1.5. It warns of what could do harm without an error: operations change the files now, `rotate` turns the other way (v3 had row 0 at the top), and v4 does not see v3's `MY-ZERO`, `MY-DARK` and `MY-FLAT`, so it would correct such an image twice.
+     - `CHANGELOG.md` is at the root, and `docs/changelog.md` includes it, so there is one text. It lists the faults of v3 that are fixed.
+     - The README has the completion line of each shell and links to the pages of the docs, at `https://myraf.readthedocs.io`. That address has to exist before the release.
+     - `tests/test_migration.py` runs all the Python on the right of the tables, parses the commands, and compares the columns and keywords with the results. It fails when a name that v3 had and v4 has not is missing on the page, when the changelog does not begin with this version, and when a link in the README leads to no page.
 
 ## Verification
 - `tox` passes: pytest with coverage enforced (CI fails below it): at least 90% for `myraflib` and `myrafcli`, at least 70% for `myrafgui`, flake8 and mypy, including the protocol conformance check, and the docs build without a warning.
@@ -644,10 +648,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.128**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.129**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.129 | 2026-12-24 | Phase 8d as built (issue #61), the last part of phase 8: the page "From MYRaf 3 to 4", `CHANGELOG.md` and the README, all with tests. The docs' address is taken to be `https://myraf.readthedocs.io`. |
 | v0.0.128 | 2026-12-24 | Phase 8c as built (issue #60): four example notebooks, stored without results and run by the docs and by the tests. myst-nb instead of nbsphinx, as it needs no pandoc. `Fits.show` draws in a notebook, where it raised an error. `extract` returns a plain `QTable`, no longer photutils' own kind. |
 | v0.0.127 | 2026-12-24 | Phase 8b as built (issue #59): the pages of the commands come from the parser, and the guide to the window goes by task, with pictures made by a script. Tests compare both with the program. The saturation level of the cosmic ray cleaning is in electrons, not ADU, in the help and the form. |
 | v0.0.126 | 2026-12-24 | Four faults that the check of the viewer had shown (issues #89–#92). RA and Dec are read in their own unit, from Python, the forms and the command line, and rows without a position are left out. A file that is cut off or damaged is named with the reason, and a `.gz` file is compared with its checksum. Window titles can be read in every theme (`titles.py` added). The image areas refuse files that are dropped on them, as the rest of the window does. |
