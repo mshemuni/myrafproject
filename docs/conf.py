@@ -1,8 +1,12 @@
 """How Sphinx builds MYRaf's documentation: ``tox -e docs`` writes it to ``docs/_build/html``."""
 
 import logging
+import sys
+from pathlib import Path
 
 from myraflib import __version__
+
+sys.path.insert(0, str(Path(__file__).parent))  # for commands.py
 
 project = "MYRaf"
 author = "Mohammad S.Niaei and Yücel KILIÇ"
@@ -15,6 +19,7 @@ extensions = [
     "sphinx.ext.intersphinx",  # links to the projects below
     "sphinx.ext.viewcode",
     "sphinx_copybutton",
+    "commands",  # the pages of the myraf commands, made from their parser
 ]
 templates_path = ["_templates"]
 exclude_patterns = ["_build"]

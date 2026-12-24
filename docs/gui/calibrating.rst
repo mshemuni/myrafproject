@@ -1,0 +1,74 @@
+Calibrating
+===========
+
+A whole calibration
+-------------------
+
+Import the zeros, darks, flats and images. If they are in one group, *Group by…* (:doc:`importing`) splits it by the keyword
+that says what they are, often ``IMAGETYP``. Then:
+
+#. Select the zeros, open Combine, choose the *Kind* *zero (bias)*, and write ``zero.fits`` in *Save as*. This makes the
+   master zero.
+#. Select the darks. Correct them with CCDProc and the master zero, then combine them as *dark*.
+#. Select the flats. Correct them with the master zero and the master dark, then combine them as *flat*. If you have several
+   filters, make a master flat for each.
+#. Select the images, and give CCDProc all three masters. Choose a folder in *Save to*, to keep the files as they are.
+#. If you like, remove the cosmic rays.
+
+You need not do all of it. Without darks, for example, leave *Dark* empty.
+
+.. figure:: /images/gui-calibrate.png
+   :alt: The Combine form, set up for flats, and the CCDProc form with a zero, a dark and a flat
+   :align: center
+
+   Combining the flats, and correcting images with the three masters.
+
+.. _tool-combine:
+
+Combine
+-------
+
+:menuselection:`Calibrate --> Combine` makes one image from many, pixel by pixel.
+
+- *Kind* sets the other options as IRAF's ``combine``, ``zerocombine``, ``darkcombine`` or ``flatcombine`` do. You can
+  change them, and a line under them says what is not as in IRAF. Each kind remembers its own options.
+- *Method* says how the values of a pixel become one: *average*, *median* or *sum*.
+- *Reject* leaves out values first, for example those a cosmic ray has hit. *minmax* leaves out the lowest and the highest.
+  *avsigclip* and *sigclip* leave out what is too many sigma away.
+- *Scale by* first brings the images to one level, for example by their exposure. For flats that is important, as the sky or
+  the lamp is not always equally bright.
+- *Save as* is the file to make. If you give only a name, it goes next to the images. MYRaf asks before it replaces a file.
+
+On the command line: :doc:`/cli/combine`.
+
+.. _tool-ccdproc:
+
+CCDProc
+-------
+
+:menuselection:`Calibrate --> CCDProc` subtracts the zero and the dark, and divides by the flat. Give one, two or all three.
+Each field lists the files you have imported, and :guilabel:`Browse…` takes any other.
+
+- *Scale dark by* multiplies the dark, so that it fits the exposure of the image. With *auto* that is ``DARKTIME``, or
+  ``EXPTIME`` if an image has none. *None* takes the dark as it is.
+- MYRaf notes in the header which corrections were made, and refuses to make one twice. *Correct again* allows it.
+
+All images are checked first, so a wrong size is found before any of them is changed.
+
+On the command line: :doc:`/cli/ccdproc`.
+
+.. _tool-cosmic-clean:
+
+Cosmic clean
+------------
+
+:menuselection:`Calibrate --> Cosmic clean` finds cosmic rays with the method of L.A.Cosmic, and replaces them by the pixels
+around them.
+
+Set *Gain* and *Read noise* to those of your camera: they say how much noise is normal. If cosmic rays are left, lower the
+*Sigma limit*. If the centres of stars are taken for cosmic rays, raise *Contrast*. Pixels at the *Saturation* level are
+left alone. That level is in electrons, so a camera that saturates at 65535 ADU with a gain of 2 needs 131070.
+
+Try it on one image first, with a folder in *Save to*, and compare the two (:menuselection:`View --> Compare`).
+
+On the command line: :doc:`/cli/clean`.
