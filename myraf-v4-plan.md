@@ -116,7 +116,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - Pixels with fractions: float32 (~7 significant digits, like IRAF's `real`).
   - `dtype=...` overrides the choice, e.g. `float64` for full precision.
   - This fixes a v3 bug: `smallest_data_type` chose by value range only, so fractional pixels were silently saved as integers.
-  - Nothing is dropped: a mask is written as a `MASK` extension (8-bit) and an uncertainty as an `UNCERT` extension with its type (standard deviation, variance or inverse variance), float32 unless `dtype=` says otherwise. They are written only when present, and `from_path` reads them back.
+  - Nothing is dropped: a mask is written as a `MASK` extension (8-bit) and an uncertainty as an `UNCERT` extension with its type (standard deviation, variance or inverse variance), float32 unless `dtype=` says otherwise. They are written only when present, and `from_path` reads them back. In a file with several images each takes those with its own `EXTVER`; when the numbers do not tell the images apart, none is taken and the log says so.
 - Photometry: one `photometry(xs, ys, apertures=3.0, annulus=10.0, dannulus=10.0, zmag=25.0, itime=1.0, epadu=1.0, readnoise=0.0, calgorithm="none", cbox=5.0, salgorithm="mode", headers=None)`, following IRAF's `phot`:
   - Centering: `calgorithm` ("none" or "centroid") within `cbox`.
   - Sky: an annulus from `annulus` to `annulus + dannulus`, fitted with `salgorithm` ("mode", "median", "mean", "centroid") and sigma clipping.

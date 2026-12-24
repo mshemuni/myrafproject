@@ -280,6 +280,43 @@ def test_mask_and_uncertainty_round_trip(tmp_path: Path, kind: type) -> None:
     assert back.uncertainty.array.dtype == np.dtype(">f4")
 
 
+def _chips(path: Path, *extensions: tuple[str, int, float]) -> Path:
+    """Write an image extension of 2 x 2 equal pixels for each ``(name, version, value)``."""
+    fits.HDUList([fits.PrimaryHDU(), *(fits.ImageHDU(np.full((2, 2), value, np.float32), name=name, ver=version)
+                                       for name, version, value in extensions)]).writeto(path)
+    return path
+
+
+def test_each_image_of_a_file_has_its_own_mask_and_uncertainty(tmp_path: Path) -> None:
+    path = _chips(tmp_path / "chips.fits", ("SCI", 1, 10), ("MASK", 1, 1), ("UNCERT", 1, 3), ("SCI", 2, 20),
+                  ("MASK", 2, 0), ("UNCERT", 2, 5), ("SCI", 3, 30))
+    first, second, third = (_storage.load(path, hdu=hdu) for hdu in (1, 4, 7))
+    assert first.mask is not None and first.mask.all() and second.mask is not None and not second.mask.any()
+    assert first.uncertainty is not None and second.uncertainty is not None
+    assert (first.uncertainty.array[0, 0], second.uncertainty.array[0, 0]) == (3, 5)
+    assert third.mask is None and third.uncertainty is None
+    assert _storage.load(path, hdu="MASK").mask is None  # a mask that is looked at itself has none
+    copy = Fits.from_path(path, hdu=4).imarith(1, "+", save_to=tmp_path / "out")
+    assert copy.path is not None and not np.any(fits.getdata(copy.path, "MASK"))
+
+
+@pytest.mark.parametrize("extensions", [
+    (("A", 1, 10), ("B", 1, 20), ("MASK", 1, 1)),
+    (("SCI", 1, 10), ("MASK", 1, 1), ("SCI", 2, 20), ("MASK", 1, 0)),
+])
+def test_a_mask_that_may_be_of_another_image_is_left_out(
+        tmp_path: Path, extensions: tuple[tuple[str, int, float], ...], caplog: pytest.LogCaptureFixture) -> None:
+    path = _chips(tmp_path / "chips.fits", *extensions)
+    with caplog.at_level("WARNING", logger="myraflib._storage"):
+        assert _storage.load(path).mask is None
+    assert "chips.fits: which image each MASK extension belongs to is not clear" in caplog.text
+
+
+def test_the_only_image_of_a_file_takes_the_mask_whatever_its_version(tmp_path: Path) -> None:
+    ccd = _storage.load(_chips(tmp_path / "one.fits", ("SCI", 1, 10), ("MASK", 2, 1)))
+    assert ccd.mask is not None and ccd.mask.all()
+
+
 def test_save_without_mask_or_uncertainty_writes_one_hdu(tmp_path: Path, small_file: Path) -> None:
     path = tmp_path / "plain.fits"
     _storage.save(_storage.load(small_file), path)
