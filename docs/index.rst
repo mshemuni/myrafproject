@@ -15,6 +15,9 @@ night, works out sky positions, times and airmass, and edits headers, for one im
 when it changes your files. :doc:`notebooks/index` do whole tasks in Python, from raw images to a light curve.
 :doc:`gui/index` is a guide to the window, :doc:`cli/index` describes every command, and :doc:`api/index` every method.
 
+If you used MYRaf 3, which is discontinued, :doc:`migration` shows what to change in your scripts, and :doc:`changelog` what
+is new.
+
 MYRaf is free software (GPLv3). Its source is on `GitHub <https://github.com/myrafproject/myrafproject>`_, where you can
 also `report a problem <https://github.com/myrafproject/myrafproject/issues>`_.
 
@@ -27,3 +30,5 @@ also `report a problem <https://github.com/myrafproject/myrafproject/issues>`_.
    gui/index
    cli/index
    api/index
+   migration
+   changelog
