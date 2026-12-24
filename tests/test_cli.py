@@ -946,3 +946,10 @@ def test_a_file_is_taken_once(capsys: pytest.CaptureFixture[str], tmp_path: Path
     assert "left out 2 file(s) that were given more than once" in err
     code, _, err = run(capsys, "combine", *given, "--output", "mean.fits", "-q")
     assert code == 0 and np.all(fits.getdata("mean.fits") == 15) and not err
+
+
+def test_hedit_history_and_comment(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, _, err = run(capsys, "hedit", str(star_file), "-k", "HISTORY", "--delete")
+    assert code == 1 and "HISTORY cannot be deleted" in err
+    assert run(capsys, "hedit", str(star_file), "-k", "COMMENT", "-v", "good night")[0] == 0
+    assert "good night" in list(fits.getheader(star_file)["COMMENT"])

@@ -192,7 +192,8 @@ def update_header(path: Path, hdu: int | str | None, change: Callable[[fits.Head
     """Replace the image header in ``path`` with ``change(header)``, in the file itself; the pixels are untouched.
 
     The image is the one :func:`load` reads. Keywords ``change`` removed are
-    removed, others set; ``HISTORY`` cards it added are appended.
+    removed, others set; ``HISTORY`` and ``COMMENT`` cards it added are
+    appended, and ``COMMENT`` cards it removed are removed.
     Plain, gzip and fpack files are updated; bzip2 files cannot be.
     """
     if path.suffix.lower() == ".bz2":
@@ -219,9 +220,14 @@ def update_header(path: Path, hdu: int | str | None, change: Callable[[fits.Head
                     header.append((key, card.value, card.comment), end=True)
             for number in range(count - 1, len(cards) - 1, -1):  # extra copies the edit dropped
                 del header[(key, number)]
-        old = list(header.get("HISTORY", []))
-        for value in list(edited.get("HISTORY", []))[len(old):]:
+        for value in list(edited.get("HISTORY", []))[len(header.get("HISTORY", [])):]:
             header.add_history(str(value))
+        old, new = ([str(value) for value in cards.get("COMMENT", [])] for cards in (header, edited))
+        if new[:len(old)] != old:  # not only added at the end: write them all again
+            header.remove("COMMENT", remove_all=True)
+            old = []
+        for value in new[len(old):]:
+            header.add_comment(value)
 
 
 def same_pixels(old: CCDData, new: CCDData) -> bool:
