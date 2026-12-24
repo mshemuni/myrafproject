@@ -21,11 +21,12 @@ data, header, WCS, mask and uncertainty). For each frame the worker answers:
 
 then ``("done",)`` when the chunk is over.
 
-The parent side, :class:`Pool`, starts workers when a batch first needs them
-and keeps them for the rest of the session; :func:`run` splits a batch into one
-equal chunk per worker, reports progress (a segmented bar on the terminal, or
-the caller's :class:`~myraflib.protocol.Progress`), and stops every worker on
-Ctrl+C or when the caller's cancel event is set.
+The parent side, :class:`Pool`, starts workers when a batch first needs them,
+lends them to one batch at a time, and keeps them for the rest of the session;
+:func:`run` splits a batch into one equal chunk per worker, reports progress (a
+segmented bar on the terminal, or the caller's
+:class:`~myraflib.protocol.Progress`), and stops the batch's workers on Ctrl+C
+or when the caller's cancel event is set.
 """
 
 from __future__ import annotations
@@ -39,7 +40,8 @@ import subprocess
 import sys
 import threading
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Protocol
@@ -180,27 +182,57 @@ class _Process:
 
 
 class Pool:
-    """Worker processes, started when first needed and kept for the rest of the session."""
+    """Worker processes, started when first needed and kept for the rest of the session.
+
+    A worker answers one batch at a time. Batches that run at the same time, in several threads, get
+    workers of their own: otherwise each would read the other's answers.
+    """
 
     def __init__(self) -> None:
-        self._workers: list[_Process] = []
+        self._idle: list[_Process] = []
+        self._lent: list[_Process] = []
         self._lock = threading.Lock()
         atexit.register(self.stop)
 
-    def get(self, count: int) -> list[_Process]:
-        """Return ``count`` running workers, starting any that are missing."""
+    @contextmanager
+    def lend(self, count: int) -> Iterator[list[_Process]]:
+        """Lend ``count`` running workers to a batch, for as long as the ``with`` block runs; start any missing.
+
+        When the block ends with an error, Ctrl+C or a cancel, they are stopped, since they may be at
+        work on the batch still. The workers of other batches go on.
+        """
+        workers = self._take(count)
+        try:
+            yield workers
+        except BaseException:
+            self._give_back(workers, stop=True)
+            raise
+        self._give_back(workers)
+
+    def _take(self, count: int) -> list[_Process]:
         with self._lock:
-            self._workers = [worker for worker in self._workers if worker.alive()]
-            while len(self._workers) < count:
-                self._workers.append(_start())
-            return self._workers[:count]
+            self._idle = [worker for worker in self._idle if worker.alive()]
+            while len(self._idle) < count:
+                self._idle.append(_start())
+            workers, self._idle = self._idle[:count], self._idle[count:]
+            self._lent += workers
+            return workers
+
+    def _give_back(self, workers: Sequence[_Process], stop: bool = False) -> None:
+        with self._lock:
+            self._lent = [worker for worker in self._lent if worker not in workers]
+            if not stop:
+                self._idle = [*workers, *self._idle]
+        if stop:
+            for worker in workers:
+                worker.stop()
 
     def stop(self) -> None:
-        """Stop every worker (at exit, on Ctrl+C, and after an error)."""
+        """Stop every worker, also those at work (at exit)."""
         with self._lock:
-            for worker in self._workers:
+            for worker in self._idle + self._lent:
                 worker.stop()
-            self._workers = []
+            self._idle, self._lent = [], []
 
 
 def _start() -> _Process:
@@ -308,52 +340,48 @@ def run(method: str, frames: Sequence[Any], args: Sequence[Any], kwargs: dict[st
     ``outputs[i]`` is where the worker writes frame ``i``'s image result, or
     ``None`` to send it back as pixels. ``on_answer(kind, index, payload)``
     turns each answer into the result kept (it runs in this process, in the
-    order answers arrive). On Ctrl+C, or when ``cancel`` is set, every worker
-    is stopped, ``on_cancel`` runs, and ``KeyboardInterrupt`` is raised again
-    (``Cancelled`` for ``cancel``); frames that finished before stay where they
-    were written. On an error every worker is stopped
-    and the first error is raised.
+    order answers arrive). On Ctrl+C, or when ``cancel`` is set, the workers of
+    this batch are stopped, ``on_cancel`` runs, and ``KeyboardInterrupt`` is
+    raised again (``Cancelled`` for ``cancel``); frames that finished before stay
+    where they were written. On an error they are stopped too, and the first
+    error is raised.
     """
     runs = chunks(len(frames), workers)
-    processes = pool.get(len(runs))
     owner = {index: part for part, run_ in enumerate(runs) for index in run_}
     results: list[Any] = [None] * len(frames)
     bar = open_progress(progress, desc or method, [len(run_) for run_ in runs])
     try:
-        for process, run_ in zip(processes, runs, strict=True):
-            process.send({"method": method, "args": list(args), "kwargs": kwargs,
-                          "frames": [(index, frames[index], extras[index], outputs[index]) for index in run_]})
-        waiting = set(range(len(processes)))
-        while waiting:
-            check_cancel(cancel)
-            for part in list(waiting):
-                try:
-                    answer = processes[part].answers.get(timeout=0.05)
-                except queue.Empty:
-                    continue
-                kind = answer[0]
-                if kind == "done":
-                    waiting.discard(part)
-                elif kind == "gone":
-                    raise RuntimeError("a MYRaf worker process stopped unexpectedly")
-                elif kind == "unreadable":
-                    raise RuntimeError(f"an answer from a MYRaf worker could not be read back: {answer[2]!r}"
-                                       ) from answer[2]
-                elif kind == "error":
-                    raise answer[2]
-                else:
-                    index = answer[1]
-                    results[index] = on_answer(kind, index, answer[2])
-                    if bar is not None:
-                        bar.advance(owner[index])
+        with pool.lend(len(runs)) as processes:
+            for process, run_ in zip(processes, runs, strict=True):
+                process.send({"method": method, "args": list(args), "kwargs": kwargs,
+                              "frames": [(index, frames[index], extras[index], outputs[index]) for index in run_]})
+            waiting = set(range(len(processes)))
+            while waiting:
+                check_cancel(cancel)
+                for part in list(waiting):
+                    try:
+                        answer = processes[part].answers.get(timeout=0.05)
+                    except queue.Empty:
+                        continue
+                    kind = answer[0]
+                    if kind == "done":
+                        waiting.discard(part)
+                    elif kind == "gone":
+                        raise RuntimeError("a MYRaf worker process stopped unexpectedly")
+                    elif kind == "unreadable":
+                        raise RuntimeError(f"an answer from a MYRaf worker could not be read back: {answer[2]!r}"
+                                           ) from answer[2]
+                    elif kind == "error":
+                        raise answer[2]
+                    else:
+                        index = answer[1]
+                        results[index] = on_answer(kind, index, answer[2])
+                        if bar is not None:
+                            bar.advance(owner[index])
     except (KeyboardInterrupt, Cancelled):
-        pool.stop()
         if on_cancel is not None:
             on_cancel()
         logger.warning("cancelled: workers stopped; frames that finished were kept")
-        raise
-    except BaseException:
-        pool.stop()
         raise
     finally:
         if bar is not None:
