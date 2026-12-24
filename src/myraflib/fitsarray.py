@@ -282,10 +282,16 @@ class FitsArray:
     def __getitem__(self, key: int) -> Fits: ...
 
     @overload
-    def __getitem__(self, key: slice | Sequence[int] | Sequence[str]) -> FitsArray: ...
+    def __getitem__(self, key: slice | Sequence[int] | Sequence[str] | npt.NDArray[Any]) -> FitsArray: ...
 
-    def __getitem__(self, key: int | slice | Sequence[int] | Sequence[str]) -> Fits | FitsArray:
-        """``array[2]`` is a ``Fits``; a slice, a list of positions or a list of labels is a ``FitsArray``."""
+    def __getitem__(self, key: int | slice | Sequence[int] | Sequence[str] | npt.NDArray[Any]) -> Fits | FitsArray:
+        """``array[2]`` is a ``Fits``; a slice, or a list of positions or labels, or a mask, is a ``FitsArray``.
+
+        A mask has True or False for each image, as in ``array[array.imstat()["mean"] > 100]``; where
+        a value is missing (masked), the image is not taken.
+        """
+        if isinstance(key, (bool, np.bool_)):
+            raise TypeError("a mask needs one value for each image")
         if isinstance(key, (int, np.integer)):
             return self._images[key]
         if isinstance(key, slice):
@@ -293,16 +299,28 @@ class FitsArray:
         elif isinstance(key, str):
             raise TypeError("use a list of labels, e.g. array[['memory_1']]")
         else:
-            labels = [image.label for image in self._images]
-            positions = []
-            for item in key:
-                if isinstance(item, str):
-                    if item not in labels:
-                        raise KeyError(f"no image labelled {item!r}")
-                    positions.append(labels.index(item))
-                else:
-                    positions.append(int(item))
+            positions = self._chosen(key)
         return self._subset(positions)
+
+    def _chosen(self, key: Sequence[int] | Sequence[str] | npt.NDArray[Any]) -> list[int]:
+        """Return the positions of the images that a list of positions or labels, or a mask, names."""
+        items: list[Any] = np.ma.filled(key, False).tolist() if getattr(key, "dtype", None) == np.bool_ else list(key)
+        flags = [isinstance(item, (bool, np.bool_)) for item in items]
+        if any(flags):  # before the positions: Python takes True for 1 and False for 0
+            if not all(flags):
+                raise TypeError("give a mask, or positions or labels, not both")
+            Checker.length("the mask", items, len(self))
+            return [position for position, wanted in enumerate(items) if wanted]
+        labels = self.labels()
+        positions = []
+        for item in items:
+            if isinstance(item, str):
+                if item not in labels:
+                    raise KeyError(f"no image labelled {item!r}")
+                positions.append(labels.index(item))
+            else:
+                positions.append(int(item))
+        return positions
 
     def __repr__(self) -> str:
         return f"FitsArray({len(self)} images)"
