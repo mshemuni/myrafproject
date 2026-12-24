@@ -157,12 +157,14 @@ def _image_hdu_index(hdul: fits.HDUList, hdu: int | str | None) -> int:
     if hdu is not None:
         return hdu_index(hdul, hdu)
     for index, item in enumerate(hdus(hdul)):
-        # Decided from the header, so no pixels are read here.
-        if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and _has_pixels(item.header):
-            if item.name in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
-                continue
+        if _is_image(item) and item.name not in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
             return index
     raise FileFormatError(f"{hdul.filename()}: the file has no image data")
+
+
+def _is_image(item: Any) -> bool:
+    """Return True if an HDU is an image with pixels; it is decided from the header, so none are read."""
+    return isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and _has_pixels(item.header)
 
 
 def _has_pixels(header: fits.Header) -> bool:
@@ -382,10 +384,10 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
         header = image.header.copy()
         wcs = _wcs_from_header(header, hdul if _lookup_keywords(header) else None)
         mask = None
-        if (mask_hdu := _named(hdul, MASK_EXTENSION)) is not None:
+        if (mask_hdu := _extension_of(hdul, image, MASK_EXTENSION)) is not None:
             mask = read_pixels(path, mask_hdu).astype(bool)
         uncertainty = None
-        if (unc_hdu := _named(hdul, UNCERTAINTY_EXTENSION)) is not None:
+        if (unc_hdu := _extension_of(hdul, image, UNCERTAINTY_EXTENSION)) is not None:
             kind = _UNCERTAINTY_TYPES.get(unc_hdu.header.get("UTYPE", ""), StdDevUncertainty)
             uncertainty = kind(read_pixels(path, unc_hdu))
         for keyword in _STORAGE_KEYWORDS:
@@ -395,9 +397,26 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
         return CCDData(data, unit=unit, meta=header, wcs=wcs, mask=mask, uncertainty=uncertainty)
 
 
-def _named(hdul: fits.HDUList, name: str) -> Any:
-    """Return the first HDU called ``name``, or ``None``."""
-    return next((item for item in hdus(hdul) if item.name == name), None)
+def _extension_of(hdul: fits.HDUList, image: Any, name: str) -> Any:
+    """Return the extension ``name`` (a mask or an uncertainty) of the HDU ``image``, or ``None``.
+
+    The only image of a file takes the first one. Where there are several images, it is the one with the
+    ``EXTVER`` of ``image``. When these numbers do not tell them apart, none is taken: a mask of another
+    image would leave out the wrong pixels without a word.
+    """
+    items = list(hdus(hdul))
+    found = [item for item in items if item.name == name]
+    if not found or image.name in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
+        return None
+    others = [item for item in items if item is not image and _is_image(item) and item.name not in _OWN_EXTENSIONS]
+    if not others:
+        return found[0]
+    versions = [item.ver for item in found]
+    if len(set(versions)) < len(versions) or image.ver in [item.ver for item in others]:
+        logger.warning("%s: which image each %s extension belongs to is not clear from EXTVER; it is left out",
+                       hdul.filename(), name)
+        return None
+    return next((item for item in found if item.ver == image.ver), None)
 
 
 def _unit_from_header(header: fits.Header) -> u.UnitBase:
