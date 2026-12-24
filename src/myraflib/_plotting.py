@@ -4,7 +4,8 @@ Images are drawn with the origin at the bottom left (y up, as in IRAF and
 DS9) and, by default, with IRAF's zscale display limits. Writing a file
 uses matplotlib's Agg canvas directly, so it works with no display at all.
 Opening a window needs an interactive backend (Qt from ``myraf[gui]``, or
-Tk); without one :class:`~myraflib.errors.DisplayError` says what to do.
+Tk); without one :class:`~myraflib.errors.DisplayError` says what to do. In a
+Jupyter notebook :func:`show` draws below the cell instead.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ def draw(ax: Any, data: npt.ArrayLike, scale: bool = True, xs: npt.ArrayLike | N
 def show(data: npt.ArrayLike, scale: bool = True, xs: npt.ArrayLike | None = None,
          ys: npt.ArrayLike | None = None, title: str | None = None, output: str | Path | None = None,
          dpi: int = 100) -> Path | None:
-    """Show ``data`` in a window, or write it to ``output`` (PNG, PDF, ... by extension) and return the path."""
+    """Show ``data`` in a window or a notebook, or write it to ``output`` (PNG, PDF, ...) and return the path."""
     if output is not None:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
         from matplotlib.figure import Figure
@@ -72,7 +73,7 @@ def show(data: npt.ArrayLike, scale: bool = True, xs: npt.ArrayLike | None = Non
         return path
     import matplotlib.pyplot as plt
 
-    Checker.display()
+    Checker.display(notebook=True)
     figure, ax = plt.subplots(figsize=(8, 8), layout="constrained")
     draw(ax, data, scale, xs, ys, title)
     plt.show()

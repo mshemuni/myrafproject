@@ -77,6 +77,19 @@ def test_show_window(sample: Fits, window: Any) -> None:
     window.assert_called_once()
 
 
+@pytest.mark.parametrize("backend", ["inline", "module://matplotlib_inline.backend_inline"])
+def test_show_in_a_notebook(sample: Fits, backend: str) -> None:
+    """A notebook has no windows: an image is drawn below the cell, but nobody can click on it or see it move."""
+    with mock.patch("matplotlib.get_backend", return_value=backend), \
+            mock.patch("matplotlib.pyplot.show", side_effect=_draw_current) as shown:
+        assert sample.show() is None
+        shown.assert_called_once()
+        with pytest.raises(DisplayError):
+            sample.coordinate_picker()
+        with pytest.raises(DisplayError):
+            P.animate([sample.data()])
+
+
 def test_coordinate_picker(sample: Fits, window: Any) -> None:
     fake = mock.Mock()
     fake.get_positions.return_value = {"star": np.array([[10.5, 20.25], [30.0, 40.0]])}

@@ -967,7 +967,8 @@ class Fits:
         form :meth:`photometry` takes.
 
         The file is a PNG, a PDF or any other kind Matplotlib writes, by its name, and needs no
-        display. A window needs Qt (``pip install "myraf[gui]"``) or Tk.
+        display. A window needs Qt (``pip install "myraf[gui]"``) or Tk. In a Jupyter notebook the
+        image is drawn below the cell, and needs neither.
 
         >>> image = Fits.sample()
         >>> image.show(output="stars.png", sources=image.daofind(fwhm=5, threshold=10))

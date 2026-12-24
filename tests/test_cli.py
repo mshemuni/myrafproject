@@ -678,7 +678,7 @@ def test_show_to_files(capsys: pytest.CaptureFixture[str], two_files: list[Path]
 
 def test_show_without_a_display(capsys: pytest.CaptureFixture[str], star_file: Path,
                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    def no_window() -> None:
+    def no_window(notebook: bool = False) -> None:
         raise DisplayError("no window can be opened here: save to a file instead (--output in the CLI)")
 
     monkeypatch.setattr(utils.Checker, "display", staticmethod(no_window))
