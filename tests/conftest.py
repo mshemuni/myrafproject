@@ -5,6 +5,7 @@ import warnings
 from collections.abc import Callable
 from pathlib import Path
 
+import matplotlib
 import numpy as np
 import pytest
 from astropy import units as u
@@ -45,6 +46,12 @@ def system_temp(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
     monkeypatch.setattr(temp, "_session", None)
     monkeypatch.setattr(temp, "_leftovers_checked", False)
     return folder
+
+
+@pytest.fixture(autouse=True)
+def no_screen() -> None:
+    """Draw with Agg, which has no windows; where there is a screen, matplotlib would choose one that has."""
+    matplotlib.use("agg")
 
 
 @pytest.fixture(autouse=True)
