@@ -225,6 +225,7 @@ def update_header(path: Path, hdu: int | str | None, change: Callable[[fits.Head
     edited = change(header.copy())
     _take_cards(header, edited)
     if not packed and not _is_gzip(path) and len(str(header)) == place["datLoc"] - place["hdrLoc"]:
+        _writing.remove_leftovers(path.parent)
         with fits.open(path, mode="update") as hdul:
             _take_cards(hdul[_image_hdu_index(hdul, hdu)].header, edited)
         return
