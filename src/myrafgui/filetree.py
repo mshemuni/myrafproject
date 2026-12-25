@@ -261,6 +261,11 @@ class FileTree(QtCore.QObject):
                         row.setData(1, VALUE, value)
                         row.setText(1, format_value(value))
 
+    def _choose(self, item: QtWidgets.QTreeWidgetItem) -> None:
+        """Select ``item`` and nothing else; without the flags Qt would take it out while Ctrl is held (Ctrl+M)."""
+        flags = QtCore.QItemSelectionModel.SelectionFlag
+        self.tree.setCurrentItem(item, 0, flags.ClearAndSelect | flags.Rows)
+
     def rename(self, group: QtWidgets.QTreeWidgetItem | None = None) -> None:
         """Start editing the name of ``group`` (default: the current group)."""
         if group is None:
@@ -268,7 +273,7 @@ class FileTree(QtCore.QObject):
             if not groups:
                 return
             group = groups[0]
-        self.tree.setCurrentItem(group)
+        self._choose(group)
         self.tree.editItem(group, 0)
 
     def _renamed(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
@@ -302,7 +307,7 @@ class FileTree(QtCore.QObject):
                     file.setFirstColumnSpanned(True)
             self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(other))
         self._count(first)
-        self.tree.setCurrentItem(first)
+        self._choose(first)
         return first
 
     def display(self) -> bool:

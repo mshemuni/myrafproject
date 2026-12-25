@@ -222,6 +222,25 @@ def test_merge_groups(window: MainWindow, qtbot: Any, frames: list[Path]) -> Non
     assert window.files.stats(merged.child(3))["mean"] == pytest.approx(4.0)
 
 
+def test_the_merged_group_is_selected_while_ctrl_is_held(window: MainWindow, qtbot: Any, frames: list[Path]) -> None:
+    for paths in (frames[:2], frames[2:]):
+        _import(window, qtbot, paths)
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow, timeout=5000)
+    window.ui.fileTree.setFocus()
+    groups = window.files.groups()
+    for group in groups:
+        group.setSelected(True)
+    qtbot.keyClick(window.ui.fileTree, QtCore.Qt.Key.Key_M, QtCore.Qt.KeyboardModifier.ControlModifier)
+    assert window.files.groups() == groups[:1] == window.files.selected_groups()
+    window.files.rename()  # Ctrl is held still
+    assert window.files.selected_groups() == groups[:1]
+
+
+def test_no_key_is_held() -> None:
+    assert not QtWidgets.QApplication.keyboardModifiers()  # the test before this one has pressed Ctrl
+
+
 def test_group_by_replaces_the_group(window: MainWindow, qtbot: Any, frames: list[Path]) -> None:
     _import(window, qtbot, frames)
     _import(window, qtbot, frames[:1])
