@@ -2,9 +2,11 @@
 
 import sys
 import tempfile
+import threading
 import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import matplotlib
 import numpy as np
@@ -70,6 +72,22 @@ def keys_released() -> Iterator[None]:
         from PySide6 import QtCore, QtTest
 
         QtTest.QTest.keyRelease(widgets.QWidget(), QtCore.Qt.Key.Key_Control)
+
+
+@pytest.fixture
+def long_job(qtbot: Any) -> Iterator[Callable[[Any], threading.Event]]:
+    """Start a job in a window that runs until the event returned is set."""
+    ends = []
+
+    def start(window: Any) -> threading.Event:
+        ends.append(threading.Event())
+        with qtbot.waitSignal(window.jobs.job_started, timeout=10000):
+            window.jobs.submit("A long job", lambda progress, cancel: ends[-1].wait(10))
+        return ends[-1]
+
+    yield start
+    for end in ends:
+        end.set()
 
 
 @pytest.fixture(autouse=True)

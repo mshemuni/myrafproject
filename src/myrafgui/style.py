@@ -150,7 +150,7 @@ QMenu::item:selected {{ background: {hover}; }}
 QMenu::item:disabled {{ color: {dim}; }}
 QMenu::separator {{ height: 1px; background: {border}; margin: 4px 6px; }}
 
-QProgressBar {{ background: {button}; border: none; border-radius: 4px; height: 8px; text-align: center; }}
+QProgressBar {{ background: {button}; border: none; border-radius: 4px; height: 8px; color: transparent; }}
 QProgressBar::chunk {{ background: {accent}; border-radius: 4px; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; }}

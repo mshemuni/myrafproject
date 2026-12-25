@@ -66,8 +66,7 @@ class Job(QtCore.QRunnable):
         try:
             result = self.fn(self.reporter, self.cancel)
         except Cancelled:
-            logger.info("%s: cancelled", self.desc)
-            self.signals.cancelled.emit()
+            self.stopped()
         except Exception as exc:
             logger.exception("%s failed", self.desc)
             self.signals.error.emit(exc)
@@ -75,6 +74,11 @@ class Job(QtCore.QRunnable):
             self.signals.result.emit(result)
         finally:
             self.signals.finished.emit()
+
+    def stopped(self) -> None:
+        """Tell that it was cancelled."""
+        logger.info("%s: cancelled", self.desc)
+        self.signals.cancelled.emit()
 
 
 class Jobs(QtCore.QObject):
@@ -120,14 +124,26 @@ class Jobs(QtCore.QObject):
         """Return whether a job runs or waits."""
         return bool(self._jobs)
 
+    def ahead(self) -> Job | None:
+        """Return the job that runs, or begins next: a new one would have to wait for it."""
+        return self._jobs[0] if self._jobs else None
+
     def waiting(self) -> int:
         """Return how many jobs wait for the running one."""
         return sum(job is not self.current for job in self._jobs)
 
-    def cancel(self) -> None:
-        """Ask the running job to stop (it keeps the frames that finished); waiting jobs still run."""
-        if self.current is not None:
-            self.current.cancel.set()
+    def cancel(self, job: Job | None = None) -> None:
+        """Ask ``job`` to stop (the running one; it keeps the frames that finished); one that waits ends at once.
+
+        The others still run.
+        """
+        job = self.current if job is None else job
+        if job is None:
+            return
+        job.cancel.set()
+        if self.pool.tryTake(job):  # it had not begun
+            job.stopped()
+            job.signals.finished.emit()
 
     def stop_all(self) -> None:
         """Drop the jobs that have not started and ask the running one to stop (when the window closes)."""

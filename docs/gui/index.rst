@@ -67,6 +67,9 @@ You can go on working while a tool runs. The bar at the bottom shows how far it 
 the files that are finished are kept. Tools run one after the other: if you start a second one, it waits. Most tools
 remember their options for the next time.
 
+While files are imported or grouped, or their headers are changed, a small window with :guilabel:`Cancel` stays in front
+until that is done. If it has to wait for a tool that is running, it says so, and you can go on working.
+
 Short messages appear at the bottom right, errors in red. A click closes one, and :ref:`the log <tool-log>` keeps them all.
 
 Arranging the windows

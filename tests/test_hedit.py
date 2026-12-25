@@ -54,7 +54,7 @@ def _open(window: MainWindow, qtbot: Any, frames: list[Path], monkeypatch: pytes
     assert dialog is not None
     qtbot.waitUntil(lambda: dialog.result_ is not None, timeout=10000)
     window.files.tree.setCurrentItem(window.files.groups()[0])  # selects the group, shows frame0
-    monkeypatch.setattr(HeditWindow, "confirm", lambda editor, text: answer)
+    monkeypatch.setattr(HeditWindow, "ask", lambda editor, text: answer)
     window.files.hedit_action.trigger()
     qtbot.waitUntil(lambda: bool(window.ui.mdi.findChildren(HeditWindow)), timeout=10000)
     (editor,) = window.ui.mdi.findChildren(HeditWindow)
@@ -239,6 +239,29 @@ def test_cancel_stops_before_the_next_file(window: MainWindow, qtbot: Any, frame
     qtbot.waitUntil(lambda: dialog.ended, timeout=10000)
     edited = sum("GAIN" in _header(path) for path in frames)
     assert edited < 4 and "Add/Update GAIN: cancelled" in _messages(window)
+
+
+def test_an_edit_that_waits(window: MainWindow, qtbot: Any, frames: list[Path], monkeypatch: pytest.MonkeyPatch,
+                            long_job: Any) -> None:
+    editor = _open(window, qtbot, frames, monkeypatch)
+    end = long_job(window)
+    editor.ui.key.setText("GAIN")
+    editor.ui.value.setText("3")
+    dialog = editor.save()
+    assert dialog is not None and not dialog.isModal() and editor.save() is None  # one at a time
+    dialog.findChild(QtWidgets.QPushButton).click()  # Cancel
+    assert dialog.ended and "Add/Update GAIN: cancelled" in _messages(window) and editor.ui.saveButton.isEnabled()
+
+    dialog = editor.save()
+    assert dialog is not None and not editor.parentWidget().close()  # the result needs it
+    assert "Edit headers is running: cancel it before closing" in _messages(window)
+    _click(window, qtbot, editor, 1)  # the edit is of the files that were chosen
+    editor.ui.key.setText("NEXT")
+    end.set()
+    qtbot.waitUntil(lambda: dialog.ended, timeout=10000)
+    assert [_header(path)["GAIN"] for path in frames] == [3] * 4
+    assert editor.key() == "NEXT" and editor.selected_keys() == []  # what was typed meanwhile stays
+    assert editor.parentWidget().close()
 
 
 def test_job_errors_and_unreadable_files(window: MainWindow, qtbot: Any, frames: list[Path],

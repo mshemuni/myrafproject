@@ -216,7 +216,7 @@ def test_open_windows_read_changed_headers_again(window: MainWindow, qtbot: Any,
                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     picker = _hselect(window).picker
     hedit = window.open_hedit()
-    monkeypatch.setattr(hedit, "confirm", lambda text: True)
+    monkeypatch.setattr(hedit, "ask", lambda question: True)
     hedit.ui.key.setText("FILTER")
     hedit.ui.value.setText("R")
     hedit.save()

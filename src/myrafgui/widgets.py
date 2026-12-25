@@ -252,21 +252,24 @@ class Toaster(QtWidgets.QFrame):
 
 
 class JobDialog(QtWidgets.QProgressDialog):
-    """A modal progress dialog for one job: the window is disabled until the job ends; Cancel stops it.
+    """The progress dialog of one job: the window is disabled until the job ends; Cancel stops it.
+
+    When another job runs, this one has to wait for it. The dialog then says so and
+    leaves the window usable, so what the job was started for may have changed at its end.
 
     The job's progress (``Reporter.advance``) moves the bar one step per item.
-    Cancel sets the job's cancel event; the dialog stays up ("Cancelling…")
-    until the job has stopped.
+    Cancel ends a job that waits at once. One that runs is asked to stop, and the
+    dialog stays up ("Cancelling…") until it has.
     """
 
     def __init__(self, parent: QtWidgets.QWidget, jobs: Jobs, title: str, label: str, total: int) -> None:
         super().__init__(label, "Cancel", 0, total, parent)
         self.setWindowTitle(title)
-        self.setWindowModality(QtCore.Qt.WindowModality.WindowModal)
         self.setMinimumDuration(0)
         self.setAutoClose(False)
         self.setAutoReset(False)
         self.jobs = jobs
+        self.label = label
         self.job: Job | None = None
         self.ended = False
         self.canceled.connect(self._cancel)
@@ -275,6 +278,11 @@ class JobDialog(QtWidgets.QProgressDialog):
             on_error: Callable[[BaseException], object],
             on_cancelled: Callable[[], object] | None = None) -> Job:
         """Show the dialog and run ``fn`` as a job; each callback runs after the dialog closed."""
+        if (ahead := self.jobs.ahead()) is None:
+            self.setWindowModality(QtCore.Qt.WindowModality.WindowModal)
+        else:
+            self._begun(ahead)
+        self.jobs.job_started.connect(self._begun)
         self.setValue(0)
         self.show()
 
@@ -291,14 +299,20 @@ class JobDialog(QtWidgets.QProgressDialog):
                                     on_cancelled=ended(on_cancelled or (lambda: None)), prepare=prepare)
         return self.job
 
+    def _begun(self, job: Job) -> None:
+        """Say which job this one waits for, until it is its turn."""
+        self.setLabelText(self.label if job is self.job else f"{self.label}\nWaiting until “{job.desc}” is done.")
+
     def _cancel(self) -> None:
         if self.job is not None:
-            self.job.cancel.set()
-        self.setLabelText("Cancelling…")
-        self.show()  # QProgressDialog hides itself on Cancel: stay up until the job stops
+            self.jobs.cancel(self.job)
+        if not self.ended:
+            self.setLabelText("Cancelling…")
+            self.show()  # QProgressDialog hides itself on Cancel: stay up until the job stops
 
     def _end(self) -> None:
         """Close without counting as a Cancel (QProgressDialog emits ``canceled`` when closed)."""
         self.ended = True
         self.canceled.disconnect(self._cancel)
+        self.jobs.job_started.disconnect(self._begun)
         self.hide()

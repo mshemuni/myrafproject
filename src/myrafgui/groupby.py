@@ -1,6 +1,6 @@
 """Group by: split a group by one or more header keywords.
 
-The group's headers are read once, as a job behind a modal dialog with
+The group's headers are read once, as a job behind a progress dialog with
 Cancel. The Group by dialog then lists every keyword with how many values it
 has across the group (keywords with one value only last), lets the user tick
 several, order them, and shows how many groups the choice makes.
