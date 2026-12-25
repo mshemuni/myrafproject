@@ -502,6 +502,19 @@ def test_logging_goes_to_the_settings_folder(config_folder: Path) -> None:
         handler.close()
 
 
+def test_without_a_log_file_the_log_goes_to_the_terminal(cannot_store: None,
+                                                         capsys: pytest.CaptureFixture[str]) -> None:
+    handler = app.setup_logging()
+    try:
+        assert "WARNING myrafgui.app: the log is not kept in a file: " in capsys.readouterr().err
+        logging.getLogger("myraflib.test").info("hello log")
+        assert "hello log" in capsys.readouterr().err
+    finally:
+        for name in app.PACKAGES:
+            logging.getLogger(name).removeHandler(handler)
+            logging.getLogger(name).setLevel(logging.NOTSET)
+
+
 def test_main_starts_the_window(monkeypatch: pytest.MonkeyPatch, qtbot: Any) -> None:
     shown = []
     monkeypatch.setattr(app, "missing_modules", lambda: [])
@@ -578,7 +591,11 @@ def test_stop_all_drops_waiting_jobs(window: MainWindow, qtbot: Any) -> None:
     assert window.jobs.wait(10000) and not ran
 
 
-def test_closing_stops_a_running_job(qtbot: Any) -> None:
+@pytest.mark.parametrize("stored", [True, False])
+def test_closing_stops_a_running_job(qtbot: Any, request: pytest.FixtureRequest, caplog: pytest.LogCaptureFixture,
+                                     stored: bool) -> None:
+    if not stored:
+        request.getfixturevalue("cannot_store")
     main = app.create_window()
     qtbot.addWidget(main)
     gate = threading.Event()
@@ -589,8 +606,8 @@ def test_closing_stops_a_running_job(qtbot: Any) -> None:
 
     with qtbot.waitSignal(main.jobs.job_started, timeout=10000):
         main.jobs.submit("wait", wait)
-    main.close()
-    assert main.jobs.wait(10000)
+    assert main.close() and main.jobs.wait(0)
+    assert bool(config.get("gui.geometry")) is stored and ("layout is not stored" in caplog.text) is not stored
 
 
 # ----- widgets, icon and generated modules --------------------------------------------

@@ -32,6 +32,12 @@ def config_folder(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     return folder
 
 
+@pytest.fixture
+def cannot_store(config_folder: Path) -> None:
+    """Nothing can be written to the settings folder: a file has its name. (A read-only one does not stop root.)"""
+    config_folder.write_text("")
+
+
 @pytest.fixture(autouse=True)
 def system_temp(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Give every test its own system temp folder, and no MYRaf session yet.

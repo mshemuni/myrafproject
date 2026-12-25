@@ -69,12 +69,10 @@ class AstrometryForm(BaseForm):
         if key == KEY:
             self._load_key(config.get)
 
-    def save_settings(self) -> None:
-        """Store the options, and the key only when asked to."""
-        super().save_settings()
+    def values(self) -> dict[str, Any]:
+        """Return the options, and the key only when it is to be remembered."""
         remember = self.form.remember.isChecked()
-        config.set(REMEMBER, remember)
-        self.change_setting(KEY, self.form.apiKey.text().strip() if remember else "")
+        return {**super().values(), REMEMBER: remember, KEY: self.form.apiKey.text().strip() if remember else ""}
 
     # ----- running ------------------------------------------------------------
 

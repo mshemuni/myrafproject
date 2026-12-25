@@ -96,13 +96,11 @@ class PhotometryForm(BaseForm):
             box.setCurrentText(read(f"{SETTINGS}.{name}"))  # a name not in the list changes nothing
         self.headers.choose([str(key) for key in read(f"{SETTINGS}.headers_to_extract")])
 
-    def save_settings(self) -> None:
-        super().save_settings()
-        for name, value in (("apertures", read_apertures(self.form.apertures.text())),
-                            ("salgorithm", self.form.salgorithm.currentText()),
-                            ("calgorithm", self.form.calgorithm.currentText()),
-                            ("headers_to_extract", self.headers.chosen())):
-            config.set(f"{SETTINGS}.{name}", value)
+    def values(self) -> dict[str, Any]:
+        return {**super().values(), f"{SETTINGS}.apertures": read_apertures(self.form.apertures.text()),
+                f"{SETTINGS}.salgorithm": self.form.salgorithm.currentText(),
+                f"{SETTINGS}.calgorithm": self.form.calgorithm.currentText(),
+                f"{SETTINGS}.headers_to_extract": self.headers.chosen()}
 
     # ----- fields -------------------------------------------------------------
 

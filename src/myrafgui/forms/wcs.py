@@ -63,9 +63,8 @@ class WcsForm(BaseForm):
         if key == SIMBAD_SERVER:
             self.form.server.setCurrentText(config.get(SIMBAD_SERVER))
 
-    def save_settings(self) -> None:
-        super().save_settings()
-        self.change_setting(SIMBAD_SERVER, self.form.server.currentText())
+    def values(self) -> dict[str, Any]:
+        return {**super().values(), SIMBAD_SERVER: self.form.server.currentText()}
 
     def operation(self) -> Operation:
         self.found = self.form.convert.currentIndex()

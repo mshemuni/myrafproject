@@ -177,7 +177,9 @@ def test_a_field_only_passed_through_is_not_stored(window: MainWindow, qtbot: An
 
 
 def test_a_setting_that_cannot_be_written(window: MainWindow, monkeypatch: pytest.MonkeyPatch) -> None:
-    ui = _open(window).ui
+    config.set("workers", 1)
+    form, storage = _open(window), window.open_tool("Analyze storage")
+    ui = form.ui
 
     def refuse(*args: object) -> None:
         raise OSError("disk full")
@@ -185,7 +187,11 @@ def test_a_setting_that_cannot_be_written(window: MainWindow, monkeypatch: pytes
     monkeypatch.setattr("myraflib.config.Config._write", refuse)
     ui.memory.setValue(30)
     assert "Settings: disk full" in _messages(window) and ui.memory.value() == 50
-    monkeypatch.undo()  # closing the window stores its size
+    storage.form.autoClean.click()
+    assert _messages(window).count("cannot be stored: disk full") == 1 and storage.form.autoClean.isChecked()
+    form.ask = lambda question: True
+    ui.defaultsButton.click()
+    assert _messages(window).count("cannot be stored: disk full") == 2 and ui.workers.value() == 1
 
 
 def test_the_key_can_be_shown(window: MainWindow) -> None:
@@ -261,12 +267,12 @@ def test_open_forms_take_the_key_and_the_server(window: MainWindow, qtbot: Any) 
     _type(qtbot, ui.apiKey, "one")
     assert astrometry.form.apiKey.text() == "one" and astrometry.form.remember.isChecked()
     astrometry.form.apiKey.setText("two")
-    astrometry.save_settings()  # as Run does
+    window.store(astrometry.values())  # as Run does
     assert ui.apiKey.text() == config.get(API_KEY) == "two"
     _choose(ui.server, "simbad.harvard.edu")
     assert wcs.form.server.currentText() == "simbad.harvard.edu"
     wcs.form.server.setCurrentText("simbad.cds.unistra.fr")
-    wcs.save_settings()
+    window.store(wcs.values())
     assert ui.server.currentText() == "simbad.cds.unistra.fr"
 
 
