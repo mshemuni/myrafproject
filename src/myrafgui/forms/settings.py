@@ -141,12 +141,12 @@ class SettingsWindow(ToolWindow):
             field.widget.blockSignals(True)
             try:
                 self._show(field.widget, field.shown(stored[field.key]))
-            except (OverflowError, TypeError, ValueError) as exc:  # a file changed by hand
-                logger.warning("setting %s not shown: %s", field.key, exc)
+            except OverflowError as exc:
+                logger.warning("setting %s not shown: %s (%s)", field.key, stored[field.key], exc)
             field.widget.blockSignals(False)
         try:
             self.ui.memoryNote.setText(f"of the free memory: {temp.size_text(temp.budget_bytes())} now")
-        except (OverflowError, TypeError, ValueError):
+        except OverflowError:
             self.ui.memoryNote.clear()
 
     @staticmethod
@@ -157,7 +157,9 @@ class SettingsWindow(ToolWindow):
             widget.setCurrentIndex(widget.findData(value))
             return
         if isinstance(widget, QtWidgets.QSpinBox):
-            widget.setRange(min(widget.minimum(), int(value)), max(widget.maximum(), int(value)))
+            if not -2 ** 31 <= value < 2 ** 31:
+                raise OverflowError("no field can hold this number")
+            widget.setRange(min(widget.minimum(), value), max(widget.maximum(), value))
         set_field(widget, value)
 
     def _show_key(self, on: bool) -> None:

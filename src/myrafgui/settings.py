@@ -115,7 +115,7 @@ def restore_window(window: QtWidgets.QMainWindow) -> bool:
     geometry, state = str(config.get("gui.geometry")), str(config.get("gui.state"))
     if not geometry:
         return False
-    window.restoreGeometry(QtCore.QByteArray.fromBase64(geometry.encode("ascii")))
+    window.restoreGeometry(QtCore.QByteArray.fromBase64(geometry.encode()))
     if state:
-        window.restoreState(QtCore.QByteArray.fromBase64(state.encode("ascii")))
+        window.restoreState(QtCore.QByteArray.fromBase64(state.encode()))
     return True

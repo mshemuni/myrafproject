@@ -3,6 +3,7 @@
 import json
 import math
 import platform
+import re
 from pathlib import Path
 from unittest import mock
 
@@ -128,6 +129,47 @@ def test_broken_file_falls_back(config_folder: Path, content: str, caplog: pytes
     assert kept.read_text() == content and (config.get("workers"), config.get("ZMag")) == (1, 20)
 
 
+@pytest.mark.parametrize(("slip", "key", "problem"), [
+    ({"memory": 5}, "memory.fraction", "memory: it is a group of settings, not one value"),
+    ({"memory": {"fraction": "half"}}, "memory.fraction", "memory.fraction: could not convert .*'half'"),
+    ({"memory": {"fraction": float("inf")}}, "memory.fraction", "memory.fraction: inf is not a finite number"),
+    ({"workers": "two"}, "workers", r"workers: could not convert .*'two' \(expected int\)"),
+    ({"workers": 2.5}, "workers", "workers: 2.5 is not a whole number"),
+    ({"workers": None}, "workers", "workers: nothing is not one value"),
+    ({"temp": {"auto_clean": "perhaps"}}, "temp.auto_clean", "temp.auto_clean: 'perhaps' is not true or false"),
+    ({"operations": {"combine": []}}, "operations.combine.combine.method", "operations.combine: it is a group"),
+    ({"operations": {"photometry": {"apertures": [3, "wide"]}}}, "operations.photometry.apertures",
+     "operations.photometry.apertures: could not convert .*'wide'"),
+    ({"edit": {"wcs": {"astrometry_apikey": {"mine": "a secret"}}}}, "api_key",
+     "edit.wcs.astrometry_apikey: a dict is not one value")])
+def test_a_value_of_the_wrong_kind_counts_as_not_stored(config_folder: Path, caplog: pytest.LogCaptureFixture,
+                                                        slip: dict[str, object], key: str, problem: str) -> None:
+    config_folder.mkdir(parents=True)
+    path = config_folder / "settings.json"
+    path.write_text(json.dumps({"ZMag": 21, **slip}))
+    for _ in range(3):
+        assert config.get(key) == config.default(key) and config.get("ZMag") == 21
+    (said,) = caplog.messages  # once, though the file is read on every call
+    assert re.search(problem, said) and str(path) in said and "secret" not in said
+    config.set("display.interval", 250)
+    assert config.get(key) == config.default(key)  # setting another one is no repair...
+    value = config.set(key, config.default(key))
+    stored = json.loads(path.read_text())
+    assert Fixer.flatten(stored) == {**Fixer.flatten(DEFAULT_SETTINGS), "ZMag": 21, "display.interval": 250}
+    assert config.get(key) == value and len(caplog.messages) == 1  # ...and setting this one is
+
+
+def test_a_value_that_is_understood_gets_its_type(config_folder: Path, caplog: pytest.LogCaptureFixture) -> None:
+    config_folder.mkdir(parents=True)
+    (config_folder / "settings.json").write_text(json.dumps({
+        "ZMag": 21, "workers": "3", "temp": {"auto_clean": 0}, "log": {"level": "DEBUG"},
+        "operations": {"photometry": {"exposure": 30, "apertures": "3, 5.5"}}}))
+    got = [config.get(key) for key in ("ZMag", "workers", "temp.auto_clean", "log.level",
+                                       "operations.photometry.exposure", "operations.photometry.apertures")]
+    assert got == [21.0, 3, False, "DEBUG", "30", [3.0, 5.5]] and caplog.messages == []
+    assert [type(value) for value in got] == [float, int, bool, str, str, list]
+
+
 def test_broken_observatories_are_not_lost(config_folder: Path) -> None:
     config.add_observatory("MyHill", 1, 2)
     path = config_folder / "observatories.json"
@@ -151,7 +193,11 @@ def test_fixer_like() -> None:
         Fixer.like(True, 1)
     assert Fixer.like("[1, \"a\"]", []) == [1, "a"] and Fixer.like((1, 2), []) == [1, 2]
     assert Fixer.like("1, x, 2.5", []) == [1, "x", 2.5]
+    assert Fixer.like("[3, \"5\"]", [1.0]) == Fixer.like([3, "5"], [1.0]) == [3.0, 5.0]
     assert Fixer.like(5, "text") == "5"
+    for value in (None, {}, [1]):
+        with pytest.raises(ValueError, match="is not one value"):
+            Fixer.like(value, "text")
     with pytest.raises(ValueError):
         Fixer.like("abc", 1.0)
 

@@ -78,8 +78,8 @@ def set_field(widget: QtWidgets.QWidget, value: Any) -> None:
         if not 0 <= int(value) < widget.count():
             raise ValueError(f"no entry {value} in the list")
         widget.setCurrentIndex(int(value))
-    elif isinstance(widget, QtWidgets.QSpinBox):
-        widget.setValue(int(value))
+    elif isinstance(widget, QtWidgets.QSpinBox):  # Qt takes the nearest one too, but only of numbers it can hold
+        widget.setValue(max(widget.minimum(), min(int(value), widget.maximum())))
     elif isinstance(widget, QtWidgets.QDoubleSpinBox):
         widget.setValue(float(value))
     elif isinstance(widget, QtWidgets.QLineEdit):
@@ -210,7 +210,7 @@ class BaseForm(ToolWindow):
         for key, widget in self.fields().items():
             try:
                 set_field(widget, (read or config.get)(key))
-            except (TypeError, ValueError) as exc:
+            except (OverflowError, TypeError, ValueError) as exc:
                 logger.warning("setting %s not used: %s", key, exc)
 
     def save_settings(self) -> None:
