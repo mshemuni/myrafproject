@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -30,7 +30,7 @@ from scipy import ndimage
 from scipy.signal import convolve2d
 
 from myraflib import _detection, _interp, _matching, _sky
-from myraflib._storage import LOOKUP_TABLES
+from myraflib._storage import INTEGER_TYPES, LOOKUP_TABLES
 from myraflib.errors import MatchError, MYRafError
 from myraflib.utils import Checker, Fixer
 
@@ -146,12 +146,21 @@ def _gather(
     if boundary == "constant":
         outside = (rows < 0) | (rows >= height) | (cols < 0) | (cols >= width)
         if np.any(outside):
-            if not np.can_cast(np.min_scalar_type(constant), out.dtype, "same_kind") or (
-                np.issubdtype(out.dtype, np.integer) and not float(constant).is_integer()
-            ):
-                out = out.astype(np.float32)
+            out = _with_room_for(constant, out)
             out[outside] = constant
     return out
+
+
+def _with_room_for(constant: float, pixels: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """Return ``pixels`` in a type that holds ``constant`` too: whole numbers stay whole where there is one for both."""
+    if pixels.dtype.kind not in "iu":
+        return pixels
+    if float(constant).is_integer():  # not NaN, nor infinite
+        value = int(constant)
+        for kind in (pixels.dtype, *INTEGER_TYPES):
+            if np.can_cast(pixels.dtype, kind) and np.iinfo(kind).min <= value <= np.iinfo(kind).max:
+                return pixels.astype(kind, copy=False)
+    return pixels.astype(np.float32)
 
 
 def _affine_lookup(matrix: Matrix, offset: npt.ArrayLike,

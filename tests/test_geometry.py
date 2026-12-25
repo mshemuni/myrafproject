@@ -274,7 +274,34 @@ def test_constant_boundary_changes_type_when_needed() -> None:
     image = Fits.from_data_header(np.arange(4, dtype=np.uint8).reshape(1, 4))
     assert copy(image).shift(1, 0, boundary="constant", constant=np.nan).data().dtype == np.float32
     assert copy(image).shift(1, 0, boundary="constant", constant=0.5).data()[0, 0] == 0.5
-    assert copy(image).shift(1, 0, boundary="constant", constant=7).data().dtype == np.uint8
+    for constant in (7, 7.0, np.float32(7), 255):
+        shifted = copy(image).shift(1, 0, boundary="constant", constant=constant).data()
+        assert shifted.dtype == np.uint8 and shifted.tolist() == [[constant, 0, 1, 2]]
+
+
+@pytest.mark.parametrize(("pixels", "constant", "expected"), [
+    (np.uint8, 300, np.int16), (np.uint8, -1, np.int16), (np.uint8, 40000, np.uint16), (np.uint8, 70000, np.int32),
+    (np.int16, 32768, np.int32), (np.int16, -32769, np.int32), (np.uint16, 65536, np.int32), (np.uint16, -1, np.int32),
+    (np.int32, 2 ** 31, np.int64), (np.int64, 2 ** 63, np.float32), (np.int16, 1e30, np.float32)])
+def test_a_constant_that_does_not_fit_gets_a_type_for_both(pixels: type[np.generic], constant: float,
+                                                           expected: type[np.generic]) -> None:
+    """It stopped with an OverflowError, but only where whole pixels were copied."""
+    data = np.arange(1, 33, dtype=pixels).reshape(4, 8)
+    image = Fits.from_data_header(data)
+    for match_iraf in (False, True):
+        shifted = copy(image).shift(2, 0, boundary="constant", constant=constant, match_iraf=match_iraf).data()
+        assert shifted.dtype == expected
+        assert np.array_equal(shifted[:, 2:], data[:, :-2]) and np.all(shifted[:, :2] == expected(constant))
+    turned = copy(image).rotate(90, boundary="constant", constant=constant).data()
+    assert turned.dtype == expected and np.all(turned[:, [0, 1, 6, 7]] == expected(constant))
+    assert np.array_equal(turned[:, 2:6], np.rot90(data[:, 2:6], -1))
+
+
+def test_whole_pixels_are_copied_exactly_beside_a_constant() -> None:
+    """The constant of the command line and the window is 0.0: it made float32 of every image."""
+    data = np.full((2, 4), 2 ** 24 + 1, np.int32)  # one more than what float32 holds exactly
+    shifted = Fits.from_data_header(data).shift(1, 0, boundary="constant").data()
+    assert shifted.dtype == np.int32 and shifted.tolist() == [[0, *data[0, 1:]]] * 2
 
 
 def test_reflect_on_single_pixel_axis() -> None:

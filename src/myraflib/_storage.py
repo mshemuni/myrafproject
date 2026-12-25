@@ -85,7 +85,7 @@ _DSS_REQUIRED = (
 )
 
 # Integer types FITS can store, smallest first (uint16/uint32 via BZERO).
-_INTEGER_CANDIDATES = (np.uint8, np.int16, np.uint16, np.int32, np.uint32, np.int64)
+INTEGER_TYPES = (np.uint8, np.int16, np.uint16, np.int32, np.uint32, np.int64)
 
 
 class _Gzip(gzip.GzipFile):
@@ -526,7 +526,7 @@ def smallest_dtype(data: npt.NDArray[np.generic]) -> np.dtype[np.generic]:
         if not np.all(np.isfinite(data)) or not np.array_equal(data, np.round(data)):
             return np.dtype(np.float32)
     lo, hi = int(data.min()), int(data.max())
-    for candidate in _INTEGER_CANDIDATES:
+    for candidate in INTEGER_TYPES:
         info = np.iinfo(candidate)
         if lo >= info.min and hi <= info.max:
             return np.dtype(candidate)
