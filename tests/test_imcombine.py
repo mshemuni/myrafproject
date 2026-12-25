@@ -154,11 +154,11 @@ def test_mode_simple_cases() -> None:
 
 def test_statistic() -> None:
     data = np.arange(1, 13, dtype=np.uint16).reshape(3, 4)
-    assert _imcombine.statistic(data, "median") == 6  # the lower middle value
-    assert _imcombine.statistic(data, "mean") == F32(6.5)
-    assert _imcombine.statistic(data, "mode") == _ref_mode(np.arange(1, 13, dtype=np.float32))
+    assert _imcombine.statistic(_imcombine.sample(data), "median") == 6  # the lower middle value
+    assert _imcombine.statistic(_imcombine.sample(data), "mean") == F32(6.5)
+    assert _imcombine.statistic(_imcombine.sample(data), "mode") == _ref_mode(np.arange(1, 13, dtype=np.float32))
     with pytest.raises(ValueError):
-        _imcombine.statistic(data, "average")
+        _imcombine.statistic(_imcombine.sample(data), "average")
 
 
 def test_normalise(caplog: pytest.LogCaptureFixture) -> None:

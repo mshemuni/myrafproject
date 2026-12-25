@@ -391,14 +391,14 @@ def _wcs_from_header(header: fits.Header, hdul: fits.HDUList | None = None, warn
     return wcs if wcs.has_celestial else None
 
 
-def read_pixels(path: Path, hdu: Any) -> npt.NDArray[Any]:
-    """Return the pixels of ``hdu``, which belongs to the file ``path``, open with :func:`opened`.
+def read_pixels(path: Path, hdu: Any, lines: slice | None = None) -> npt.NDArray[Any]:
+    """Return the pixels of ``hdu``, or only its ``lines``; it belongs to the file ``path``, open with :func:`opened`.
 
     A file that ends too early (a broken download, a full disk) opens with a
     warning only, and fails here. The error says so, and how many bytes there are.
     """
     try:
-        return np.asarray(hdu.data)
+        return np.asarray(hdu.data if lines is None else hdu.section[lines])
     except Exception as exc:
         place = hdu.fileinfo()
         place["file"].seek(0, os.SEEK_END)
@@ -408,20 +408,24 @@ def read_pixels(path: Path, hdu: Any) -> npt.NDArray[Any]:
         raise
 
 
-def load(path: Path, hdu: int | str | None = None) -> CCDData:
-    """Read an image from ``path`` (plain, ``.gz``, ``.bz2`` or fpack ``.fz``)."""
+def load(path: Path, hdu: int | str | None = None, lines: slice | None = None) -> CCDData:
+    """Read an image from ``path`` (plain, ``.gz``, ``.bz2`` or fpack ``.fz``).
+
+    With ``lines`` only these of the pixels and the mask are read, and no uncertainty. The header and the
+    WCS are those of the whole image.
+    """
     with opened(path, whole=True, memmap=False) as hdul:
         image = _image_hdu(hdul, hdu)
         # Keep the file's pixel type, in the machine's byte order (FITS stores big-endian).
-        data = read_pixels(path, image)
+        data = read_pixels(path, image, lines)
         data = data.astype(data.dtype.newbyteorder("="), copy=False)
         header = image.header.copy()
         wcs = _wcs_from_header(header, hdul if _lookup_keywords(header) else None)
         mask = None
         if (mask_hdu := _extension_of(hdul, image, MASK_EXTENSION)) is not None:
-            mask = read_pixels(path, mask_hdu).astype(bool)
+            mask = read_pixels(path, mask_hdu, lines).astype(bool)
         uncertainty = None
-        if (unc_hdu := _extension_of(hdul, image, UNCERTAINTY_EXTENSION)) is not None:
+        if lines is None and (unc_hdu := _extension_of(hdul, image, UNCERTAINTY_EXTENSION)) is not None:
             kind = _UNCERTAINTY_TYPES.get(unc_hdu.header.get("UTYPE", ""), StdDevUncertainty)
             uncertainty = kind(read_pixels(path, unc_hdu))
         for keyword in _STORAGE_KEYWORDS:
@@ -429,6 +433,12 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
         unit = _unit_from_header(header)
         logger.debug("loaded %s (HDU %d, dtype %s, unit %s)", path, hdul.index(image), data.dtype, unit)
         return CCDData(data, unit=unit, meta=header, wcs=wcs, mask=mask, uncertainty=uncertainty)
+
+
+def lines_of(ccd: CCDData, lines: slice) -> CCDData:
+    """Return some lines of an image as :func:`load` gives them: with the header and the WCS of the whole image."""
+    return CCDData(ccd.data[lines], unit=ccd.unit, meta=ccd.meta, wcs=ccd.wcs,
+                   mask=None if ccd.mask is None else ccd.mask[lines])
 
 
 def _extension_of(hdul: fits.HDUList, image: Any, name: str) -> Any:

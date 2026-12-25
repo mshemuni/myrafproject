@@ -829,6 +829,9 @@ class FitsArray:
 
         The result is float32, with the header and the WCS of the first image, the number of
         images in ``NCOMBINE``, and the mean ``EXPTIME`` and ``DARKTIME``. Masked pixels are left out.
+
+        The images need not fit in the memory together: of files that are too large for the budget
+        (:func:`myraflib.temp.budget_bytes`) some lines are read at a time.
         """
         return self._combine("combine", save_to, overwrite, {
             "method": method, "reject": reject, "scale": scale, "nlow": nlow, "nhigh": nhigh, "nkeep": nkeep,
@@ -875,9 +878,31 @@ class FitsArray:
             raise ValueError("nothing to combine")
         target = Path(save_to)
         Checker.overwrite([target], overwrite)  # before the work, not after it
-        ccds = self._each("_loaded", desc=name)
-        result = _calibration.combine(ccds, labels=self.labels(), **params)
-        return self._images[0]._derived(result, name, {"images": self.labels(), **params}).save(target, overwrite)
+        labels, parts, samples = self.labels(), self._parts(), None
+        if len(parts) > 1 and params["scale"] in _calibration.STATISTICS:  # a level is that of a whole image
+            samples = self._each("_sample", desc=name, parallel=True)
+        made = [_calibration.combine(self._each("_lines", lines, desc=name), **params, labels=labels, samples=samples,
+                                     check=lambda: _worker.check_cancel(self.cancel)) for lines in parts]
+        result = self._images[0]._derived(_calibration.joined(made), name, {"images": labels, **params})
+        return result.save(target, overwrite)
+
+    def _parts(self) -> list[slice]:
+        """Return the lines of these images, which must be of one size, in parts to read one after the other.
+
+        Each part is as many lines as the memory budget allows, counting those of all the images together.
+        """
+        shape = self._images[0]._shape()
+        for image in self._images:
+            Checker.shape(shape, image._shape(), image.label)
+        height, width = shape
+        needed = height * width * sum(image._bytes_per_pixel() + 1 for image in self._images  # 1: there may be a mask
+                                      if not image._is_loaded())
+        budget, lines = temp.budget_bytes(), height
+        if needed > budget:
+            lines = min(height, max(_calibration.block_lines(len(self), width), height * budget // needed))
+            logger.info("the images need about %s, over the memory budget of %s: %d of %d lines are read at a time",
+                        temp.size_text(needed), temp.size_text(budget), lines, height)
+        return [slice(start, start + lines) for start in range(0, height, lines)]
 
     # ----- detection and photometry -------------------------------------
 

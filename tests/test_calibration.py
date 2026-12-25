@@ -1,5 +1,7 @@
 """Calibration: zero, dark, flat, ccdproc, cosmic_clean and combine."""
 
+import threading
+import tracemalloc
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -10,8 +12,10 @@ from astropy.io import fits
 from astropy.nddata import CCDData, InverseVariance, StdDevUncertainty, VarianceUncertainty
 from astropy.wcs import WCS
 
-from myraflib import _calibration
-from myraflib.errors import HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError
+from myraflib import _calibration, _imcombine, _storage, temp
+from myraflib.errors import (
+    Cancelled, FileFormatError, HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError,
+)
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray
 
@@ -334,6 +338,122 @@ def test_the_images_used_keep_their_headers(tmp_path: Path) -> None:
     corrected = _image(9, ZEROCOR="yesterday")
     out = FitsArray([corrected]).zero_correction(_image(1), force=True, save_to=tmp_path)
     assert "memory" in out[0].pure_header()["ZEROCOR"] and corrected.pure_header()["ZEROCOR"] == "yesterday"
+
+
+def _large(folder: Path, count: int = 7, shape: tuple[int, int] = (61, 43)) -> list[Path]:
+    """Write int16 images with some very high values, plain and compressed, two of them with a mask."""
+    folder.mkdir()
+    rng, files = np.random.default_rng(8), []
+    for index in range(count):
+        data = rng.normal(900 + 60 * index, 25, shape)
+        data[rng.integers(0, shape[0], 9), rng.integers(0, shape[1], 9)] = 30000
+        hdus = fits.HDUList(fits.PrimaryHDU(data.astype(np.int16), fits.Header({"EXPTIME": 10.0 + index})))
+        if index in (1, 2):
+            mask = rng.random(shape) < 0.05
+            mask[4, 5] = True
+            hdus.append(fits.ImageHDU(mask.astype(np.uint8), name="MASK"))
+        if index == 3:
+            hdus = fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(hdus[0].data, hdus[0].header)])
+        files.append(folder / f"a{index}{('.fits', '.fits.gz', '.fits', '.fits.fz', '.fits.bz2')[index % 5]}")
+        hdus.writeto(files[-1])
+    return files
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("reject", _calibration.REJECTIONS)
+def test_combine_in_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reject: str, workers: int) -> None:
+    """As many lines are read at a time as the memory budget allows, and the result stays the same."""
+    images = FitsArray.from_paths(_large(tmp_path / "raw"), workers=workers)
+    options = {"reject": reject, "nkeep": 3, "lsigma": 1.5, "hsigma": 1.5, "blank": -5.0}
+    scales = _calibration.SCALINGS if workers == 1 else ["mode"]
+    whole = [images.combine(tmp_path / f"{scale}.fits", scale=scale, **options).ccd() for scale in scales]
+    assert images._parts() == [slice(0, 61)]
+    load, read = _storage.load, []
+    monkeypatch.setattr(temp, "budget_bytes", lambda: 9000)  # 10 lines of the 7 images, each with a mask
+    monkeypatch.setattr(_calibration, "WORK", 1000)  # 3 lines
+    monkeypatch.setattr(_storage, "load", lambda path, hdu, lines=None: read.append(lines) or load(path, hdu, lines))
+    parts = [slice(start, start + 9) for start in range(0, 61, 9)]
+    for scale, expected in zip(scales, whole, strict=True):
+        read.clear()
+        made = images.combine(tmp_path / "parts.fits", scale=scale, overwrite=True, **options).ccd()
+        assert [lines for lines in read if lines is not None] == [part for part in parts for _ in images]
+        # all the lines of an image are read only for its level, one image after the other, and of the result
+        assert read.count(None) == (8 if scale in _calibration.STATISTICS and workers == 1 else 1)
+        np.testing.assert_array_equal(made.data, expected.data)
+        np.testing.assert_array_equal(made.mask, expected.mask)
+        assert made.meta["EXPTIME"] == expected.meta["EXPTIME"]
+
+
+def test_combine_needs_little_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It needed about 30 times the size of the images, more than most computers have for some large ones."""
+    data = np.random.default_rng(3).normal(1000, 30, (400, 500)).astype(np.int16)
+    files = [tmp_path / f"a{index}.fits" for index in range(20)]
+    for file in files:
+        fits.writeto(file, data)
+    images, size = FitsArray.from_paths(files, workers=1), 20 * data.nbytes
+    monkeypatch.setattr(_calibration, "WORK", 2 ** 15)
+
+    def peak(name: str) -> int:
+        tracemalloc.start()
+        try:
+            images.combine(tmp_path / name, reject="avsigclip", scale="mode")
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    whole = peak("whole.fits")
+    monkeypatch.setattr(temp, "budget_bytes", lambda: size // 4)
+    parts = peak("parts.fits")
+    assert whole < 2 * size and parts < 0.7 * whole and len(images._parts()) == 7
+
+
+def test_combine_checks_the_sizes_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    images = FitsArray([_image(1), Fits.from_data_header(np.ones((9, 6)))])  # the lines both have would fit
+    monkeypatch.setattr(Fits, "_lines", lambda image, lines: pytest.fail("pixels were read"))
+    with pytest.raises(ShapeMismatchError, match=images[1].label):
+        images.combine(tmp_path / "out.fits")
+
+
+def test_combine_in_parts_finds_a_damaged_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = _large(tmp_path / "raw", 3)
+    monkeypatch.setattr(temp, "budget_bytes", lambda: 0)
+    monkeypatch.setattr(_calibration, "WORK", 1000)
+    for file, cut, message in ((files[2], 8000, "the file is incomplete"), (files[1], 9, "cannot be read as FITS")):
+        whole = file.read_bytes()
+        file.write_bytes(whole[:-cut])
+        with pytest.raises(FileFormatError, match=f"{file.name}: {message}"):
+            FitsArray.from_paths(files).combine(tmp_path / "out.fits")
+        file.write_bytes(whole)
+        assert not (tmp_path / "out.fits").exists()
+
+
+def test_combine_can_be_cancelled_during_the_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cancel, images = threading.Event(), FitsArray([_image(value) for value in (1, 2, 3)])
+    images.cancel = cancel
+    monkeypatch.setattr(_calibration, "WORK", 1)  # one line at a time
+    combine, calls = _imcombine.combine, []
+
+    def slow(*args: Any, **options: Any) -> Any:
+        calls.append(args)
+        cancel.set()
+        return combine(*args, **options)
+
+    monkeypatch.setattr(_imcombine, "combine", slow)
+    with pytest.raises(Cancelled):
+        images.combine(tmp_path / "out.fits")
+    assert len(calls) == 1 and not (tmp_path / "out.fits").exists()
+
+
+@pytest.mark.parametrize("method", _calibration.COMBINE_METHODS)
+@pytest.mark.parametrize("reject", _calibration.REJECTIONS)
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_a_pixel_without_values_gets_blank(reject: str, method: str) -> None:
+    images = _ccds(10, 20, 30, 40)
+    for image in images:
+        image.mask = np.zeros(image.shape, bool)
+        image.mask[0, 1] = True
+    out = _calibration.combine(images, method=method, reject=reject, blank=7.0)
+    assert out.data[0, 1] == 7 and np.argwhere(out.mask).tolist() == [[0, 1]] and out.data[0, 0] in (25, 50, 100)
 
 
 def test_combine_errors() -> None:

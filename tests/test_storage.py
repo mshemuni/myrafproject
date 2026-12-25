@@ -115,6 +115,33 @@ def test_every_reader_finds_the_image_behind_something_else(tmp_path: Path, firs
     assert fits.getheader(path, 2)["OBJECT"] == "M43" and "OBJECT" not in fits.getheader(path, 1)
 
 
+@pytest.mark.parametrize("suffix", [".fits", ".fits.gz", ".fits.bz2", ".fits.fz"])
+@pytest.mark.parametrize(("dtype", "cards"), [
+    ("u1", {}), ("i2", {}), ("u2", {}), ("i4", {}), ("u4", {}), ("f4", {}), ("f8", {}),
+    ("i2", {"BSCALE": 0.5, "BZERO": 100.0}), ("i2", {"BLANK": 7}), ("i4", {"BSCALE": 2.0, "BLANK": 7})])
+def test_some_lines_are_as_in_the_whole(tmp_path: Path, small_header: fits.Header, suffix: str, dtype: str,
+                                        cards: dict[str, float]) -> None:
+    data = np.arange(12 * 9).reshape(12, 9).astype(dtype)
+    kind = fits.CompImageHDU if suffix == ".fits.fz" else fits.ImageHDU
+    image, mask = kind(data, small_header), fits.ImageHDU((data % 5 == 0).astype(np.uint8), name="MASK")
+    path = tmp_path / f"a{suffix}"
+    fits.HDUList([fits.PrimaryHDU(), image, mask]).writeto(path)
+    if cards and suffix != ".fits.fz":  # how the pixels are stored: added afterwards, so that they stay as they are
+        with fits.open(path, do_not_scale_image_data=True) as hdul:
+            hdul[1].header.update(cards)
+            hdul.writeto(path, overwrite=True)
+    whole = _storage.load(path)
+    assert whole.data.dtype.kind == ("f" if cards and suffix != ".fits.fz" else np.dtype(dtype).kind)
+    header = [card for card in _storage.full_header(whole).items() if card[0]]  # astropy may leave an empty one
+    for lines in (slice(0, 1), slice(3, 7), slice(10, 40), slice(0, 12)):
+        for some in (_storage.load(path, None, lines), _storage.lines_of(whole, lines)):
+            np.testing.assert_array_equal(some.data, whole.data[lines])
+            np.testing.assert_array_equal(some.mask, whole.mask[lines])
+            assert some.data.dtype == whole.data.dtype and some.unit == whole.unit
+            assert some.wcs.wcs.crpix.tolist() == whole.wcs.wcs.crpix.tolist()
+            assert [card for card in _storage.full_header(some).items() if card[0]] == header
+
+
 def test_an_extension_that_is_no_image_is_refused(tmp_path: Path) -> None:
     """The extension that was asked for is never replaced by another one."""
     path = tmp_path / "table.fits"
