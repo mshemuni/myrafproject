@@ -400,9 +400,15 @@ class FitsArray:
             return payload
 
         targets = [output.target(index) if output is not None else None for index in range(len(self))]
-        return _worker.run(method, self._images, args, kwargs, extras, targets, workers, answer,
-                           progress=self.progress, on_cancel=output.cancelled if output is not None else None,
-                           desc=desc, cancel=self.cancel)
+        try:
+            return _worker.run(method, self._images, args, kwargs, extras, targets, workers, answer,
+                               progress=self.progress, on_cancel=output.cancelled if output is not None else None,
+                               desc=desc, cancel=self.cancel)
+        except BaseException:  # the workers were stopped, perhaps while they wrote
+            files = [*self.files(), *(target[0] for target in targets if target is not None)]
+            for folder in {path.parent for path in files if path is not None}:
+                _writing.remove_leftovers(folder, again=True)
+            raise
 
     def _in_process(self, method: str, reason: str) -> None:
         """Log at INFO that ``method`` runs in this process although workers are allowed, and why."""

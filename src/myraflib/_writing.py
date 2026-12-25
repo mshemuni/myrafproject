@@ -3,26 +3,44 @@
 A new file is written to a hidden folder beside its place and moved there when it is
 whole, which is one step on the same disk. After an error, on a full disk or after a
 crash, the old file is as it was.
+
+The hidden folder is removed at the end. One that is left by a program that was killed
+is removed by the next program that writes there: the name tells the computer and the
+process, so it is known whether the folder is still in use.
 """
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 import secrets
 import shutil
+import socket
 import stat
 import sys
 import time
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+
+import psutil
+
+logger = logging.getLogger(__name__)
+
+COMPUTER = f"{zlib.crc32(socket.gethostname().encode()):08x}"  # several may write to the same network drive
+HIDDEN = re.compile(r"\.myraf-([0-9a-f]{8})-(\d{1,9})-[0-9a-f]{8}")  # the computer, the process and a random number
+
+_looked_at: set[Path] = set()  # the folders where this process has looked for leftovers
 
 
 @contextmanager
 def hidden_folder(folder: Path) -> Iterator[Path]:
     """Make a hidden folder in ``folder``, for files that are not whole yet, and remove it at the end."""
     folder = folder.absolute()
-    hidden = folder / f".myraf-{os.getpid()}-{secrets.token_hex(4)}"
+    remove_leftovers(folder)
+    hidden = folder / f".myraf-{COMPUTER}-{os.getpid()}-{secrets.token_hex(4)}"
     try:
         # Nobody else may look into it. On Windows a file would keep that rule at its place, so there it has none.
         hidden.mkdir(mode=0o777 if sys.platform == "win32" else 0o700)
@@ -76,3 +94,24 @@ def keep_access(old: Path, new: Path) -> None:
             mode = mode & ~0o070 | (mode & 0o007) << 3
     if stat.S_IMODE(now.st_mode) != mode:
         new.chmod(mode)
+
+
+def remove_leftovers(folder: Path, again: bool = False) -> None:
+    """Remove the hidden folders in ``folder`` that processes of this computer made which do not run any more.
+
+    Each process looks once at every folder that it writes to, unless ``again``.
+    """
+    folder = folder.absolute()
+    if folder in _looked_at and not again:
+        return
+    _looked_at.add(folder)
+    try:
+        names = os.listdir(folder)
+    except OSError:  # one may be allowed to write to a folder and not to list it
+        return
+    for name in names:
+        made, left = HIDDEN.fullmatch(name), folder / name
+        if made is not None and made[1] == COMPUTER and not psutil.pid_exists(int(made[2])):
+            shutil.rmtree(left, ignore_errors=True)
+            if not left.exists():  # what another user left stays
+                logger.info("%s: removed what a program that was stopped had left", left)

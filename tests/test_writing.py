@@ -1,6 +1,8 @@
-"""Files get their place when they are whole: errors half-way, and files that came in the meantime."""
+"""Files get their place when they are whole: errors half-way, files that came meanwhile, and what is left behind."""
 
+import logging
 import os
+import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -11,9 +13,18 @@ import pytest
 from astropy.io import fits
 
 from myraflib import _writing
-from myraflib.errors import OverwriteError
+from myraflib.errors import FileFormatError, OverwriteError
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray
+
+# What a program does that is killed while it writes: nothing is tidied up.
+KILLED = """import os, sys
+from pathlib import Path
+from myraflib import _writing
+with _writing.replacing(Path(sys.argv[1])) as new:
+    new.write_bytes(b"half")
+    os._exit(9)
+"""
 
 
 @pytest.fixture
@@ -32,6 +43,15 @@ def full_disk() -> Iterator[None]:
         yield
     finally:
         resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+
+
+def _killed_while_writing(path: Path) -> Path:
+    """Return the hidden folder that a program killed while writing ``path`` has left."""
+    before = set(path.parent.iterdir())
+    assert subprocess.run([sys.executable, "-c", KILLED, str(path)]).returncode == 9
+    (left,) = set(path.parent.iterdir()) - before
+    assert left.name.startswith(".myraf-") and (left / path.name).read_bytes() == b"half"
+    return left
 
 
 # ----- errors half-way ----------------------------------------------------------------
@@ -111,3 +131,37 @@ def test_moving_waits_for_a_virus_scanner(tmp_path: Path, monkeypatch: pytest.Mo
         patch.setattr(sys, "platform", "win32")
         _writing.move(new, path)
     assert path.read_bytes() == b"new" and len(waited) == 1
+
+
+# ----- what is left behind ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("change", [lambda image: image.imarith(1, "+"), lambda image: image.hedit("OBJECT", "M42")],
+                         ids=["pixels", "header"])
+def test_what_a_killed_program_left_is_removed(tmp_path: Path, noise: Fits, caplog: pytest.LogCaptureFixture,
+                                               monkeypatch: pytest.MonkeyPatch, change: Callable[[Fits], Fits]) -> None:
+    path = tmp_path / "a.fits"
+    noise.save(path)
+    left = _killed_while_writing(path)
+    _, computer, process, number = left.name.split("-")
+    others = [tmp_path / name for name in (f".myraf-0badc0de-{process}-{number}",  # there it may still run
+                                           f".myraf-{computer}-{os.getpid()}-{number}", ".myraf-notes")]
+    for folder in others:
+        folder.mkdir()
+    monkeypatch.setattr(_writing, "_looked_at", set())  # as in a program that has not written here yet
+    with caplog.at_level(logging.INFO, logger="myraflib"):
+        change(Fits.from_path(path))
+    assert set(tmp_path.iterdir()) == {path, *others} and f"{left}: removed" in caplog.text
+
+
+def test_nothing_is_left_of_workers_that_were_stopped(tmp_path: Path) -> None:
+    paths = [tmp_path / f"{number}.fits" for number in range(4)]
+    for path in paths:
+        Fits.from_data_header(np.ones((6, 8), dtype=np.float32)).save(path)
+    paths[3].write_text("not FITS")  # an error in a worker: the others are stopped
+    out = tmp_path / "out"
+    out.mkdir()
+    left = [_killed_while_writing(paths[0]), _killed_while_writing(out / "0.fits")]
+    with pytest.raises(FileFormatError):
+        FitsArray.from_paths(paths, workers=2).bin(2, save_to=out)
+    assert not any(folder.exists() for folder in left)
