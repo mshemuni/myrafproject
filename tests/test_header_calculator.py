@@ -138,6 +138,21 @@ def test_only_show_with_every_option(form: Any, window: MainWindow, qtbot: Any, 
     assert not (tmp_path / "unused").exists() and len(window.files.groups()) == 1
 
 
+@pytest.mark.parametrize("text", ["", "mid", "MID", " Mid "])
+def test_mid_is_the_middle_of_the_exposure(form: Any, qtbot: Any, files: list[Path], text: str) -> None:
+    form.form.write.setChecked(False)
+    form.form.time.setEditText(text)
+    assert np.array_equal(_numbers(_run(form, qtbot)), _expected(files))
+
+
+def test_a_missing_keyword_is_named_without_pythons_quotes(form: Any, window: MainWindow, qtbot: Any,
+                                                           files: list[Path]) -> None:
+    form.form.write.setChecked(False)
+    form.form.time.setEditText("nope")
+    assert _run(form, qtbot) is None
+    assert _messages(window) == f"Header calculator failed: {files[0]}: the header has no 'NOPE' keyword"
+
+
 def test_timing_to_a_folder_with_irafs_keywords(form: Any, window: MainWindow, qtbot: Any, files: list[Path],
                                                 tmp_path: Path) -> None:
     before = [path.read_bytes() for path in files]

@@ -266,10 +266,11 @@ class HeaderCalculatorForm(BaseForm):
     def _timing(self) -> Operation:
         write = self.form.write.isChecked()
         iraf_keys = write and self.form.irafKeys.isChecked()
+        time = self.form.time.currentText().strip().upper()  # a keyword, or "mid" as the library writes it
         options: dict[str, Any] = {
             "target": self.form.target.currentText().strip() or None,
             "location": read_place(self.form.location.currentText().strip()),
-            "time": self.form.time.currentText().strip().upper() or "mid",
+            "time": "mid" if time in ("", "MID") else time,
             "exposure": Fixer.text_value(self.form.exposure.currentText().strip() or EXPOSURE),
             "west_longitude": self.form.westLongitude.isChecked(),
             "airmass": AIRMASS_TYPES[self.form.airmass.currentIndex()],
