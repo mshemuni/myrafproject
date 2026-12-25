@@ -169,6 +169,31 @@ def test_hselect_follows_the_tree(window: MainWindow, qtbot: Any) -> None:
     assert picker.ui.source.text() == "Keywords of b.fits" and not form.ui.runButton.isEnabled()
 
 
+@pytest.mark.parametrize("how", ["click", "arrow keys"])
+@pytest.mark.parametrize("tool", ["Hselect", "Header calculator", "Photometry", "Hedit"])
+def test_tools_open_at_a_row_of_statistics(window: MainWindow, qtbot: Any, files: list[Path], tool: str,
+                                           how: str) -> None:
+    """Such a row cannot be selected, but it is the tree's current one: it stands for its file."""
+    tree, file = window.files.tree, window.files.groups()[0].child(1)
+    file.setExpanded(True)
+    row = file.child(2)
+    if how == "click":
+        tree.scrollToItem(row)
+        qtbot.mouseClick(tree.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=tree.visualItemRect(row).center())
+    else:
+        tree.setCurrentItem(file)
+        for _ in range(3):
+            qtbot.keyClick(tree, QtCore.Qt.Key.Key_Down)
+    assert tree.currentItem() is row and window.files.current_file() == files[1]
+    before = window.ui.mdi.subWindowList()
+    if tool == "Hedit":
+        window.files.hedit_action.trigger()
+    else:
+        window.tools[tool].trigger()
+    assert len(window.ui.mdi.subWindowList()) == len(before) + 1
+    qtbot.waitUntil(lambda: not window.jobs.busy(), timeout=10000)
+
+
 def test_type_a_keyword(window: MainWindow, qtbot: Any) -> None:
     picker = _hselect(window).picker
     search = picker.ui.search

@@ -339,15 +339,13 @@ class FileTree(QtCore.QObject):
         return groups[0], self.paths(groups[0]), True
 
     def current_file(self) -> Path | None:
-        """Return the last clicked file (of a group: its first file), or ``None``."""
+        """Return the last clicked file (of a group its first, of a row of statistics theirs), or ``None``."""
         item = self.tree.currentItem()
-        if item is None:
-            return None
-        if item.data(0, KIND) == GROUP:
-            if not item.childCount():
-                return None
-            item = item.child(0)
-        return Path(cast(QtWidgets.QTreeWidgetItem, item).data(0, PATH))
+        if item is not None and item.data(0, KIND) == GROUP:
+            item = item.child(0)  # None in an empty group
+        elif item is not None and item.data(0, KIND) == STAT:
+            item = item.parent()
+        return Path(item.data(0, PATH)) if item is not None else None
 
     def edit_header(self) -> HeditWindow:
         """Open the Hedit window (or bring it to the front); it follows the tree's selection."""
