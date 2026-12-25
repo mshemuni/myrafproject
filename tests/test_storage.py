@@ -129,7 +129,8 @@ def test_some_lines_are_as_in_the_whole(tmp_path: Path, small_header: fits.Heade
     if cards and suffix != ".fits.fz":  # how the pixels are stored: added afterwards, so that they stay as they are
         with fits.open(path, do_not_scale_image_data=True) as hdul:
             hdul[1].header.update(cards)
-            hdul.writeto(path, overwrite=True)
+            path = tmp_path / f"b{suffix}"  # another file: Windows does not replace one that is open
+            hdul.writeto(path)
     whole = _storage.load(path)
     assert whole.data.dtype.kind == ("f" if cards and suffix != ".fits.fz" else np.dtype(dtype).kind)
     header = [card for card in _storage.full_header(whole).items() if card[0]]  # astropy may leave an empty one
