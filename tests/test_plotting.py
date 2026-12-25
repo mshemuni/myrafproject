@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-import matplotlib
 import numpy as np
 import pytest
 from PIL import Image
@@ -12,8 +11,6 @@ from PIL import Image
 from myraflib import _plotting as P
 from myraflib.errors import DisplayError
 from myraflib.fits import Fits
-
-matplotlib.use("Agg")
 
 
 def _draw_current() -> None:
