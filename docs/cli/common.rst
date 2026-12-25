@@ -27,7 +27,7 @@ Changing files, or writing copies
 .. important::
 
    A command that changes images changes **the files themselves**, without asking. To keep them, give ``--output-dir`` (``-o``),
-   a folder for the changed copies.
+   a folder for the changed copies. A file that is write-protected is never changed.
 
 .. code-block:: console
 

@@ -8,6 +8,7 @@ static.
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Iterable, Mapping, Sequence
 from numbers import Real
 from pathlib import Path
@@ -119,6 +120,13 @@ class Checker:
         taken = None if allowed else next((path for path in files if path.exists()), None)
         if taken is not None:
             raise OverwriteError(f"{taken} exists; pass overwrite=True to replace it")
+
+    @staticmethod
+    def writable(files: Iterable[Path]) -> None:
+        """Raise ``PermissionError`` if one of ``files`` is write-protected: the system would let it be replaced."""
+        for path in files:
+            if path.exists() and not os.access(path, os.W_OK):
+                raise PermissionError(f"{path}: the file is write-protected; write a copy (save_to=...)")
 
     @staticmethod
     def display(notebook: bool = False) -> None:

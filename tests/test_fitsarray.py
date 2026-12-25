@@ -3,6 +3,7 @@
 import bz2
 import inspect
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -458,6 +459,25 @@ def test_files_that_exist_are_seen_before_any_is_written(files: list[Path], tmp_
     with pytest.raises(ValueError, match=f"output file names repeat: {files[0].name}"):
         write(FitsArray.from_paths([files[0], files[1], files[0]]), tmp_path / "new")
     assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.parametrize("change", [
+    lambda images: images.bin(2), lambda images: images.imarith(2, "*"), lambda images: images.hedit("A", 1),
+    lambda images: images[1].bin(2), lambda images: images[1].hedit("A", 1)],
+    ids=["bin", "imarith", "hedit", "bin of one", "hedit of one"])
+def test_a_file_that_is_write_protected_is_not_changed(files: list[Path], tmp_path: Path, change: Any) -> None:
+    before = [path.read_bytes() for path in files]
+    files[1].chmod(0o444)
+    if os.access(files[1], os.W_OK):
+        pytest.skip("the administrator may write to every file")
+    try:
+        for workers in (1, 2):
+            with pytest.raises(PermissionError, match=files[1].name):
+                change(FitsArray.from_paths(files, workers=workers))
+        assert [path.read_bytes() for path in files] == before  # not even the one that comes first
+        assert len(FitsArray.from_paths(files).bin(2, save_to=tmp_path / "out")) == 3
+    finally:
+        files[1].chmod(0o644)
 
 
 def test_replace_files(files: list[Path], tmp_path: Path) -> None:
