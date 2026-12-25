@@ -1,5 +1,6 @@
 """Phase 7b: the tool panel, menus, Ctrl+K, status bar, MDI layouts and BaseForm (with a small form)."""
 
+import json
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -12,7 +13,7 @@ from astropy.io import fits
 pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 
-from myrafgui import app  # noqa: E402
+from myrafgui import app, settings  # noqa: E402
 from myrafgui.forms.base import BaseForm, Operation, field_value, set_field  # noqa: E402
 from myrafgui.hedit import HeditWindow  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
@@ -21,7 +22,7 @@ from myrafgui.palette import plain  # noqa: E402
 from myrafgui.statusbar import SegmentedBar  # noqa: E402
 from myrafgui.tools import GROUPS  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
-from myraflib.config import config  # noqa: E402
+from myraflib.config import DEFAULT_SETTINGS, SETTINGS_FILE, config  # noqa: E402
 from myraflib.errors import Cancelled  # noqa: E402
 from myraflib.fits import Fits  # noqa: E402
 from myraflib.fitsarray import FitsArray  # noqa: E402
@@ -530,14 +531,23 @@ def test_fields(qtbot: Any, window: MainWindow) -> None:
         set_field(QtWidgets.QLabel(window), 1)
 
 
-def test_a_setting_that_does_not_fit_is_ignored(window: MainWindow, monkeypatch: pytest.MonkeyPatch,
-                                                caplog: pytest.LogCaptureFixture) -> None:
-    original = config.get
-    monkeypatch.setattr(type(config), "get", lambda self, key: "many" if key.startswith("operations") else
-                        original(key))
-    with caplog.at_level("WARNING"):
-        form = window.open_once(AddForm, "Add")
-    assert form.number.value() == 0 and "not used" in caplog.text
+@pytest.mark.parametrize("odd", [{int: 10 ** 12, float: float("inf")}, {}], ids=["huge numbers", "text"])
+def test_every_tool_opens_whatever_the_settings_file_holds(window: MainWindow, monkeypatch: pytest.MonkeyPatch,
+                                                           caplog: pytest.LogCaptureFixture,
+                                                           odd: dict[type, float]) -> None:
+    """Numbers that no field can hold, and text in place of numbers and lists: slips made by hand."""
+    def spoilt(tree: dict[str, Any]) -> dict[str, Any]:
+        return {key: spoilt(value) if isinstance(value, dict) else odd.get(type(value), "ödd")
+                for key, value in tree.items()}
+
+    monkeypatch.setattr(type(config), "_astropy_sites", staticmethod(lambda: ["TUG"]))
+    config.set("workers", 1)
+    (config.folder / SETTINGS_FILE).write_text(json.dumps(spoilt(DEFAULT_SETTINGS)))
+    settings.restore_window(window)  # as when MYRaf starts
+    for tool in (tool for tools in GROUPS.values() for tool in tools):
+        tool.open(window)
+    assert len(window.ui.mdi.subWindowList()) == sum(map(len, GROUPS.values()))
+    assert "not used" in caplog.text
 
 
 def test_tool_icons_take_the_text_colour(window: MainWindow) -> None:

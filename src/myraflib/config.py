@@ -133,12 +133,19 @@ class Config:
 
     _instance: Config | None = None
     _lock = threading.Lock()
+    _told: set[str]  # the warnings given: the files are read on every call, and one of each is enough
 
     def __new__(cls) -> Config:
         with cls._lock:
             if cls._instance is None:
                 cls._instance = super().__new__(cls)
+                cls._instance._told = set()
             return cls._instance
+
+    def _tell(self, warning: str) -> None:
+        if warning not in self._told:
+            self._told.add(warning)
+            logger.warning("%s", warning)
 
     # ----- files ----------------------------------------------------------
 
@@ -154,7 +161,7 @@ class Config:
         try:
             return self._load(path)
         except (OSError, ValueError) as exc:
-            logger.warning("cannot read %s (%s): using the defaults", path, exc)
+            self._tell(f"cannot read {path} ({exc}): using the defaults")
             return copy.deepcopy(default)
 
     @staticmethod
@@ -193,7 +200,37 @@ class Config:
 
     def settings(self) -> dict[str, Any]:
         """Return every setting as a nested dictionary, as in the file, with the defaults for what is not stored."""
-        return Fixer.merge(DEFAULT_SETTINGS, self._read(SETTINGS_FILE, {}))
+        return Fixer.merge(DEFAULT_SETTINGS, self._fitting(self._read(SETTINGS_FILE, {}), DEFAULT_SETTINGS))
+
+    def _fitting(self, stored: dict[str, Any], defaults: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+        """Return what is ``stored`` without the values that their settings cannot have; the log names those.
+
+        They are slips made by hand. A key that MYRaf does not know is left alone.
+        """
+        fitting = {}
+        for name, value in stored.items():
+            key, default = f"{prefix}{name}", defaults.get(name)
+            try:
+                if not isinstance(default, dict):
+                    fitting[name] = value if default is None else self._converted(key, value, default)
+                elif isinstance(value, dict):
+                    fitting[name] = self._fitting(value, default, f"{key}.")
+                else:
+                    raise ConfigError(f"{key}: it is a group of settings, not one value")
+            except ConfigError as exc:
+                self._tell(f"setting not used: {exc}, in {self.folder / SETTINGS_FILE}")
+        return fitting
+
+    @staticmethod
+    def _converted(key: str, value: Any, default: Any) -> Any:
+        """Return ``value`` as the type that ``default`` has; raise ``ConfigError`` when the setting cannot have it."""
+        try:
+            converted = Fixer.like(value, default)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"{key}: {exc} (expected {type(default).__name__})") from exc
+        if key in SHARES and not math.isfinite(converted):
+            raise ConfigError(f"{key}: {value} is not a finite number")
+        return converted
 
     def keys(self) -> list[str]:
         """Return the names of all the settings, then the short names some have (``api_key``)."""
@@ -221,20 +258,16 @@ class Config:
         Text is therefore fine for any setting: ``config.set("temp.auto_clean", "false")``.
         """
         key = self._key(key)
-        default = Fixer.flatten(DEFAULT_SETTINGS)[key]
-        try:
-            converted = Fixer.like(value, default)
-        except (TypeError, ValueError) as exc:
-            raise ConfigError(f"{key}: {exc} (expected {type(default).__name__})") from exc
-        if key in SHARES and not math.isfinite(converted):
-            raise ConfigError(f"{key}: {value} is not a finite number")
-        stored = self.settings()
+        converted = self._converted(key, value, self.default(key))
+        stored = self._read(SETTINGS_FILE, {})
         node = stored
-        *parents, last = key.split(".")
-        for part in parents:
-            node = node.setdefault(part, {})
-        node[last] = converted
-        self._write(SETTINGS_FILE, stored)
+        *groups, name = key.split(".")
+        for group in groups:
+            if not isinstance(node.get(group), dict):  # not there, or a slip made by hand
+                node[group] = {}
+            node = node[group]
+        node[name] = converted
+        self._write(SETTINGS_FILE, Fixer.merge(DEFAULT_SETTINGS, stored))
         return converted
 
     def reset(self, key: str | None = None) -> None:

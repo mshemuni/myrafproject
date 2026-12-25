@@ -136,10 +136,11 @@ def test_values_the_fields_do_not_have_are_kept(window: MainWindow, caplog: pyte
     assert (ui.workers.value(), ui.speed.value(), ui.memory.value()) == (500, 5, 150)
     ui.confirm.click()
     assert {key: config.get(key) for key in odd} == odd and config.get("gui.confirm_in_place") is False
-    by_hand = dict(config.settings(), memory={"fraction": float("inf")})  # not a number of percents
+    by_hand = dict(config.settings(), memory={"fraction": 1e300}, workers=10 ** 12)  # more than the fields can hold
     (config.folder / SETTINGS_FILE).write_text(json.dumps(by_hand))
     _to_front(form)
-    assert ui.memory.value() == 150 and "memory.fraction not shown" in caplog.text and ui.memoryNote.text() == ""
+    assert (ui.workers.value(), ui.memory.value()) == (500, 150) and ui.memoryNote.text() == ""
+    assert "memory.fraction not shown: 1e+300" in caplog.text and "workers not shown: 1000000000000" in caplog.text
     ui.memory.setValue(40)  # it can be put right here
     assert config.get("memory.fraction") == 0.4 and "of the free memory" in ui.memoryNote.text()
 

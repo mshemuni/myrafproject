@@ -293,13 +293,16 @@ class Fixer:
         """Return ``value`` converted to the type of ``example`` (text from the CLI included).
 
         bool accepts true/false, yes/no, on/off, 1/0; int accepts whole floats;
-        list accepts JSON (``"[3, 5]"``) or comma-separated text (``"3, 5"``).
+        list accepts JSON (``"[3, 5]"``) or comma-separated text (``"3, 5"``), and its
+        items become like the first one of ``example``.
         Raises ``ValueError`` when the value does not fit.
         """
         import json
 
         kind = type(example)
-        if isinstance(value, kind) and not (kind is int and isinstance(value, bool)):
+        if value is None or isinstance(value, dict) or isinstance(value, (list, tuple)) and kind is not list:
+            raise ValueError(f"{'nothing' if value is None else f'a {type(value).__name__}'} is not one value")
+        if isinstance(value, kind) and kind is not list and not (kind is int and isinstance(value, bool)):
             return value
         text = str(value).strip()
         if kind is bool:
@@ -317,12 +320,12 @@ class Fixer:
             return float(text)
         if kind is list:
             if isinstance(value, (tuple, list)):
-                return list(value)
-            if text.startswith("["):
-                parsed = json.loads(text)
-                if isinstance(parsed, list):
-                    return parsed
-            return [Fixer._scalar(part.strip()) for part in text.split(",") if part.strip()]
+                items = list(value)
+            elif text.startswith("["):
+                items = json.loads(text)
+            else:
+                items = [Fixer._scalar(part.strip()) for part in text.split(",") if part.strip()]
+            return [Fixer.like(item, example[0]) for item in items] if example else items
         return text
 
     @staticmethod
