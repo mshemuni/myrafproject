@@ -3,6 +3,9 @@
 import bz2
 import gzip
 import itertools
+import os
+import stat
+import sys
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -513,6 +516,62 @@ def test_in_place_rewrites_the_file(tmp_path: Path, suffix: str) -> None:
     assert not list(tmp_path.glob(".myraf-*"))  # the temporary file is gone
     with fits.open(path) as hdul:
         assert (suffix == ".fits.fz") == isinstance(hdul[-1], fits.CompImageHDU)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a file has the rights of its folder there")
+@pytest.mark.parametrize("name", ["a.fits", "a.fits.gz", "a.fits.fz"])
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o666])
+def test_in_place_keeps_the_permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int,
+                                        name: str) -> None:
+    path, save, meanwhile = tmp_path / name, _storage.save, []
+    save(CCDData(np.ones((4, 4), dtype=np.float32), unit="adu"), path)
+    path.chmod(mode)
+
+    def saved(ccd: CCDData, file: Path, **options: Any) -> None:
+        save(ccd, file, **options)
+        meanwhile.append(stat.S_IMODE(file.stat().st_mode))
+
+    monkeypatch.setattr(_storage, "save", saved)
+    Fits.from_path(path).imarith(1, "+")
+    assert stat.S_IMODE(path.stat().st_mode) == mode and Fits.from_path(path).data()[0, 0] == 2
+    assert meanwhile == [0o600]  # nobody else could read the new file before it was in its place
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="files have no group there")
+def test_in_place_keeps_the_group(tmp_path: Path) -> None:
+    path = tmp_path / "a.fits"
+    fits.PrimaryHDU(np.ones((4, 4), dtype=np.float32)).writeto(path)
+    others = [group for group in os.getgroups() if group != path.stat().st_gid]
+    if not others:
+        pytest.skip("this user is in one group only")
+    os.chown(path, -1, others[0])
+    path.chmod(0o660)
+    Fits.from_path(path).imarith(1, "+")
+    assert (path.stat().st_gid, stat.S_IMODE(path.stat().st_mode)) == (others[0], 0o660)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="files have no group there")
+@pytest.mark.parametrize(("before", "after"), [(0o660, 0o600), (0o664, 0o644), (0o777, 0o777)])
+def test_another_group_does_not_get_the_rights_of_the_old_one(monkeypatch: pytest.MonkeyPatch, before: int,
+                                                              after: int) -> None:
+    """A user may give a file only to a group of their own; the system refuses the others."""
+    class File:
+        def __init__(self, group: int, mode: int) -> None:
+            self.st_uid, self.st_gid, self.st_mode = 1000, group, mode
+
+        def stat(self) -> "File":
+            return self
+
+        def chmod(self, mode: int) -> None:
+            self.st_mode = mode
+
+    def refuse(file: Any, user: int, group: int) -> None:
+        raise PermissionError("not your group")
+
+    monkeypatch.setattr(os, "chown", refuse)
+    new = File(1000, 0o600)
+    _storage._keep_access(File(20, before), new)  # type: ignore[arg-type]
+    assert (new.st_gid, new.st_mode) == (1000, after)
 
 
 def test_in_place_header_only_keeps_the_pixels_on_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

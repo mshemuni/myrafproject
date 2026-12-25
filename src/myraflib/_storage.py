@@ -19,6 +19,8 @@ import logging
 import math
 import os
 import re
+import stat
+import sys
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
@@ -263,11 +265,34 @@ def rewrite(ccd: CCDData, path: Path, hdu: int | str | None = None) -> None:
                               "write a copy (save_to=...)")
     temporary = path.with_name(f".myraf-{os.getpid()}-{path.name}")
     try:
+        temporary.touch(mode=0o600)  # for nobody else, until it has the rights of the old file
         save(ccd, temporary, overwrite=True)
+        _keep_access(path, temporary)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
     logger.debug("rewrote %s", path)
+
+
+def _keep_access(old: Path, new: Path) -> None:
+    """Give the file ``new`` the permissions of ``old``, and its owner and group where the system allows it.
+
+    When the group cannot be kept, the new one may do what everybody may: the rest was for the old group only.
+    """
+    if sys.platform == "win32":  # there a file has the rights of its folder; mypy knows sys.platform, not os.name
+        return
+    before, now = old.stat(), new.stat()
+    mode = stat.S_IMODE(before.st_mode)
+    if now.st_uid != before.st_uid:
+        with suppress(OSError):  # only the administrator may give a file to somebody else
+            os.chown(new, before.st_uid, -1)
+    if now.st_gid != before.st_gid:
+        try:
+            os.chown(new, -1, before.st_gid)
+        except OSError:
+            mode = mode & ~0o070 | (mode & 0o007) << 3
+    if stat.S_IMODE(now.st_mode) != mode:
+        new.chmod(mode)
 
 
 def stored_shape(path: Path, hdu: int | str | None = None) -> tuple[tuple[int, ...], int]:
