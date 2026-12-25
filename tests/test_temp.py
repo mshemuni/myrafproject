@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import socket
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -269,6 +270,14 @@ def test_clean_all_keeps_running_sessions(temp_folder: Path) -> None:
 def test_reused_process_id_is_a_leftover(temp_folder: Path) -> None:
     _leftover(temp_folder, _name(os.getpid(), "reused"))
     assert temp.analyze()["status"].tolist() == ["leftover"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems keep the time when a process started")
+@pytest.mark.parametrize("seconds", [-3600, 3600])
+def test_a_corrected_clock_makes_no_leftovers(monkeypatch: pytest.MonkeyPatch, seconds: int) -> None:
+    session, started = temp.session(), psutil.boot_time()
+    monkeypatch.setattr(psutil._pslinux, "boot_time", lambda: started + seconds)  # Linux takes it from the clock
+    assert temp.analyze()["status"].tolist() == ["running"] and temp.auto_clean() == 0 and session.path.is_dir()
 
 
 def test_sessions_of_another_computer_are_kept(temp_folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
