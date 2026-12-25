@@ -320,6 +320,19 @@ def test_invalid_settings() -> None:
         P.photometry(ccd, [1, 2], [1, 2], flags=[""])
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), np.float32("nan")])
+@pytest.mark.parametrize("name", ["apertures", "annulus", "dannulus", "cbox", "zmag", "itime", "epadu", "readnoise"])
+def test_every_number_must_be_finite(name: str, value: float) -> None:
+    """NaN is neither above nor below zero: it went through, and every magnitude or error was NaN."""
+    with pytest.raises(ValueError, match=f"{name}=.*(nan|inf).* must be a .*number"):
+        P.photometry(_ccd(_star_image()), 50, 40, **{name: value})  # type: ignore[arg-type]
+
+
+def test_a_wrong_number_in_the_header_names_its_keyword() -> None:
+    with pytest.raises(ValueError, match=r"itime \(EXPTIME\)=0.0 must be a number above zero"):
+        P.photometry(_ccd(_star_image(), EXPTIME=0), 50, 40, itime="EXPTIME")
+
+
 def test_photometry_on_sample(sample: Fits) -> None:
     table = sample.photometry([318.6, 688.4], [322.4, 360.3], calgorithm="centroid", itime=1.0)
     assert np.all(np.isfinite(table["mag"].value))

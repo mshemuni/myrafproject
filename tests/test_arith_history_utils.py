@@ -297,6 +297,11 @@ def test_checker() -> None:
     for bad in (0, -1.0, float("nan"), float("inf"), "2"):
         with pytest.raises(ValueError, match="above zero"):
             Checker.positive(bad)  # type: ignore[arg-type]
+    for good in (0, -1.5, np.float32(2)):
+        Checker.finite(good)
+    for bad in (float("nan"), float("inf"), "2", None, np.ma.masked):
+        with pytest.raises(ValueError, match="gain=.* must be a finite number"):
+            Checker.finite(bad, "gain")  # type: ignore[arg-type]
     Checker.choice("mode", "a", ["a", "b"])
     with pytest.raises(ValueError):
         Checker.choice("mode", "c", ["a", "b"])

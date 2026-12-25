@@ -7,7 +7,9 @@ static.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping, Sequence
+from numbers import Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -65,9 +67,15 @@ class Checker:
             raise ValueError(f"{name}={value!r} is not a number") from exc
 
     @staticmethod
+    def finite(value: float, name: str = "value") -> None:
+        """Raise ``ValueError`` unless ``value`` is a number, and not NaN or infinite."""
+        if not (isinstance(value, Real) and math.isfinite(value)):
+            raise ValueError(f"{name}={value!r} must be a finite number")
+
+    @staticmethod
     def positive(value: float, name: str = "value") -> None:
         """Raise ``ValueError`` unless ``value`` is a finite number above zero."""
-        if not (isinstance(value, (int, float)) and np.isfinite(value) and value > 0):
+        if not (isinstance(value, Real) and math.isfinite(value) and value > 0):
             raise ValueError(f"{name}={value!r} must be a number above zero")
 
     @staticmethod
@@ -364,8 +372,6 @@ class Fixer:
     @staticmethod
     def json_value(value: Any) -> Any:
         """Return one table cell as a JSON value: numpy numbers as Python ones, masked and NaN as ``None``."""
-        import math
-
         if value is np.ma.masked or np.ma.is_masked(value):
             return None
         if isinstance(value, np.generic):

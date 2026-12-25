@@ -386,15 +386,18 @@ def photometry(
     y_list = np.atleast_1d(np.asarray(ys, dtype=np.float64))
     Checker.shape(x_list.shape, y_list.shape, "ys")
     radii = [float(r) for r in Fixer.to_list(apertures)]
-    if any(r <= 0 for r in radii) or annulus <= 0 or dannulus <= 0 or cbox <= 0:
-        raise ValueError("apertures, annulus, dannulus and cbox must be positive")
+    for name, number in (*(("apertures", radius) for radius in radii),
+                         ("annulus", annulus), ("dannulus", dannulus), ("cbox", cbox)):
+        Checker.positive(number, name)
+    for name, number in (("zmag", zmag), ("readnoise", readnoise)):
+        Checker.finite(number, name)
     settings = Settings(radii, annulus, dannulus, zmag, itime, epadu, readnoise, calgorithm, cbox, salgorithm,
                         list(headers or []), fwhm_gauss)
     header = fits.Header(ccd.meta) if ccd.meta else fits.Header()
     exposure = header_number(header, itime, "itime")
     gain = header_number(header, epadu, "epadu")
-    if exposure <= 0 or gain <= 0:
-        raise ValueError("itime and epadu must be positive")
+    for name, given, number in (("itime", itime, exposure), ("epadu", epadu, gain)):
+        Checker.positive(number, f"{name} ({given})" if isinstance(given, str) else name)
     star_ids = list(ids) if ids is not None else list(range(1, len(x_list) + 1))
     star_flags = list(flags) if flags is not None else [""] * len(x_list)
     Checker.shape((len(x_list),), (len(star_ids),), "ids")
