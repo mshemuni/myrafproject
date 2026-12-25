@@ -26,6 +26,7 @@ import logging
 import os
 import shutil
 import socket
+import sys
 import tempfile
 import threading
 import weakref
@@ -127,6 +128,16 @@ def _read_manifest(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _start_time(process: int) -> float:
+    """Return when a process started, as a number that a correction of the computer's clock does not change.
+
+    Linux counts from the start of the computer. ``psutil`` adds the moment of that start,
+    which Linux calculates from the present clock, so it is taken off again.
+    """
+    computer = psutil.boot_time() if sys.platform == "linux" else 0.0
+    return float(psutil.Process(process).create_time() - computer)
+
+
 def _status(path: Path, manifest: dict[str, Any]) -> str:
     """Return ``running`` or ``leftover`` for a session folder of this computer, else ``other computer``.
 
@@ -138,7 +149,7 @@ def _status(path: Path, manifest: dict[str, Any]) -> str:
     if process is None:
         return "other computer"
     try:
-        started = psutil.Process(process).create_time()
+        started = _start_time(process)
     except psutil.NoSuchProcess:
         return "leftover"
     except psutil.AccessDenied:  # it runs, and is not ours
@@ -188,7 +199,7 @@ class Session:
         self._manifest: dict[str, Any] = {
             "myraf_version": __version__,
             "computer": socket.gethostname(),
-            "started_at": psutil.Process().create_time(),
+            "started_at": _start_time(os.getpid()),
             "created": datetime.now(UTC).isoformat(timespec="seconds"),
             "batches": [],
         }
