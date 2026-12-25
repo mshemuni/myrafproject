@@ -261,6 +261,8 @@ def test_combine_exposure_scaling_and_header() -> None:
     assert out.meta["DARKTIME"] == pytest.approx((2 / 1 + 3 / 2 + 5 / 4) / 3 * 7 / 3)
     unscaled = _calibration.combine(_ccds(10, 20, EXPTIME=[1.0, 3.0]))
     assert unscaled.meta["EXPTIME"] == 2.0 and "DARKTIME" not in unscaled.meta
+    numpys = _calibration.combine(_ccds(10, 20, EXPTIME=[np.int64(1), np.float32(3)], DARKTIME=[np.uint8(2), 3]))
+    assert numpys.meta["EXPTIME"] == 2.0 and numpys.meta["DARKTIME"] == 2.5
     assert "EXPTIME" not in _calibration.combine(_ccds(10, 20)).meta
     with pytest.raises(HeaderKeyError):
         _calibration.combine(_ccds(10, 20), scale="exposure")

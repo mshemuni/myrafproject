@@ -101,6 +101,30 @@ def test_wcs_bin(image_name: str, factor: int | tuple[int, int], request: pytest
     _assert_same_sky(image, copy(image).bin(factor), lambda x, y: ((x - (fx - 1) / 2) / fx, (y - (fy - 1) / 2) / fy))
 
 
+@pytest.mark.parametrize("kind", [np.int64, np.int16, np.uint8])
+def test_numbers_of_numpy_are_like_pythons(sample: Fits, kind: type[np.generic]) -> None:
+    """Numbers from arrays and tables are numpy's; uint8 holds no negative ones, and its sine has three digits."""
+    pairs: list[tuple[Callable[[Fits], Fits], Callable[[Fits], Fits]]] = [
+        (lambda image: image.bin(kind(2)), lambda image: image.bin(2)),
+        (lambda image: image.bin((kind(2), kind(4))), lambda image: image.bin((2, 4))),
+        (lambda image: image.bin(np.array([2, 4], kind)), lambda image: image.bin((2, 4))),
+        (lambda image: image.rotate(kind(30)), lambda image: image.rotate(30)),
+        (lambda image: image.rotate(kind(90)), lambda image: image.rotate(90))]
+    for numpys, pythons in pairs:
+        one, other = numpys(copy(sample)), pythons(copy(sample))
+        np.testing.assert_array_equal(one.data(), other.data())
+        assert one.history()[-1].partition(" # ")[0] == other.history()[-1].partition(" # ")[0]
+
+
+@pytest.mark.parametrize("factor", [2.0, np.float32(2), True, "2", None, (2, 2.5)])
+def test_bin_refuses_what_is_no_whole_number(small: Fits, factor: object) -> None:
+    with pytest.raises(TypeError, match="factor=.* must be a whole number"):
+        small.bin(factor)  # type: ignore[arg-type]
+    for factors in ((), (1, 2, 3)):
+        with pytest.raises(ValueError, match=f"factor has {len(factors)} items, expected 2"):
+            small.bin(factors)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize("image_name", ["sample", "sip_image"])
 @pytest.mark.parametrize(("dx", "dy"), [(3, -2), (2.25, -7.5)])
 def test_wcs_shift(image_name: str, dx: float, dy: float, request: pytest.FixtureRequest) -> None:
