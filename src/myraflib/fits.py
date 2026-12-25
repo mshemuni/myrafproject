@@ -32,7 +32,7 @@ from myraflib import (
     _timing,
 )
 from myraflib.errors import FileFormatError, HeaderKeyError, MYRafError, SolveError
-from myraflib.utils import POSITION_COLUMNS, Fixer
+from myraflib.utils import POSITION_COLUMNS, Checker, Fixer
 
 logger = logging.getLogger(__name__)
 
@@ -558,9 +558,15 @@ class Fits:
 
     def _bin(self, factor: int | tuple[int, int], method: str = "average") -> Fits:
         """Return the result of :meth:`bin` as a new image in memory; this image is unchanged."""
-        factor_x, factor_y = (factor, factor) if isinstance(factor, int) else factor
+        factors = Fixer.to_list(factor)
+        for number in factors:
+            Checker.whole(number, "factor")
+        if len(factors) != 1:
+            Checker.length("factor", factors, 2)
+        factor_x, factor_y = int(factors[0]), int(factors[-1])
         result = _geometry.bin_image(self._loaded(), factor_x, factor_y, method)
-        return self._derived(result, "bin", {"factor": factor, "method": method})
+        return self._derived(result, "bin", {"factor": factor_x if len(factors) == 1 else (factor_x, factor_y),
+                                             "method": method})
 
     def shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: str = "linear", boundary: str = "nearest",
               constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> Fits:

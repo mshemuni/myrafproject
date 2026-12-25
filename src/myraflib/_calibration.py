@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from numbers import Real
 from pathlib import Path
 from typing import Any
 
@@ -230,10 +231,10 @@ def _output_header(ccds: Sequence[CCDData], scales: np.ndarray) -> fits.Header:
     header = _header.copied(first.meta)
     header["NCOMBINE"] = len(ccds)
     exposures = [ccd.meta.get("EXPTIME") if ccd.meta else None for ccd in ccds]
-    if all(isinstance(value, (int, float)) for value in exposures):
+    if all(isinstance(value, Real) for value in exposures):
         header["EXPTIME"] = float(_imcombine.mean_exposure([float(v) for v in exposures if v is not None], scales))
         darks = [ccd.meta.get("DARKTIME", value) for ccd, value in zip(ccds, exposures)]
-        if any("DARKTIME" in ccd.meta for ccd in ccds) and all(isinstance(v, (int, float)) for v in darks):
+        if any("DARKTIME" in ccd.meta for ccd in ccds) and all(isinstance(value, Real) for value in darks):
             header["DARKTIME"] = float(_imcombine.mean_exposure(darks, scales))
     return header
 

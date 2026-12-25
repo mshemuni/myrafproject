@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Iterable, Mapping, Sequence
-from numbers import Real
+from numbers import Integral, Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -78,6 +78,12 @@ class Checker:
         """Raise ``ValueError`` unless ``value`` is a finite number above zero."""
         if not (isinstance(value, Real) and math.isfinite(value) and value > 0):
             raise ValueError(f"{name}={value!r} must be a number above zero")
+
+    @staticmethod
+    def whole(value: object, name: str = "value") -> None:
+        """Raise ``TypeError`` unless ``value`` is a whole number: an int, or one of numpy's."""
+        if isinstance(value, bool) or not isinstance(value, Integral):
+            raise TypeError(f"{name}={value!r} must be a whole number")
 
     @staticmethod
     def length(name: str, items: Sequence[Any], expected: int) -> None:

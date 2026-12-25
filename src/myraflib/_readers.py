@@ -19,6 +19,7 @@ import struct
 import warnings
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from numbers import Real
 from pathlib import Path
 from typing import Any, BinaryIO, NamedTuple
 
@@ -174,7 +175,7 @@ def parse_start(start_time: Any) -> Time | None:
     """Return ``start_time`` (a ``Time``, an ISO/FITS string or a JD number) as a ``Time``; ``None`` stays."""
     if start_time is None or isinstance(start_time, Time):
         return start_time
-    if isinstance(start_time, (int, float)) and not isinstance(start_time, bool):
+    if isinstance(start_time, Real) and not isinstance(start_time, bool):
         return Time(float(start_time), format="jd", scale="utc")
     try:
         return Time(str(start_time), scale="utc")

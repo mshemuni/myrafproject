@@ -87,6 +87,8 @@ def test_from_video_start_time(video: Path) -> None:
         frames = FitsArray.from_video(video, start_time=start)
         assert frames[0].pure_header()["DATE-OBS"] == "2020-01-01T00:00:00.000"
         assert frames[1].pure_header()["DATE-OBS"] == "2020-01-01T00:00:00.100"
+    noon = FitsArray.from_video(video, start_time=np.int64(2458850))[0]  # a JD from an array
+    assert noon.pure_header()["DATE-OBS"] == "2020-01-01T12:00:00.000"
     with pytest.raises(ValueError, match="is not a time"):
         FitsArray.from_video(video, start_time="yesterday")
 
