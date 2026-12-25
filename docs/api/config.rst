@@ -22,7 +22,7 @@ Settings
      - The share of the free memory that a batch may fill. Beyond it, images go to :doc:`temporary files <temp>`.
    * - ``temp.folder``
      - empty
-     - The folder for temporary files; empty is the system's own.
+     - The folder for temporary files; empty is the system's own. Several computers may use the same one.
    * - ``temp.auto_clean``
      - ``True``
      - Whether to delete what a crash left there.

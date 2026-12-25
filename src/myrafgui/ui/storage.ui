@@ -98,7 +98,7 @@
         <string>Delete all</string>
        </property>
        <property name="toolTip">
-        <string>Delete every leftover; sessions of a running MYRaf are kept</string>
+        <string>Delete every leftover; sessions of a running MYRaf and of other computers are kept</string>
        </property>
       </widget>
      </item>

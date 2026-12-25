@@ -6,14 +6,16 @@ memory budget: a share of the memory that is free at the start, the setting
 file as soon as it is calculated, and read again when needed.
 
 - Every Python process that needs them has a folder of its own, its session, named
-  ``myraf-<process>-<random>``. It is in the folder that the setting ``temp.folder`` names,
-  else in the system's folder for temporary files.
+  ``myraf-<computer>-<process>-<random>``. It is in the folder that the setting
+  ``temp.folder`` names, else in the system's folder for temporary files.
 - A file is deleted when its image is no longer used, and the folder when Python ends.
 - After a crash the folder is left over. The next process that needs temporary files
   deletes such leftovers, and so do the command line and the window when they start. With
   the setting ``temp.auto_clean`` off they are kept: :func:`analyze` lists them,
   :func:`batches` says what one holds, ``FitsArray.restore`` opens its finished images, and
   :func:`clean` deletes them.
+- Several computers may use the same folder, for example on a network drive. Nothing tells
+  whether a session of another one is still in use there, so only its own computer deletes it.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import tempfile
 import threading
 import weakref
@@ -34,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 import psutil
 from astropy.table import QTable
 
+from myraflib import _writing
 from myraflib._version import __version__
 
 if TYPE_CHECKING:
@@ -41,7 +45,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-PREFIX = "myraf-"
 MANIFEST = "manifest.json"
 
 _lock = threading.Lock()
@@ -95,13 +98,13 @@ def size_text(count: float) -> str:
 def working_folder(purpose: str) -> tempfile.TemporaryDirectory[str]:
     """Return a new temporary folder for one step of this process (``purpose``, e.g. ``"solve"``); use it in ``with``.
 
-    It is next to the session folders and has no manifest. Its name holds the process
-    number (``myraf-<pid>-<purpose>-<random>``), so other MYRaf processes keep it while this
-    one runs, and clean it as a leftover if this one was killed.
+    It is next to the session folders and has no manifest. Its name too tells the computer and
+    the process (``myraf-<computer>-<process>-<purpose>-<random>``), so other MYRaf processes
+    keep it while this one runs, and clean it as a leftover if this one was killed.
     """
     base = folder()
     base.mkdir(parents=True, exist_ok=True)
-    return tempfile.TemporaryDirectory(prefix=f"{PREFIX}{os.getpid()}-{purpose}-", dir=base)
+    return tempfile.TemporaryDirectory(prefix=f"{_writing.folder_prefix()}{purpose}-", dir=base)
 
 
 def _folder_size(path: Path) -> int:
@@ -124,37 +127,39 @@ def _read_manifest(path: Path) -> dict[str, Any]:
         return {}
 
 
-def _alive(manifest: dict[str, Any], name: str) -> bool:
-    """Return True if the process that made a session folder is still running (the same process, not a reused pid).
+def _status(path: Path, manifest: dict[str, Any]) -> str:
+    """Return ``running`` or ``leftover`` for a session folder of this computer, else ``other computer``.
 
-    Without a manifest (a working folder) only the pid in the name is known, so
-    a reused pid counts as running: the folder is kept until that process ends.
+    The number of a process that has ended is given to a new one some day, which
+    started at another time. Without a manifest (a working folder) that is not
+    known: the folder is kept until the new process ends.
     """
+    process = _writing.maker(path.name)
+    if process is None:
+        return "other computer"
     try:
-        pid = int(manifest.get("pid") or name.split("-")[1])
-    except (IndexError, ValueError):
-        return False
-    try:
-        process = psutil.Process(pid)
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
-        return False
-    started = manifest.get("started_at")
-    return started is None or abs(process.create_time() - float(started)) < 1.0
+        started = psutil.Process(process).create_time()
+    except psutil.NoSuchProcess:
+        return "leftover"
+    except psutil.AccessDenied:  # it runs, and is not ours
+        return "running"
+    return "running" if abs(started - float(manifest.get("started_at", started))) < 1.0 else "leftover"
 
 
 def _session_path(which: str) -> Path:
-    """Return the folder of session ``which``; refuse anything that is not a plain session name."""
+    """Return the folder of session ``which``; refuse anything that is not the name of one."""
     path = folder() / which
-    if Path(which).name != which or not which.startswith(PREFIX) or not path.is_dir():
+    if not _writing.FOLDER.fullmatch(which) or not path.is_dir():
         raise FileNotFoundError(f"no MYRaf temporary session {which!r} in {folder()}")
     return path
 
 
 def _sessions() -> list[Path]:
+    """Return the session folders, also those of other computers. A folder with any other name is not MYRaf's."""
     base = folder()
     if not base.is_dir():
         return []
-    return sorted(path for path in base.iterdir() if path.is_dir() and path.name.startswith(PREFIX))
+    return sorted(path for path in base.iterdir() if _writing.FOLDER.fullmatch(path.name) and path.is_dir())
 
 
 def _remove(path: Path) -> int:
@@ -177,12 +182,12 @@ class Session:
     def __init__(self) -> None:
         base = folder()
         base.mkdir(parents=True, exist_ok=True)
-        self.path = Path(tempfile.mkdtemp(prefix=f"{PREFIX}{os.getpid()}-", dir=base))
+        self.path = Path(tempfile.mkdtemp(prefix=_writing.folder_prefix(), dir=base))
         self._lock = threading.Lock()
         self._keep = False
         self._manifest: dict[str, Any] = {
             "myraf_version": __version__,
-            "pid": os.getpid(),
+            "computer": socket.gethostname(),
             "started_at": psutil.Process().create_time(),
             "created": datetime.now(UTC).isoformat(timespec="seconds"),
             "batches": [],
@@ -276,7 +281,7 @@ def session() -> Session:
 
 
 def _leftovers() -> list[Path]:
-    return [path for path in _sessions() if not _alive(_read_manifest(path), path.name)]
+    return [path for path in _sessions() if _status(path, _read_manifest(path)) == "leftover"]
 
 
 def _check_leftovers_once() -> None:
@@ -307,10 +312,11 @@ def auto_clean() -> int:
 def analyze() -> QTable:
     """Return the session folders on the disk as a table, one row for each.
 
-    The columns are ``session`` (its name), ``date``, ``size`` (bytes), ``batches``, ``frames``, ``finished``
-    and ``status``. ``finished`` counts the images that can still be opened: written, and not
-    deleted since. ``status`` is ``running`` while the session's process is, this one for
-    example, and else ``leftover``.
+    The columns are ``session`` (its name), ``computer`` (that made it), ``date``, ``size`` (bytes),
+    ``batches``, ``frames``, ``finished`` and ``status``. ``finished`` counts the images that can still be
+    opened: written, and not deleted since. ``status`` is ``running`` while the session's process is,
+    this one for example, and else ``leftover``. It is ``other computer`` for the session of
+    another one, which may be running there.
     """
     rows = []
     for path in _sessions():
@@ -319,16 +325,17 @@ def analyze() -> QTable:
         frames = [frame for batch in batches for frame in batch.get("frames", [])]
         rows.append({
             "session": path.name,
+            "computer": manifest.get("computer", ""),
             "date": manifest.get("created", ""),
             "size": _folder_size(path),
             "batches": len(batches),
             "frames": len(frames),
             "finished": sum(len(_finished_files(path, batch)) for batch in batches),
-            "status": "running" if _alive(manifest, path.name) else "leftover",
+            "status": _status(path, manifest),
         })
-    names = ("session", "date", "size", "batches", "frames", "finished", "status")
+    names = ("session", "computer", "date", "size", "batches", "frames", "finished", "status")
     if not rows:
-        return QTable(names=names, dtype=(str, str, int, int, int, int, str))
+        return QTable(names=names, dtype=(str, str, str, int, int, int, int, str))
     return QTable(rows=rows, names=names)
 
 
@@ -352,14 +359,18 @@ def clean(which: str) -> int:
     """Delete a leftover session, or all of them; return the bytes freed.
 
     ``which`` is a name from :func:`analyze`, or ``"all"``. The session of a process that is
-    running is never deleted.
+    running is never deleted, nor that of another computer, where it may be running.
     """
     if which == "all":
         targets = _leftovers()
     else:
         path = _session_path(which)
-        if _alive(_read_manifest(path), path.name):
+        status = _status(path, _read_manifest(path))
+        if status == "running":
             raise ValueError(f"session {which!r} belongs to a running MYRaf; it cannot be deleted")
+        if status == "other computer":
+            raise ValueError(f"session {which!r} is from another computer and may be in use there; "
+                             f"delete it there, or the folder {path} yourself")
         targets = [path]
     freed = sum(_remove(path) for path in targets)
     kept = [path.name for path in targets if path.exists()]

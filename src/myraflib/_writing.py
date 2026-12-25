@@ -29,10 +29,23 @@ import psutil
 
 logger = logging.getLogger(__name__)
 
-COMPUTER = f"{zlib.crc32(socket.gethostname().encode()):08x}"  # several may write to the same network drive
-HIDDEN = re.compile(r"\.myraf-([0-9a-f]{8})-(\d{1,9})-[0-9a-f]{8}")  # the computer, the process and a random number
+# Several computers may write to the same network drive. Windows and a Linux inside it have one name, but each has
+# processes of its own.
+COMPUTER = f"{zlib.crc32(f'{sys.platform} {socket.gethostname()}'.encode()):08x}"
+FOLDER = re.compile(r"myraf-([0-9a-f]{8})-([0-9]{1,9})-[a-z0-9_-]+")  # the computer, the process and a random end
 
 _looked_at: set[Path] = set()  # the folders where this process has looked for leftovers
+
+
+def folder_prefix() -> str:
+    """Return how the names of the folders begin that this process makes: they tell the computer and the process."""
+    return f"myraf-{COMPUTER}-{os.getpid()}-"
+
+
+def maker(name: str) -> int | None:
+    """Return the process of this computer that made the folder ``name``, or ``None`` if none of them did."""
+    made = FOLDER.fullmatch(name)
+    return int(made[2]) if made is not None and made[1] == COMPUTER else None
 
 
 @contextmanager
@@ -40,7 +53,7 @@ def hidden_folder(folder: Path) -> Iterator[Path]:
     """Make a hidden folder in ``folder``, for files that are not whole yet, and remove it at the end."""
     folder = folder.absolute()
     remove_leftovers(folder)
-    hidden = folder / f".myraf-{COMPUTER}-{os.getpid()}-{secrets.token_hex(4)}"
+    hidden = folder / f".{folder_prefix()}{secrets.token_hex(4)}"
     try:
         # Nobody else may look into it. On Windows a file would keep that rule at its place, so there it has none.
         hidden.mkdir(mode=0o777 if sys.platform == "win32" else 0o700)
@@ -110,8 +123,8 @@ def remove_leftovers(folder: Path, again: bool = False) -> None:
     except OSError:  # one may be allowed to write to a folder and not to list it
         return
     for name in names:
-        made, left = HIDDEN.fullmatch(name), folder / name
-        if made is not None and made[1] == COMPUTER and not psutil.pid_exists(int(made[2])):
+        process, left = maker(name[1:]) if name.startswith(".") else None, folder / name
+        if process is not None and not psutil.pid_exists(process):
             shutil.rmtree(left, ignore_errors=True)
             if not left.exists():  # what another user left stays
                 logger.info("%s: removed what a program that was stopped had left", left)

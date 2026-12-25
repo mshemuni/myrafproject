@@ -2,6 +2,7 @@
 
 import json
 import re
+import socket
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -802,11 +803,12 @@ def test_analyze(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: 
     spilled = FitsArray.from_paths([star_file]) + 0  # an operator, over budget: spilled to a session folder
     session = temp.session()
     session.keep_on_exit()
-    monkeypatch.setattr(temp, "_alive", lambda manifest, name: False)  # as if this process had died
+    monkeypatch.setattr(temp, "_status", lambda path, manifest: "leftover")  # as if this process had died
 
     code, out, _ = run(capsys, "analyze", "-f", "json")
     found = rows(out)
     assert code == 0 and found[0]["session"] == session.name and found[0]["finished"] == 1
+    assert found[0]["computer"] == socket.gethostname()
     code, out, _ = run(capsys, "analyze", "--batches", session.name, "-f", "json")
     assert code == 0 and rows(out)[0]["batch"] == 1 and rows(out)[0]["finished"] == 1
     code, _, err = run(capsys, "analyze", "--restore", session.name)
