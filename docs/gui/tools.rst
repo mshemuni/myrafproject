@@ -59,7 +59,8 @@ to press.
 - *Theme* changes the colours.
 - *Ask before a form changes the files themselves* is worth keeping on.
 - *Workers* is how many files are worked on at the same time. *Memory* is how much of the free memory a result may use
-  before it goes to temporary files, and *Folder* is where these are.
+  before it goes to temporary files, and *Folder* is where these are. :ref:`Combine <tool-combine>` reads as much of its files
+  at a time as *Memory* allows.
 - *astrometry.net key* and *Simbad server* are for :ref:`tool-astrometry` and :ref:`tool-wcs`.
 
 The library and the command line use the same settings (:doc:`/api/config`, :doc:`/cli/config`).

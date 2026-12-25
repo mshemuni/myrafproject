@@ -132,10 +132,8 @@ def is_short(images: list[npt.ArrayLike]) -> bool:
     return all(np.asarray(image).dtype == np.int16 for image in images)
 
 
-def statistic(data: npt.ArrayLike, kind: str, mask: npt.ArrayLike | None = None,
-              integer: bool = False) -> np.float32:
-    """Return IRAF's ``mode``, ``median`` or ``mean`` of an image, from :func:`sample` (``integer``: int16 code)."""
-    values = sample(data, mask)
+def statistic(values: Array, kind: str, integer: bool = False) -> np.float32:
+    """Return IRAF's ``mode``, ``median`` or ``mean`` of an image from its :func:`sample` (``integer``: int16 code)."""
     if kind == "mode":
         return mode(values, integer=integer)
     if kind == "median":

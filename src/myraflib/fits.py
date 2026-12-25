@@ -28,7 +28,8 @@ from astropy.time import Time
 from photutils.background import Background2D
 
 from myraflib import (
-    _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _plotting, _storage, _timing,
+    _arith, _astrometry, _calibration, _detection, _geometry, _header, _imcombine, _photometry, _plotting, _storage,
+    _timing,
 )
 from myraflib.errors import FileFormatError, HeaderKeyError, MYRafError, SolveError
 from myraflib.utils import POSITION_COLUMNS, Fixer
@@ -161,6 +162,17 @@ class Fits:
             assert self._path is not None
             self._ccd = _storage.load(self._path, self._hdu)
         return self._ccd
+
+    def _lines(self, lines: slice) -> CCDData:
+        """Return some lines of the image, without its uncertainty; of an image not in memory only these are read."""
+        if self._ccd is None and self._path is not None:
+            return _storage.load(self._path, self._hdu, lines)
+        return _storage.lines_of(self._loaded(), lines)
+
+    def _sample(self) -> npt.NDArray[np.float32]:
+        """Return the pixels that IRAF measures the level of the image from."""
+        ccd = self._loaded()
+        return _imcombine.sample(ccd.data, ccd.mask)
 
     def _is_loaded(self) -> bool:
         """Return True if the pixels are in memory (always, for an image with no file)."""
