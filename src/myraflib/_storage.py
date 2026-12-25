@@ -156,13 +156,32 @@ def hdu_index(hdul: fits.HDUList, hdu: int | str) -> int:
 
 
 def _image_hdu_index(hdul: fits.HDUList, hdu: int | str | None) -> int:
-    """Return the index of the HDU to read: the one asked for, or the first with image data."""
+    """Return the index of the HDU to read: the one asked for, or the first with an image of two or more axes.
+
+    When none has two, the first with one axis (a spectrum) is taken.
+    """
     if hdu is not None:
         return hdu_index(hdul, hdu)
+    line = None
     for index, item in enumerate(hdus(hdul)):
         if _is_image(item) and item.name not in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
-            return index
-    raise FileFormatError(f"{hdul.filename()}: the file has no image data")
+            if item.header["NAXIS"] > 1:
+                return index
+            line = index if line is None else line
+    if line is None:
+        raise FileFormatError(f"{hdul.filename()}: the file has no image data")
+    return line
+
+
+def _image_hdu(hdul: fits.HDUList, hdu: int | str | None) -> Any:
+    """Return the HDU to read (see :func:`_image_hdu_index`); refuse one that is not an image with two axes."""
+    item = hdul[_image_hdu_index(hdul, hdu)]
+    if not _is_image(item):  # only one that was asked for
+        raise FileFormatError(f"{hdul.filename()}: HDU {hdu!r} has no image data")
+    if (naxis := item.header["NAXIS"]) != 2:
+        hint = "; read a cube with FitsArray.from_cube" if naxis == 3 else ""
+        raise FileFormatError(f"{hdul.filename()}: an image needs 2-D data, got {naxis}-D{hint}")
+    return item
 
 
 def _is_image(item: Any) -> bool:
@@ -179,11 +198,7 @@ def _has_pixels(header: fits.Header) -> bool:
 def read_header(path: Path, hdu: int | str | None = None) -> fits.Header:
     """Return the header ``full_header(load(path, hdu))`` gives, reading the header only, not the pixels."""
     with opened(path, lazy_load_hdus=True) as hdul:
-        index = _image_hdu_index(hdul, hdu)
-        header = hdul[index].header.copy()
-        if header.get("NAXIS") != 2:
-            hint = "; read a cube with FitsArray.from_cube" if header.get("NAXIS") == 3 else ""
-            raise FileFormatError(f"{path}: an image needs 2-D data, got {header.get('NAXIS')}-D{hint}")
+        header = _image_hdu(hdul, hdu).header.copy()
         wcs = _wcs_from_header(header, hdul if _lookup_keywords(header) else None)
     for keyword in _STORAGE_KEYWORDS:
         header.remove(keyword, ignore_missing=True)
@@ -296,23 +311,13 @@ def _keep_access(old: Path, new: Path) -> None:
 
 
 def stored_shape(path: Path, hdu: int | str | None = None) -> tuple[tuple[int, ...], int]:
-    """Return ``(shape, bytes per pixel)`` of the image in ``path`` (rows first), read from its header only.
+    """Return ``(shape, bytes per pixel)`` of the image :func:`load` reads from ``path`` (rows first).
 
-    The image is the one :func:`load` would read: ``hdu``, else the first
-    extension with an image. Pixel data is not read.
+    Only headers are read, no pixels.
     """
     with opened(path, lazy_load_hdus=True) as hdul:
-        for item in hdus(hdul) if hdu is None else [hdul[hdu_index(hdul, hdu)]]:
-            header = item.header
-            naxis = int(header.get("ZNAXIS", header.get("NAXIS", 0)))
-            if naxis < 2 or item.name in (MASK_EXTENSION, UNCERTAINTY_EXTENSION):
-                continue
-            prefix = "ZNAXIS" if "ZNAXIS" in header else "NAXIS"
-            shape = tuple(int(header.get(f"{prefix}{axis}", 0)) for axis in range(naxis, 0, -1))
-            if all(shape):
-                bitpix = abs(int(header.get("ZBITPIX", header.get("BITPIX", -32))))
-                return shape, bitpix // 8
-    raise FileFormatError(f"{path}: the file has no image data")
+        header = _image_hdu(hdul, hdu).header
+        return (int(header["NAXIS2"]), int(header["NAXIS1"])), abs(int(header["BITPIX"])) // 8
 
 
 def stored_size(path: Path, hdu: int | str | None = None) -> tuple[int, int]:
@@ -405,14 +410,10 @@ def read_pixels(path: Path, hdu: Any) -> npt.NDArray[Any]:
 def load(path: Path, hdu: int | str | None = None) -> CCDData:
     """Read an image from ``path`` (plain, ``.gz``, ``.bz2`` or fpack ``.fz``)."""
     with opened(path, whole=True, memmap=False) as hdul:
-        index = _image_hdu_index(hdul, hdu)
-        image = hdul[index]
+        image = _image_hdu(hdul, hdu)
         # Keep the file's pixel type, in the machine's byte order (FITS stores big-endian).
         data = read_pixels(path, image)
         data = data.astype(data.dtype.newbyteorder("="), copy=False)
-        if data.ndim != 2:
-            hint = "; read a cube with FitsArray.from_cube" if data.ndim == 3 else ""
-            raise FileFormatError(f"{path}: an image needs 2-D data, got {data.ndim}-D{hint}")
         header = image.header.copy()
         wcs = _wcs_from_header(header, hdul if _lookup_keywords(header) else None)
         mask = None
@@ -425,7 +426,7 @@ def load(path: Path, hdu: int | str | None = None) -> CCDData:
         for keyword in _STORAGE_KEYWORDS:
             header.remove(keyword, ignore_missing=True)
         unit = _unit_from_header(header)
-        logger.debug("loaded %s (HDU %d, dtype %s, unit %s)", path, index, data.dtype, unit)
+        logger.debug("loaded %s (HDU %d, dtype %s, unit %s)", path, hdul.index(image), data.dtype, unit)
         return CCDData(data, unit=unit, meta=header, wcs=wcs, mask=mask, uncertainty=uncertainty)
 
 

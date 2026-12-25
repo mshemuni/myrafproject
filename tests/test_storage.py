@@ -98,6 +98,38 @@ def test_load_multi_extension_first_image_or_chosen(tmp_path: Path) -> None:
         _storage.load(path, hdu="C")
 
 
+@pytest.mark.parametrize("first", [
+    fits.BinTableHDU.from_columns([fits.Column("time", "D", array=np.arange(4.0))], name="LOG"),
+    fits.ImageHDU(np.arange(7.0), name="SPECTRUM"),
+], ids=["table", "1-D image"])
+def test_every_reader_finds_the_image_behind_something_else(tmp_path: Path, first: Any) -> None:
+    """The size that an operation checks beforehand is the size of the image that is read afterwards."""
+    path, data = tmp_path / "behind.fits", np.arange(600, dtype=np.int16).reshape(20, 30)
+    fits.HDUList([fits.PrimaryHDU(), first, fits.ImageHDU(data, fits.Header({"OBJECT": "M42"}))]).writeto(path)
+    assert np.array_equal(_storage.load(path).data, data)
+    assert _storage.stored_shape(path) == ((20, 30), 2) and _storage.read_header(path)["OBJECT"] == "M42"
+    batch = FitsArray.from_paths([path])
+    assert np.array_equal(batch.crop(0, 0, 10, 12, save_to=tmp_path / "crop")[0].data(), data[:12, :10])
+    batch.zero_correction(Fits.from_data_header(data), save_to=tmp_path / "zero")
+    batch.hedit("OBJECT", "M43")
+    assert fits.getheader(path, 2)["OBJECT"] == "M43" and "OBJECT" not in fits.getheader(path, 1)
+
+
+def test_an_extension_that_is_no_image_is_refused(tmp_path: Path) -> None:
+    """The extension that was asked for is never replaced by another one."""
+    path = tmp_path / "table.fits"
+    table = fits.BinTableHDU.from_columns([fits.Column("time", "D", array=np.arange(4.0))])
+    fits.HDUList([fits.PrimaryHDU(), table, fits.ImageHDU(np.arange(7.0)), fits.ImageHDU(np.ones((3, 4)))]
+                 ).writeto(path)
+    for read in (_storage.load, _storage.read_header, _storage.stored_shape):
+        assert read(path) is not None
+        for hdu in (0, 1):
+            with pytest.raises(FileFormatError, match=f"HDU {hdu} has no image data"):
+                read(path, hdu=hdu)
+        with pytest.raises(FileFormatError, match="an image needs 2-D data, got 1-D"):
+            read(path, hdu=2)
+
+
 def test_load_without_image_data(tmp_path: Path) -> None:
     path = tmp_path / "empty.fits"
     fits.PrimaryHDU().writeto(path)
