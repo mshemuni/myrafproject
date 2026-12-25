@@ -276,9 +276,9 @@ class HeaderCalculatorForm(BaseForm):
         }
 
         def run(images: FitsArray) -> FitsArray | None:
-            # The values come first: a file they cannot be computed for stops the run before any file has changed.
-            self.table = timing_table(images.labels(), images.timing(**options), iraf_keys)
-            return images.set_timing(**options, iraf_keys=iraf_keys, save_to=save_to) if write else None
+            values = images.timing(**options)
+            self.table = timing_table(images.labels(), values, iraf_keys)
+            return images.set_timing(**options, iraf_keys=iraf_keys, values=values, save_to=save_to) if write else None
 
         return run
 

@@ -144,7 +144,7 @@ class ImageOps(Protocol):
     def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
                    airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE,
-                   iraf_keys: bool = False, save_to: str | Path | None = None) -> Self: ...
+                   iraf_keys: bool = False, values: Any = None, save_to: str | Path | None = None) -> Self: ...
 
 
 METHODS: tuple[str, ...] = tuple(

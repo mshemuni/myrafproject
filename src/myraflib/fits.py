@@ -12,7 +12,8 @@ import itertools
 import logging
 import threading
 from importlib import resources
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -23,12 +24,13 @@ from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.nddata import CCDData
 from astropy.table import QTable
+from astropy.time import Time
 from photutils.background import Background2D
 
 from myraflib import (
     _arith, _astrometry, _calibration, _detection, _geometry, _header, _photometry, _plotting, _storage, _timing,
 )
-from myraflib.errors import FileFormatError, HeaderKeyError, SolveError
+from myraflib.errors import FileFormatError, HeaderKeyError, MYRafError, SolveError
 from myraflib.utils import POSITION_COLUMNS, Fixer
 
 logger = logging.getLogger(__name__)
@@ -398,6 +400,14 @@ class Fits:
                          uncertainty=None if ccd.uncertainty is None else ccd.uncertainty.copy())
         return self._derived(result, "hedit", {"keys": keys, "values": values, "comments": comments,
                                                "delete": delete, "value_is_key": value_is_key})
+
+    @contextmanager
+    def _named(self, *kinds: type[Exception]) -> Iterator[None]:
+        """Put this image's label in front of an error of these ``kinds``, so that a batch says which image it was."""
+        try:
+            yield
+        except kinds as exc:  # its text is args[0]: str() puts that of a KeyError in quotes
+            raise type(exc)(f"{self._label}: {exc.args[0]}") from exc.__cause__
 
     def _settle(self, result: Fits, save_to: str | Path | None) -> Fits:
         """Finish an operation whose new image is ``result``: in place without ``save_to``, else a copy.
@@ -974,10 +984,9 @@ class Fits:
         from myraflib.config import config
 
         key = api_key or config.get("api_key")
-        try:
-            result, uploaded = _astrometry.solve_field(self._loaded(), key, timeout, force_image_upload)
-        except SolveError as exc:
-            raise SolveError(f"{self._label}: {exc}") from exc
+        ccd = self._loaded()
+        with self._named(SolveError):
+            result, uploaded = _astrometry.solve_field(ccd, key, timeout, force_image_upload)
         logger.info("%s solved from the uploaded %s", self._label, uploaded)
         return self._derived(result, "solve_field", {"timeout": timeout, "force_image_upload": force_image_upload})
 
@@ -1036,12 +1045,17 @@ class Fits:
     def _shift_time(self, amount: Any, unit: str | None = None, key: str = "DATE-OBS",
                     output_key: str = _timing.KEYS["time"]) -> Fits:
         """Return the result of :meth:`shift_time` as a new image in memory; this image is unchanged."""
+        moment = self._shifted_time(amount, unit, key)
         ccd = self.ccd()
         ccd.meta = _header.copied(ccd.meta)
-        moment = _timing.shift_time(_timing.header_time(ccd.meta, key), amount, unit)
         ccd.meta[output_key] = (moment.isot, _timing.COMMENTS["time"])
         return self._derived(ccd, "shift_time", {"amount": amount, "unit": unit, "key": key,
                                                  "output_key": output_key})
+
+    def _shifted_time(self, amount: Any, unit: str | None, key: str) -> Time:
+        """Return the time that :meth:`shift_time` writes; only the header is read for it."""
+        with self._named(MYRafError):
+            return _timing.shift_time(_timing.header_time(self.pure_header(), key), amount, unit)
 
     def timing(self, target: Any = None, location: Any = None, time: str = "mid",
                exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
@@ -1070,27 +1084,30 @@ class Fits:
         JD 2448248.09826, BJD 2448248.10402, airmass 1.163
         """
         header = self.pure_header()
-        moment = _timing.observation_time(header, time, exposure)
-        seconds = _timing.exposure_seconds(header, exposure)
-        try:
-            middle = moment if time == "mid" else _timing.observation_time(header, "mid", seconds)
-        except HeaderKeyError:
-            middle = moment
-        return _timing.timing(moment, _timing.resolve_target(target, header),
-                              _timing.resolve_location(location, header, west_longitude), exposure=seconds,
-                              airmass=airmass, scale=scale, middle=middle)
+        with self._named(MYRafError):
+            moment = _timing.observation_time(header, time, exposure)
+            seconds = _timing.exposure_seconds(header, exposure)
+            try:
+                middle = moment if time == "mid" else _timing.observation_time(header, "mid", seconds)
+            except HeaderKeyError:
+                middle = moment
+            return _timing.timing(moment, _timing.resolve_target(target, header),
+                                  _timing.resolve_location(location, header, west_longitude), exposure=seconds,
+                                  airmass=airmass, scale=scale, middle=middle)
 
     def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
                    airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE,
-                   iraf_keys: bool = False, save_to: str | Path | None = None) -> Fits:
+                   iraf_keys: bool = False, values: _timing.Timing | None = None,
+                   save_to: str | Path | None = None) -> Fits:
         """Write the JD, HJD, BJD and airmass of the observation to the header.
 
         The options are as for :meth:`timing`. The keywords are ``MY-JD``, ``MY-HJD``, ``MY-BJD`` and
         ``MY-ARMSS``, which never clash with the telescope's own. ``iraf_keys=True`` writes IRAF's
         ``JD``, ``HJD`` and ``AIRMASS`` instead, in place of any that are there; the BJD stays in
         ``MY-BJD``. An airmass that is NaN, of a target below the horizon, is left out with a
-        warning.
+        warning. ``values`` are those :meth:`timing` returned for the same options: with them nothing
+        is calculated again.
 
         Without ``save_to`` this image changes in place, in its file too, and is returned.
         With ``save_to`` (a folder) the result is written there and returned instead, and
@@ -1098,14 +1115,15 @@ class Fits:
         """
         return self._settle(self._set_timing(target=target, location=location, time=time, exposure=exposure,
                                              west_longitude=west_longitude, airmass=airmass, scale=scale,
-                                             iraf_keys=iraf_keys), save_to)
+                                             iraf_keys=iraf_keys, values=values), save_to)
 
     def _set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
                     exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
                     airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE,
-                    iraf_keys: bool = False) -> Fits:
+                    iraf_keys: bool = False, values: _timing.Timing | None = None) -> Fits:
         """Return the result of :meth:`set_timing` as a new image in memory; this image is unchanged."""
-        values = self.timing(target, location, time, exposure, west_longitude, airmass, scale)
+        if values is None:
+            values = self.timing(target, location, time, exposure, west_longitude, airmass, scale)
         ccd = self.ccd()
         ccd.meta = _header.copied(ccd.meta)
         keys = _timing.IRAF_KEYS if iraf_keys else _timing.KEYS

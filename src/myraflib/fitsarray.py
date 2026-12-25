@@ -670,10 +670,8 @@ class FitsArray:
         and returned instead, and these images are unchanged.
         """
         for image in self._images:
-            try:
+            with image._named(ValueError):
                 _geometry.check_crop(image._shape(), x, y, width, height)
-            except ValueError as exc:
-                raise ValueError(f"{image.label}: {exc}") from None
         return self._images_of("crop", save_to, x, y, width, height)
 
     def bin(self, factor: int | tuple[int, int], method: str = "average",
@@ -746,10 +744,9 @@ class FitsArray:
                                      "and lost; leave it out, or write copies with save_to")
         outlines = {name: master._outline() for name, master in masters.items()}
         for image in self._images:
-            try:
-                _calibration.check_masters(image._outline(), outlines, exposure, force)
-            except (OverCorrectionError, ShapeMismatchError, UnitMismatchError, HeaderKeyError) as exc:
-                raise type(exc)(f"{image.label}: {exc.args[0]}") from None
+            outline = image._outline()
+            with image._named(OverCorrectionError, ShapeMismatchError, UnitMismatchError, HeaderKeyError):
+                _calibration.check_masters(outline, outlines, exposure, force)
 
     def zero_correction(self, zero: Fits, force: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Subtract the master zero (bias) from every image (see :meth:`Fits.zero_correction`).
@@ -1056,10 +1053,13 @@ class FitsArray:
                    output_key: str = _timing.KEYS["time"], save_to: str | Path | None = None) -> FitsArray:
         """Write the header's time, moved by ``amount``, to the header of every image (see :meth:`Fits.shift_time`).
 
+        If one of the images does not have this time, none of them changes.
+
         Without ``save_to`` the images change in place, in their files too, and this
         ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
         and returned instead, and these images are unchanged.
         """
+        self._each("_shifted_time", amount, unit, key, desc="shift_time", parallel=True)
         return self._images_of("shift_time", save_to, amount, unit, key, output_key)
 
     def timing(self, target: Any = None, location: Any = None, time: str = "mid",
@@ -1071,15 +1071,20 @@ class FitsArray:
     def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
                    airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE,
-                   iraf_keys: bool = False, save_to: str | Path | None = None) -> FitsArray:
+                   iraf_keys: bool = False, values: Sequence[_timing.Timing] | None = None,
+                   save_to: str | Path | None = None) -> FitsArray:
         """Write the JD, HJD, BJD and airmass to the header of every image (see :meth:`Fits.set_timing`).
+
+        The values of all the images are calculated first. If that fails for one, none of them changes.
 
         Without ``save_to`` the images change in place, in their files too, and this
         ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
         and returned instead, and these images are unchanged.
         """
-        return self._images_of("set_timing", save_to, target, location, time, exposure, west_longitude, airmass, scale,
-                               iraf_keys)
+        options = (target, location, time, exposure, west_longitude, airmass, scale)
+        if values is None:
+            values = self.timing(*options)
+        return self._images_of("set_timing", save_to, *options, iraf_keys, each={"values": values})
 
 
 class _Output:

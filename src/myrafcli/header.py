@@ -161,9 +161,10 @@ def run_hcalc(args: argparse.Namespace) -> int:
                "west_longitude": args.west_longitude, "airmass": args.airmass, "scale": scale}
     if args.dry_run and (args.output_dir or args.overwrite or args.iraf_keys):
         raise _common.UsageError("--dry-run changes no file: it takes no --output-dir, --overwrite or --iraf-keys")
-    if not args.dry_run:
-        _common.write_images(args, images, lambda images, save_to: images.set_timing(
-            **options, iraf_keys=args.iraf_keys, save_to=save_to))
     from myraflib._timing import timing_table
 
-    return _common.print_table(args, timing_table(images.labels(), images.timing(**options), args.iraf_keys))
+    values = images.timing(**options)
+    if not args.dry_run:
+        _common.write_images(args, images, lambda images, save_to: images.set_timing(
+            **options, iraf_keys=args.iraf_keys, values=values, save_to=save_to))
+    return _common.print_table(args, timing_table(images.labels(), values, args.iraf_keys))

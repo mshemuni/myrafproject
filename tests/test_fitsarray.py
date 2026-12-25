@@ -4,6 +4,7 @@ import bz2
 import inspect
 import logging
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -360,6 +361,42 @@ def test_background_and_timing_lists(small_header: fits.Header) -> None:
     written = images.set_timing(target=target, location=(40.0, 30.0, 100.0)).shift_time(30 * u.s)
     assert written[0].pure_header()[_timing.KEYS["jd"]] == values[0].jd
     assert _timing.KEYS["time"] in written.header()["key"].tolist()
+
+
+@pytest.fixture
+def dated(tmp_path: Path) -> list[Path]:
+    """Three files with all that ``timing`` needs, but for the date of the second one."""
+    paths = [tmp_path / "dated" / f"{name}.fits" for name in "abc"]
+    paths[0].parent.mkdir()
+    for path in paths:
+        header = fits.Header({"EXPTIME": 60.0, "RA": 85.25, "DEC": -2.45, "SITELAT": 36.8, "SITELONG": 30.3})
+        if path != paths[1]:
+            header["DATE-OBS"] = "2020-01-01T21:00:00"
+        fits.PrimaryHDU(np.ones((4, 5), dtype=np.int16), header).writeto(path)
+    return paths
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("write", [FitsArray.set_timing, lambda images, **options: images.shift_time(1, **options)],
+                         ids=["set_timing", "shift_time"])
+def test_times_are_written_to_all_the_images_or_to_none(dated: list[Path], tmp_path: Path, write: Any,
+                                                        workers: int) -> None:
+    before = [path.read_bytes() for path in dated]
+    for options in ({}, {"save_to": tmp_path / "out"}):
+        with pytest.raises(HeaderKeyError, match=f"{dated[1].name}: .*DATE-OBS"):
+            write(FitsArray.from_paths(dated, workers=workers), **options)
+    assert [path.read_bytes() for path in dated] == before and not (tmp_path / "out").exists()
+
+
+def test_set_timing_writes_the_values_it_is_given(dated: list[Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    images = FitsArray.from_paths(dated, workers=1)[[0, 2]]
+    values = images.timing()
+    monkeypatch.setattr(_timing, "timing", lambda *args, **options: pytest.fail("calculated again"))
+    with pytest.raises(ValueError, match="values has 1 items, expected 2"):
+        images.set_timing(values=values[:1])
+    written = images.set_timing(values=values)
+    assert [header["MY-BJD"] for header in written.pure_header()] == [value.bjd for value in values]
+    assert "values" not in written[0].history()[0]
 
 
 def test_show_writes_a_gif(tmp_path: Path, small_header: fits.Header) -> None:

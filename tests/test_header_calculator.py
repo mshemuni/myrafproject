@@ -15,6 +15,7 @@ from myrafgui.forms.header import HeaderCalculatorForm, read_place  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.results import ResultWindow  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
+from myraflib import _timing  # noqa: E402
 from myraflib.config import Config, config  # noqa: E402
 from myraflib.fits import Fits  # noqa: E402
 
@@ -150,12 +151,24 @@ def test_timing_to_a_folder_with_irafs_keywords(form: Any, window: MainWindow, q
     assert [window.files.name(group) for group in window.files.groups()] == ["Group 1", "Header calculator · out"]
 
 
-def test_a_file_that_fails_leaves_every_file_unchanged(form: Any, window: MainWindow, qtbot: Any,
-                                                       files: list[Path]) -> None:
+@pytest.mark.parametrize("shift", [False, True])
+def test_a_file_that_fails_leaves_every_file_unchanged(form: Any, window: MainWindow, qtbot: Any, files: list[Path],
+                                                       shift: bool) -> None:
     fits.setval(files[1], "DATE-OBS", value="unknown")
     before = [path.read_bytes() for path in files]
+    form.form.shift.setChecked(shift)
+    form.form.amount.setText("1")
     assert _run(form, qtbot) is None and "Header calculator failed" in _messages(window)
+    assert f"{files[1]}: " in _messages(window)
     assert [path.read_bytes() for path in files] == before
+
+
+def test_the_values_are_calculated_once(form: Any, qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    config.set("workers", 1)
+    calculated: list[Any] = []
+    timing = _timing.timing
+    monkeypatch.setattr(_timing, "timing", lambda *args, **options: calculated.append(args) or timing(*args, **options))
+    assert _run(form, qtbot) is not None and len(calculated) == 2
 
 
 @pytest.mark.parametrize(("field", "text", "message"), [

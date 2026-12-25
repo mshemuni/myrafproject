@@ -347,6 +347,28 @@ def test_hcalc_timing_writes_in_place_unless_dry_run(capsys: pytest.CaptureFixtu
     assert code == 0 and "changed 1 file(s) in place" in err and header["JD"] == pytest.approx(rows(out)[0]["JD"])
 
 
+@pytest.mark.parametrize("command", [("timing", "--site", "40", "30", "0", "--target", "05:41:00 -02:27:00"),
+                                     ("shift", "--amount", "1")])
+def test_hcalc_changes_no_file_when_one_has_no_date(capsys: pytest.CaptureFixture[str], two_files: list[Path],
+                                                    command: tuple[str, ...]) -> None:
+    fits.delval(two_files[1], "DATE-OBS")
+    before = [path.read_bytes() for path in two_files]
+    code, out, err = run(capsys, "hcalc", command[0], *map(str, two_files), *command[1:], "--workers", "1")
+    assert code == 1 and out == "" and f"error: {two_files[1]}: the header has no " in err and "DATE-OBS" in err
+    assert [path.read_bytes() for path in two_files] == before
+
+
+def test_hcalc_timing_calculates_once(capsys: pytest.CaptureFixture[str], two_files: list[Path],
+                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    calculated: list[Any] = []
+    timing = _timing.timing
+    monkeypatch.setattr(_timing, "timing", lambda *args, **options: calculated.append(args) or timing(*args, **options))
+    code, out, _ = run(capsys, "hcalc", "timing", *map(str, two_files), "--site", "40", "30", "0", "--target",
+                       "05:41:00 -02:27:00", "--workers", "1", "-f", "json")
+    assert code == 0 and len(calculated) == 2
+    assert [fits.getval(path, "MY-JD") for path in two_files] == [row["MY-JD"] for row in rows(out)]
+
+
 # ----- arithmetic and geometry --------------------------------------------------------
 
 
