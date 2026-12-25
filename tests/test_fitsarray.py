@@ -315,6 +315,23 @@ def test_photometry_order_and_files() -> None:
     assert table["flux"][1] > table["flux"][0]
 
 
+def test_photometry_with_header_values_that_differ() -> None:
+    """The images are measured before their tables are joined, so this must not fail."""
+    def image(**keys: object) -> Fits:
+        return Fits.from_data_header(_star(), fits.Header(keys))
+
+    images = FitsArray([image(RA=10.5, GAIN=2, SITE="A", DOME=True), image(GAIN="high", DOME=1.5), image(RA=11)])
+    table = images.photometry(20.3, 18.7, headers=["RA", "GAIN", "SITE", "DOME", "NONE"])
+    assert table["RA_hea"].tolist() == [10.5, None, 11] and table["RA_hea"].dtype.kind == "f"
+    assert table["GAIN_hea"].tolist() == ["2", "high", None]  # a number and a text: both are text
+    assert table["SITE_hea"].tolist() == ["A", None, None]
+    assert table["DOME_hea"].tolist() == ["True", "1.5", None]
+    assert table["NONE_hea"].tolist() == [None] * 3
+    assert table.colnames[-5:] == ["RA_hea", "GAIN_hea", "SITE_hea", "DOME_hea", "NONE_hea"]
+    assert images.photometry([[20.3, 18.7]], headers=["RA"], track=True, calgorithm="none")["RA_hea"].tolist() == [
+        10.5, None, 11]
+
+
 def test_detection_tables_get_an_image_column() -> None:
     images = FitsArray([Fits.from_data_header(_star(shape=(80, 80))),
                         Fits.from_data_header(_star(x=50.0, y=40.0, shape=(80, 80)))])

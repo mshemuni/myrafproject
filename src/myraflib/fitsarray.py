@@ -17,7 +17,7 @@ from typing import Any, overload
 
 import numpy as np
 import numpy.typing as npt
-from astropy.table import QTable, vstack
+from astropy.table import MaskedColumn, QTable, vstack
 
 from myraflib import (
     _astrometry, _calibration, _geometry, _header, _photometry, _plotting, _readers, _timing, _worker, temp,
@@ -1123,8 +1123,9 @@ def _stack(tables: Sequence[QTable]) -> QTable:
     """Return ``tables`` stacked into one (columns missing from some tables are masked).
 
     Tables without rows do not count when others have some, and neither do
-    columns with only ``None`` (``sky_centroid`` of an image without a WCS):
-    their types would not fit the others'.
+    columns without any value (a header keyword that an image lacks): their
+    types would not fit the others'. A column of numbers in one table and of
+    text in another becomes text.
     """
     tables = [table for table in tables if len(table)] or list(tables)
     if not tables:
@@ -1135,10 +1136,23 @@ def _stack(tables: Sequence[QTable]) -> QTable:
     everywhere = set.intersection(*blank)
     parts = [table[[name for name in table.colnames if name not in none or name in everywhere]]
              for table, none in zip(tables, blank, strict=True)]
-    stacked = vstack(parts, join_type="outer", metadata_conflicts="silent")
-    return stacked[list(dict.fromkeys(name for table in tables for name in table.colnames))]
+    names = list(dict.fromkeys(name for table in tables for name in table.colnames))
+    for name in names:
+        with_it = [part for part in parts if name in part.colnames]
+        if len({_kind(part[name]) for part in with_it}) > 1:
+            for part in with_it:
+                part[name] = part[name].astype(str)
+    return vstack(parts, join_type="outer", metadata_conflicts="silent")[names]
 
 
 def _blank(column: Any) -> bool:
-    """Return whether a table column has rows, all of them ``None``."""
+    """Return whether a table column has rows but no value: all of them are masked or ``None``."""
+    if isinstance(column, MaskedColumn):
+        return len(column) > 0 and bool(np.all(column.mask))
     return getattr(column, "dtype", None) == object and len(column) > 0 and all(value is None for value in column)
+
+
+def _kind(column: Any) -> str:
+    """Return what a table column holds, as far as it matters to join it with another: numbers of any type are one."""
+    kind = getattr(getattr(column, "dtype", None), "kind", "")
+    return "number" if kind in ("i", "u", "f", "c") else kind
