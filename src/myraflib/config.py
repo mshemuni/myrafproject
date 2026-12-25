@@ -11,8 +11,11 @@
 They are in the files ``settings.json`` and ``observatories.json``, which are read on every
 call: what a command changes, an open window sees. They are in one folder:
 ``~/.config/MYRaf`` on Linux, ``~/Library/Application Support/MYRaf`` on macOS, and
-``~/AppData/Local/MYRaf`` on Windows. MYRaf 3 used the same files, so its settings and
+``~/AppData/Local/MYRaf`` on Windows. MYRaf 3 uses the same files, so its settings and
 observatories are kept.
+
+A setting that you have not changed has the default of the MYRaf you use, also after an
+update.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ logger = logging.getLogger(__name__)
 SETTINGS_FILE = "settings.json"
 OBSERVATORIES_FILE = "observatories.json"
 RESERVED_OBSERVATORY = "NEW"  # v3 GUI placeholder, kept in the file but never listed
+WRITTEN_WITH = "defaults"  # in the settings file: the defaults of the version that wrote it
 
 DEFAULT_OBSERVATORIES: dict[str, dict[str, float]] = {RESERVED_OBSERVATORY: {"lat": 0, "lon": 0, "height": 0}}
 
@@ -199,8 +203,23 @@ class Config:
     # ----- settings -------------------------------------------------------
 
     def settings(self) -> dict[str, Any]:
-        """Return every setting as a nested dictionary, as in the file, with the defaults for what is not stored."""
-        return Fixer.merge(DEFAULT_SETTINGS, self._fitting(self._read(SETTINGS_FILE, {}), DEFAULT_SETTINGS))
+        """Return every setting as a nested dictionary: those that were changed, and the defaults of the others."""
+        return Fixer.merge(DEFAULT_SETTINGS, self._fitting(self._changed(), DEFAULT_SETTINGS))
+
+    def _changed(self) -> dict[str, Any]:
+        """Return the settings in the file that somebody has changed.
+
+        The file holds them all, because MYRaf 3 reads it too and stops where one is missing. It also holds the
+        defaults of the version that wrote it: a setting that is the same as there was not changed, and gets
+        the default of this version. MYRaf 3 writes no defaults: all that is in its file counts.
+        """
+        stored = self._read(SETTINGS_FILE, {})
+        defaults = stored.pop(WRITTEN_WITH, None)
+        return Fixer.difference(stored, defaults if isinstance(defaults, dict) else {})
+
+    def _store(self, changed: dict[str, Any]) -> None:
+        """Write the settings file: see :meth:`_changed`."""
+        self._write(SETTINGS_FILE, {**Fixer.merge(DEFAULT_SETTINGS, changed), WRITTEN_WITH: DEFAULT_SETTINGS})
 
     def _fitting(self, stored: dict[str, Any], defaults: dict[str, Any], prefix: str = "") -> dict[str, Any]:
         """Return what is ``stored`` without the values that their settings cannot have; the log names those.
@@ -259,23 +278,23 @@ class Config:
         """
         key = self._key(key)
         converted = self._converted(key, value, self.default(key))
-        stored = self._read(SETTINGS_FILE, {})
-        node = stored
+        changed = self._changed()
+        node = changed
         *groups, name = key.split(".")
         for group in groups:
             if not isinstance(node.get(group), dict):  # not there, or a slip made by hand
                 node[group] = {}
             node = node[group]
         node[name] = converted
-        self._write(SETTINGS_FILE, Fixer.merge(DEFAULT_SETTINGS, stored))
+        self._store(changed)
         return converted
 
     def reset(self, key: str | None = None) -> None:
         """Put the setting ``key`` back to its default, or all settings without it."""
         if key is None:
-            self._write(SETTINGS_FILE, copy.deepcopy(DEFAULT_SETTINGS))
-            return
-        self.set(key, Fixer.flatten(DEFAULT_SETTINGS)[self._key(key)])
+            self._store({})
+        else:
+            self.set(key, self.default(key))
 
     # ----- observatories --------------------------------------------------
 

@@ -115,6 +115,38 @@ def test_v3_file_is_kept(config_folder: Path) -> None:
     assert stored["custom"] == {"kept": 1} and stored["ZMag"] == 21 and stored["display"]["interval"] == 75
 
 
+def test_the_defaults_of_a_later_version_arrive(config_folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config.set("workers", 3)
+    config.set("temp.low_free", 0.2)
+    config.reset("temp.low_free")
+    path = config_folder / "settings.json"
+    stored = json.loads(path.read_text())
+    assert {**DEFAULT_SETTINGS, "workers": 3, "defaults": DEFAULT_SETTINGS} == stored  # MYRaf 3 needs them all
+
+    later = Fixer.merge(DEFAULT_SETTINGS, {"workers": 8, "display": {"interval": 200}, "temp": {"low_free": 0.3}})
+    monkeypatch.setattr(config_module, "DEFAULT_SETTINGS", later)
+    assert config.settings() == {**later, "workers": 3}  # only what was changed stays
+    stored["ZMag"] = 21  # MYRaf 3 changes a setting: it writes back all that it has read
+    path.write_text(json.dumps(stored))
+    assert config.settings() == {**later, "workers": 3, "ZMag": 21}
+    config.set("display.interval", 100)  # the default there was, now chosen
+    assert config.settings() == {**later, "workers": 3, "ZMag": 21, "display": {"interval": 100}}
+    config.reset("workers")
+    assert config.settings() == {**later, "ZMag": 21, "display": {"interval": 100}}
+    config.reset()
+    assert config.settings() == later
+
+
+def test_a_file_of_version_3_counts_as_a_whole(config_folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config_folder.mkdir(parents=True)
+    (config_folder / "settings.json").write_text(json.dumps({"ZMag": 25, "display": {"interval": 100}}))
+    later = Fixer.merge(DEFAULT_SETTINGS, {"display": {"interval": 200}, "workers": 8})
+    monkeypatch.setattr(config_module, "DEFAULT_SETTINGS", later)
+    assert (config.get("display.interval"), config.get("workers")) == (100, 8)
+    config.set("ZMag", 21)
+    assert (config.get("display.interval"), config.get("workers"), config.get("ZMag")) == (100, 8, 21)
+
+
 @pytest.mark.parametrize("content", ["{not json", "[1, 2]"])
 def test_broken_file_falls_back(config_folder: Path, content: str, caplog: pytest.LogCaptureFixture) -> None:
     config_folder.mkdir(parents=True)
@@ -155,6 +187,7 @@ def test_a_value_of_the_wrong_kind_counts_as_not_stored(config_folder: Path, cap
     assert config.get(key) == config.default(key)  # setting another one is no repair...
     value = config.set(key, config.default(key))
     stored = json.loads(path.read_text())
+    assert stored.pop("defaults") == DEFAULT_SETTINGS
     assert Fixer.flatten(stored) == {**Fixer.flatten(DEFAULT_SETTINGS), "ZMag": 21, "display.interval": 250}
     assert config.get(key) == value and len(caplog.messages) == 1  # ...and setting this one is
 
@@ -184,6 +217,15 @@ def test_broken_observatories_are_not_lost(config_folder: Path) -> None:
 def test_keys() -> None:
     keys = config.keys()
     assert "edit.wcs.astrometry_apikey" in keys and "api_key" in keys and "display" not in keys
+
+
+def test_fixer_difference() -> None:
+    base = {"a": 1, "group": {"b": 2, "c": [3.0]}, "other": {"d": 4}}
+    tree = {"a": 1.0, "group": {"b": 5, "c": [3]}, "other": {"d": 4}, "new": {"e": {}}}
+    left = Fixer.difference(tree, base)
+    assert left == {"group": {"b": 5}, "new": {"e": {}}} and Fixer.merge(base, left) == tree
+    assert Fixer.difference(tree, {}) == tree and Fixer.difference(tree, tree) == {}
+    assert Fixer.difference({"group": 5, "a": {}}, base) == {"group": 5, "a": {}}  # a value for a group, and back
 
 
 def test_fixer_like() -> None:
