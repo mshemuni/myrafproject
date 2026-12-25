@@ -116,6 +116,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 ALIASES = {"api_key": "edit.wcs.astrometry_apikey"}
+SECRETS = ("edit.wcs.astrometry_apikey",)  # not to be shown among the others, which one may copy for somebody else
 SHARES = ("memory.fraction", "temp.low_free", "temp.min_share")  # finite numbers; others may be inf or nan
 
 

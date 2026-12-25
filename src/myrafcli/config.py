@@ -14,7 +14,7 @@ def register(subparsers: Any) -> None:
     parser = _common.add_command(subparsers, "config", run_config,
                                  "Show or change MYRaf's settings (shared with the GUI).")
     actions = parser.add_subparsers(title="actions", metavar="ACTION", dest="action", required=True)
-    show = actions.add_parser("show", help="print every setting")
+    show = actions.add_parser("show", help="print every setting, but of your API key only that it is set")
     _common.add_format(show)
     attach(actions.add_parser("get", help="print one setting").add_argument("key", help="a setting key"),
            settings_keys)
@@ -43,11 +43,12 @@ def register(subparsers: Any) -> None:
 
 
 def run_config(args: argparse.Namespace) -> int:
-    from myraflib.config import config
+    from myraflib.config import SECRETS, config
     from myraflib.utils import Fixer
 
     if args.action == "show":
-        settings = Fixer.flatten(config.settings())
+        settings = {key: "(set)" if key in SECRETS and value else value
+                    for key, value in Fixer.flatten(config.settings()).items()}
         if args.format == "json":
             return _common.print_json(settings)
         from astropy.table import QTable
