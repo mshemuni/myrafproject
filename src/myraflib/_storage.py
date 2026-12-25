@@ -10,6 +10,7 @@ Rules (see the v4 plan, Core design):
   ``WCSDVARR``/``D2IMARR`` table extensions).
 - On save, whole-number pixels use the smallest integer type that fits;
   pixels with fractions use float32; ``dtype=`` overrides.
+- A file gets its name when it is whole (see ``_writing``).
 """
 
 from __future__ import annotations
@@ -19,8 +20,6 @@ import logging
 import math
 import os
 import re
-import stat
-import sys
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
@@ -40,7 +39,7 @@ from astropy.nddata import (
 )
 from astropy.wcs import WCS, FITSFixedWarning
 
-from myraflib import _header
+from myraflib import _header, _writing
 from myraflib.errors import FileFormatError, MYRafError
 from myraflib.utils import Checker
 
@@ -213,39 +212,57 @@ def update_header(path: Path, hdu: int | str | None, change: Callable[[fits.Head
     removed, others set; ``HISTORY`` and ``COMMENT`` cards it added are
     appended, and ``COMMENT`` cards it removed are removed.
     Plain, gzip and fpack files are updated; bzip2 files cannot be.
+
+    A header that takes as much room as before is written over the old one. Otherwise the
+    file is written anew, and takes the place of the old one when it is whole.
     """
     if path.suffix.lower() == ".bz2":
         raise FileFormatError(f"{path.name}: a bzip2 file cannot be edited in place; write a copy (save_to=...)")
-    with opened(path, whole=True):  # a damaged .gz file is written anew, and would get a checksum that is right
-        pass
-    with fits.open(path, mode="update") as hdul:
-        header = hdul[_image_hdu_index(hdul, hdu)].header
-        edited = change(header.copy())
-        fixed = set(_STORAGE_KEYWORDS) | {"HISTORY", "COMMENT", "XTENSION", "PCOUNT", "GCOUNT", "EXTNAME"}
-        wanted: dict[str, list[fits.Card]] = {}
-        for card in edited.cards:
-            if card.keyword and card.keyword not in fixed:
-                wanted.setdefault(card.keyword, []).append(card)
-        for key in [key for key in dict.fromkeys(header) if key and key not in wanted and key not in fixed]:
-            header.remove(key, remove_all=True)
-        # A keyword may appear more than once: the n-th card replaces the n-th card, never the first one again.
-        for key, cards in wanted.items():
-            count = header.count(key) if key in header else 0
-            for number, card in enumerate(cards):
-                if number < count:
-                    header[(key, number)] = (card.value, card.comment)
-                else:
-                    header.append((key, card.value, card.comment), end=True)
-            for number in range(count - 1, len(cards) - 1, -1):  # extra copies the edit dropped
-                del header[(key, number)]
-        for value in list(edited.get("HISTORY", []))[len(header.get("HISTORY", [])):]:
-            header.add_history(str(value))
-        old, new = ([str(value) for value in cards.get("COMMENT", [])] for cards in (header, edited))
-        if new[:len(old)] != old:  # not only added at the end: write them all again
-            header.remove("COMMENT", remove_all=True)
-            old = []
-        for value in new[len(old):]:
-            header.add_comment(value)
+    Checker.writable([path])
+    with opened(path, whole=True) as hdul:  # a damaged .gz file would get a checksum that is right
+        item = hdul[_image_hdu_index(hdul, hdu)]
+        header, place, packed = item.header.copy(), item.fileinfo(), isinstance(item, fits.CompImageHDU)
+    edited = change(header.copy())
+    _take_cards(header, edited)
+    if not packed and not _is_gzip(path) and len(str(header)) == place["datLoc"] - place["hdrLoc"]:
+        with fits.open(path, mode="update") as hdul:
+            _take_cards(hdul[_image_hdu_index(hdul, hdu)].header, edited)
+        return
+    with _writing.replacing(path) as new:
+        with fits.open(path, memmap=False) as hdul:  # an error would keep a map of the file, and Windows the file
+            header = hdul[_image_hdu_index(hdul, hdu)].header
+            _take_cards(header, edited)
+            hdul.writeto(new, checksum="CHECKSUM" in header)  # it would keep the old one, which is wrong now
+        _writing.keep_access(path, new)
+
+
+def _take_cards(header: fits.Header, edited: fits.Header) -> None:
+    """Give ``header`` the cards of ``edited``, except those that describe the stored array (see `update_header`)."""
+    fixed = set(_STORAGE_KEYWORDS) | {"HISTORY", "COMMENT", "XTENSION", "PCOUNT", "GCOUNT", "EXTNAME"}
+    wanted: dict[str, list[fits.Card]] = {}
+    for card in edited.cards:
+        if card.keyword and card.keyword not in fixed:
+            wanted.setdefault(card.keyword, []).append(card)
+    for key in [key for key in dict.fromkeys(header) if key and key not in wanted and key not in fixed]:
+        header.remove(key, remove_all=True)
+    # A keyword may appear more than once: the n-th card replaces the n-th card, never the first one again.
+    for key, cards in wanted.items():
+        count = header.count(key) if key in header else 0
+        for number, card in enumerate(cards):
+            if number < count:
+                header[(key, number)] = (card.value, card.comment)
+            else:
+                header.append((key, card.value, card.comment), end=True)
+        for number in range(count - 1, len(cards) - 1, -1):  # extra copies the edit dropped
+            del header[(key, number)]
+    for value in list(edited.get("HISTORY", []))[len(header.get("HISTORY", [])):]:
+        header.add_history(str(value))
+    old, new = ([str(value) for value in cards.get("COMMENT", [])] for cards in (header, edited))
+    if new[:len(old)] != old:  # not only added at the end: write them all again
+        header.remove("COMMENT", remove_all=True)
+        old = []
+    for value in new[len(old):]:
+        header.add_comment(value)
 
 
 def same_pixels(old: CCDData, new: CCDData) -> bool:
@@ -265,7 +282,7 @@ _OWN_EXTENSIONS = (MASK_EXTENSION, UNCERTAINTY_EXTENSION, "WCSDVARR", "D2IMARR")
 
 
 def rewrite(ccd: CCDData, path: Path, hdu: int | str | None = None) -> None:
-    """Replace the file ``path`` with ``ccd``, through a temporary file next to it, so a crash leaves the old file.
+    """Replace the file ``path`` with ``ccd``; it keeps its permissions.
 
     A file that is write-protected is refused, and so is one holding other extensions
     than MYRaf's own (mask, uncertainty, WCS lookup tables): they would be lost.
@@ -281,36 +298,11 @@ def rewrite(ccd: CCDData, path: Path, hdu: int | str | None = None) -> None:
     if others:
         raise FileFormatError(f"{path.name}: has other extensions ({', '.join(others)}) that would be lost; "
                               "write a copy (save_to=...)")
-    temporary = path.with_name(f".myraf-{os.getpid()}-{path.name}")
-    try:
-        temporary.touch(mode=0o600)  # for nobody else, until it has the rights of the old file
-        save(ccd, temporary, overwrite=True)
-        _keep_access(path, temporary)
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    image = _hdus(ccd, path)
+    with _writing.replacing(path) as new:
+        image.writeto(new)
+        _writing.keep_access(path, new)
     logger.debug("rewrote %s", path)
-
-
-def _keep_access(old: Path, new: Path) -> None:
-    """Give the file ``new`` the permissions of ``old``, and its owner and group where the system allows it.
-
-    When the group cannot be kept, the new one may do what everybody may: the rest was for the old group only.
-    """
-    if sys.platform == "win32":  # there a file has the rights of its folder; mypy knows sys.platform, not os.name
-        return
-    before, now = old.stat(), new.stat()
-    mode = stat.S_IMODE(before.st_mode)
-    if now.st_uid != before.st_uid:
-        with suppress(OSError):  # only the administrator may give a file to somebody else
-            os.chown(new, before.st_uid, -1)
-    if now.st_gid != before.st_gid:
-        try:
-            os.chown(new, -1, before.st_gid)
-        except OSError:
-            mode = mode & ~0o070 | (mode & 0o007) << 3
-    if stat.S_IMODE(now.st_mode) != mode:
-        new.chmod(mode)
 
 
 def stored_shape(path: Path, hdu: int | str | None = None) -> tuple[tuple[int, ...], int]:
@@ -566,6 +558,16 @@ def save(ccd: CCDData, path: Path, overwrite: bool = False, dtype: npt.DTypeLike
     stored as whole numbers.
     """
     Checker.overwrite([path], overwrite)
+    image = _hdus(ccd, path, dtype)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _writing.replacing(path) as new:
+        image.writeto(new)
+        Checker.overwrite([path], overwrite)  # one that came in the meantime
+    logger.debug("saved %s", path)
+
+
+def _hdus(ccd: CCDData, path: Path, dtype: npt.DTypeLike | None = None) -> fits.HDUList:
+    """Return what :func:`save` writes to ``path``; the name tells how the image is compressed."""
     data = np.asarray(ccd.data)
     target = np.dtype(dtype) if dtype is not None else smallest_dtype(data)
     # The smallest type is chosen so that everything fits.
@@ -588,6 +590,5 @@ def save(ccd: CCDData, path: Path, overwrite: bool = False, dtype: npt.DTypeLike
         hdus.append(unc)
     if has_lookup_tables(ccd.wcs):
         hdus.extend(hdu for hdu in ccd.wcs.to_fits(relax=True)[1:] if isinstance(hdu, fits.ImageHDU))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fits.HDUList(hdus).writeto(path, overwrite=overwrite)
-    logger.debug("saved %s as %s", path, target)
+    logger.debug("%s: the pixels are written as %s", path, target)
+    return fits.HDUList(hdus)

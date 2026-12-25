@@ -88,8 +88,10 @@ Some rules for files:
 - A copy in ``save_to`` has the name of the image's file, or ``memory_N.fits`` if it has none. A file that is there already is
   never replaced: MYRaf raises an error instead, before it writes any copy. :meth:`~myraflib.Fits.save` replaces one with
   ``overwrite=True``.
-- A file is replaced in one step, once the new one is complete, so a crash does not cost you the old one. When only the
-  header changes, only the header is written.
+- A new file is written to a hidden folder beside its place, and gets its name when it is complete. So there are no half
+  files, and after an error, on a full disk or after a crash you still have the old one. For a moment the disk needs room
+  for both.
+- When only the header changes, only the header is written, if there is room for it in the file.
 - A file that is write-protected is not changed in place. This is a good way to keep your raw images safe.
 - A file that holds more than one image and its mask and uncertainties is not changed in place, as the rest would be lost.
   Its header can be. A ``.bz2`` file can be replaced, but its header alone cannot be changed.
