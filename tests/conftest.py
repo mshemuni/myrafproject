@@ -1,8 +1,9 @@
 """Shared fixtures."""
 
+import sys
 import tempfile
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import matplotlib
@@ -52,6 +53,17 @@ def system_temp(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
 def no_screen() -> None:
     """Draw with Agg, which has no windows; where there is a screen, matplotlib would choose one that has."""
     matplotlib.use("agg")
+
+
+@pytest.fixture(autouse=True)
+def keys_released() -> Iterator[None]:
+    """Let go of what a test has pressed: Ctrl counts as held after ``keyClick(..., ControlModifier)``."""
+    yield
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    if widgets is not None and widgets.QApplication.instance() and widgets.QApplication.keyboardModifiers():
+        from PySide6 import QtCore, QtTest
+
+        QtTest.QTest.keyRelease(widgets.QWidget(), QtCore.Qt.Key.Key_Control)
 
 
 @pytest.fixture(autouse=True)
