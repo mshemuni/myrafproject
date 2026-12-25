@@ -23,6 +23,7 @@ from myrafgui.hedit import HeditWindow
 from myrafgui.importing import FILE_FILTER, ImportDialog, read_in_background
 from myrafgui.jobs import Job, Jobs
 from myrafgui.marks import Layers
+from myrafgui.messages import error_text
 from myrafgui.palette import CommandPalette, entries
 from myrafgui.results import ResultWindow
 from myrafgui.statusbar import StatusBar
@@ -326,6 +327,10 @@ class MainWindow(QtWidgets.QMainWindow):
         """Show a short message over the MDI area (errors in red); it also goes to the log."""
         (logger.error if error else logger.info)("%s", message)
         return Toaster.show_message(self.ui.mdi, message, error=error)
+
+    def show_error(self, what: str, exc: BaseException) -> Toaster:
+        """Show that ``what`` went wrong, and why."""
+        return self.show_message(f"{what}: {error_text(exc)}", error=True)
 
     def show_disk_notice(self, message: str) -> None:
         """Say that MYRaf's leftovers fill the disk, and offer Analyze storage; once while MYRaf runs."""

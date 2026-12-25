@@ -8,7 +8,6 @@ the next run.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import Any
 
 from PySide6 import QtWidgets
@@ -79,9 +78,9 @@ class AstrometryForm(BaseForm):
 
     # ----- running ------------------------------------------------------------
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         key = self.form.apiKey.text().strip()
         if not key:
             raise ValueError(f"give your astrometry.net API key; get a free one at {API_KEY_HELP}")
         timeout, upload = self.form.timeout.value(), self.form.uploadImage.isChecked()
-        return lambda images: images.solve_field(key, timeout, upload, save_to=save_to)
+        return lambda images, save_to: images.solve_field(key, timeout, upload, save_to=save_to)

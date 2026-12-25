@@ -20,7 +20,7 @@ from typing import Any
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
-from myrafgui.forms.base import BaseForm
+from myrafgui.forms.base import KEPT, BaseForm
 from myrafgui.jobs import Job
 from myrafgui.ui.ui_import_form import Ui_ImportForm
 from myrafgui.widgets import align_labels
@@ -250,16 +250,12 @@ class ImportForm(BaseForm):
                 raise ValueError("choose a folder for the FITS files")
             read, name = self._reader()
         except ValueError as exc:
-            self.main.show_message(f"{self.title}: {exc}", error=True)
+            self.main.show_error(self.title, exc)
             return None
-        there = [path for path in (folder / file for file in self.files()[0]) if path.exists()]
-        if there and not self.ask(f"{len(there)} of the files exist in {folder}. Replace them?"):
+        there = self._may_replace([folder / file for file in self.files()[0]])
+        if there is None:
             return None
         self.save_to = folder
-
-        def ended() -> None:
-            if there:  # also after an error or Cancel: some may have been replaced
-                self.main.refresh_files(there)
 
         def made(images: FitsArray) -> None:
             self.main.add_files([path for path in images.files() if path is not None], name)
@@ -267,4 +263,4 @@ class ImportForm(BaseForm):
 
         return self.start(self.title, lambda progress, cancel: read(progress=progress, cancel=cancel, save_to=folder,
                                                                     overwrite=bool(there)),
-                          made, ended, "; the files already finished are kept")
+                          made, changes=there, kept=KEPT)

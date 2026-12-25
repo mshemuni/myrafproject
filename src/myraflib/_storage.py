@@ -41,7 +41,8 @@ from astropy.nddata import (
 from astropy.wcs import WCS, FITSFixedWarning
 
 from myraflib import _header
-from myraflib.errors import FileFormatError, MYRafError, OverwriteError
+from myraflib.errors import FileFormatError, MYRafError
+from myraflib.utils import Checker
 
 logger = logging.getLogger(__name__)
 
@@ -552,8 +553,7 @@ def save(ccd: CCDData, path: Path, overwrite: bool = False, dtype: npt.DTypeLike
     an integer type: like the sigma images of IRAF, an uncertainty is never
     stored as whole numbers.
     """
-    if path.exists() and not overwrite:
-        raise OverwriteError(f"{path} exists; pass overwrite=True to replace it")
+    Checker.overwrite([path], overwrite)
     data = np.asarray(ccd.data)
     target = np.dtype(dtype) if dtype is not None else smallest_dtype(data)
     # The smallest type is chosen so that everything fits.

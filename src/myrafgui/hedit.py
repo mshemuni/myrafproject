@@ -36,6 +36,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from myrafgui import style
 from myrafgui.groupby import SKIPPED
 from myrafgui.jobs import Reporter
+from myrafgui.messages import error_text
 from myrafgui.ui.ui_hedit import Ui_Hedit
 from myrafgui.widgets import JobDialog
 from myraflib._storage import STORAGE_KEYWORDS
@@ -90,7 +91,7 @@ def edit_files(paths: Sequence[Path], keys: Sequence[str], value: Any, comment: 
                     image.hedit(list(keys), value, comment, value_is_key=copy)
             except Exception as exc:
                 logger.warning("hedit %s on %s failed: %s", ", ".join(keys), path, exc)
-                result.failed.append((path, str(exc)))
+                result.failed.append((path, error_text(exc)))
             progress.advance(0)
     finally:
         progress.close()
@@ -169,7 +170,7 @@ class HeditWindow(QtWidgets.QWidget):
                 logger.warning("cannot read the header of %s: %s", path, exc)
                 self.cards = {}
                 name = path.name if path is not None else ""
-                self.main.show_message(f"Cannot read the header of {name}: {exc}", error=True)
+                self.main.show_error(f"Cannot read the header of {name}", exc)
             self._fill()
         else:
             self._update_buttons()
@@ -339,4 +340,4 @@ class HeditWindow(QtWidgets.QWidget):
 
     def _failed(self, action: str, exc: BaseException) -> None:
         self._update_buttons()
-        self.main.show_message(f"{action} failed: {exc}", error=True)
+        self.main.show_error(f"{action} failed", exc)

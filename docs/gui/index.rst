@@ -58,7 +58,8 @@ Using a tool
 
    A tool that changes images has the field *Save to*. If it is empty, the tool changes **the files themselves**. It asks
    before the first time. If you choose a folder there, your files stay as they are: the changed copies go to that folder,
-   and appear in the list as a new group. A file that is already in the folder is not replaced.
+   and appear in the list as a new group. If some of them are in the folder already, it asks whether to replace them. The
+   old ones are replaced when all the new ones are ready.
 
 What a tool measures opens as a table, which :doc:`tables` describes.
 

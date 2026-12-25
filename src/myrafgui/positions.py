@@ -273,7 +273,7 @@ class PositionsBox(QtWidgets.QWidget):
         try:
             self.picker.add(parse_positions(QtWidgets.QApplication.clipboard().text()))
         except ValueError as exc:
-            self.main.show_message(f"Not pasted: {exc}", error=True)
+            self.main.show_error("Not pasted", exc)
 
     def source(self) -> Path | None:
         """Return the image Detect works on: the one picked on, else shown last, else the first file chosen."""
@@ -334,7 +334,7 @@ class PositionsBox(QtWidgets.QWidget):
                 raise ValueError("no positions in it")
         except Exception as exc:
             logger.warning("cannot load positions from %s: %s", name, exc)
-            self.main.show_message(f"{Path(name).name} not loaded: {exc}", error=True)
+            self.main.show_error(f"{Path(name).name} not loaded", exc)
             return
         self.picker.replace(points)
         without = len(table) - len(points)

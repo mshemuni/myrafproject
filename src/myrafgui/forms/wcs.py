@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 from myrafgui.forms.base import BaseForm, Operation
@@ -68,7 +67,7 @@ class WcsForm(BaseForm):
         super().save_settings()
         self.change_setting(SIMBAD_SERVER, self.form.server.currentText())
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         self.found = self.form.convert.currentIndex()
         if self.found == SIMBAD:
             server = self.form.server.currentText()

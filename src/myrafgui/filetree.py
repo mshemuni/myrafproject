@@ -375,7 +375,7 @@ class FileTree(QtCore.QObject):
                            ("" if count == 1 else "s") + "…", count)
         dialog.run("Read headers", lambda progress, cancel: read_headers(paths, progress, cancel),
                    on_result=lambda headers: self.choose_keys(group, headers),
-                   on_error=lambda exc: self.window.show_message(f"Group by: {exc}", error=True),
+                   on_error=lambda exc: self.window.show_error("Group by", exc),
                    on_cancelled=lambda: self.window.show_message("Group by cancelled"))
         return dialog
 
@@ -401,7 +401,7 @@ class FileTree(QtCore.QObject):
                 headers = [read_header(path) for path in paths]
             except Exception as exc:
                 logger.exception("group by %s failed", keys)
-                self.window.show_message(f"Group by {', '.join(keys)}: {exc}", error=True)
+                self.window.show_error(f"Group by {', '.join(keys)}", exc)
                 return []
         files = children(group)
         position = self.tree.indexOfTopLevelItem(group)

@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from PySide6 import QtWidgets
@@ -71,13 +70,13 @@ class ShiftForm(BaseForm):
         self.form.boxLayout.addWidget(self.resampling)
         align_labels(self.form.shiftLayout, self.resampling.ui.resamplingLayout)
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         x_shift = read_number(self.form.xShift.text().strip() or "0", "x shift")
         y_shift = read_number(self.form.yShift.text().strip() or "0", "y shift")
         if not x_shift and not y_shift:
             raise ValueError("give the shift along x or y")
         options = self.resampling.options()
-        return lambda images: images.shift(x_shift, y_shift, **options, save_to=save_to)
+        return lambda images, save_to: images.shift(x_shift, y_shift, **options, save_to=save_to)
 
 
 class RotateForm(BaseForm):
@@ -93,9 +92,9 @@ class RotateForm(BaseForm):
         self.form.boxLayout.addWidget(self.resampling)
         align_labels(self.form.rotateLayout, self.resampling.ui.resamplingLayout)
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         angle, options = read_number(self.form.angle.text().strip(), "angle"), self.resampling.options()
-        return lambda images: images.rotate(angle, **options, save_to=save_to)
+        return lambda images, save_to: images.rotate(angle, **options, save_to=save_to)
 
 
 class CropForm(BaseForm):
@@ -131,11 +130,11 @@ class CropForm(BaseForm):
         self.picker.set((x, y, width, height) if width and height else None)
         self._typing = False
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         x, y, width, height = (box.value() for box in self.boxes)
         if not width or not height:
             raise ValueError("draw the part to keep on the image, or type its width and height")
-        return lambda images: images.crop(x, y, width, height, save_to=save_to)
+        return lambda images, save_to: images.crop(x, y, width, height, save_to=save_to)
 
     def done(self, result: Any) -> None:
         super().done(result)
@@ -154,8 +153,8 @@ class BinForm(BaseForm):
         self.form.setupUi(self.ui.body)
         self.form.method.addItems(BIN_METHODS)
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         x, y, method = self.form.x.value(), self.form.y.value(), self.form.method.currentText()
         if x == y == 1:
             raise ValueError("1 along x and y changes nothing")
-        return lambda images: images.bin(x if x == y else (x, y), method, save_to=save_to)
+        return lambda images, save_to: images.bin(x if x == y else (x, y), method, save_to=save_to)

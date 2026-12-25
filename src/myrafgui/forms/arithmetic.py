@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 from PySide6 import QtWidgets
@@ -59,10 +58,10 @@ class ArithmeticForm(BaseForm):
         self.form.formula.setText(f"{other} {sign} each image" if self.form.reverse.isChecked()
                                   else f"each image {sign} {other}")
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         operator, reverse = OPERATORS[self.form.operation.currentIndex()], self.form.reverse.isChecked()
         read = self._other()
-        return lambda images: images.imarith(read(), operator, reverse=reverse, save_to=save_to)
+        return lambda images, save_to: images.imarith(read(), operator, reverse=reverse, save_to=save_to)
 
     def _other(self) -> Any:
         """Return a function giving the number, the image or the images to use; raise ``ValueError`` to refuse."""

@@ -9,13 +9,12 @@ set of images.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import Any
 
 from astropy.table import Table
 from PySide6 import QtWidgets
 
-from myrafgui.forms.base import BaseForm, Operation, read_number
+from myrafgui.forms.base import BaseForm, Operation, copies_in, read_number
 from myrafgui.ui.ui_detection import Ui_Detection
 from myrafgui.widgets import align_labels
 
@@ -74,15 +73,19 @@ class DetectionForm(BaseForm):
         """Only the background's maps are written, and only to a folder."""
         return self.form.find.currentIndex() == BACKGROUND and bool(self.ui.folder.text().strip())
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         form, find = self.form, self.form.find.currentIndex()
         self.found = FOUND.get(find, "")
         mesh = {"box_size": form.boxSize.value(), "filter_size": form.filterSize.value()}
         if find == BACKGROUND:
-            if save_to is None:
+            folder, chosen = self.folder(), self.main.files.targets()
+            if folder is None:
                 return lambda images: images.background_level(**mesh)
+            paths = chosen[1] if chosen is not None else []
+            if {path.resolve() for path in copies_in(folder, paths)} & {path.resolve() for path in paths}:
+                raise ValueError("the maps would replace the images themselves: choose another folder")
             rms = form.map.currentIndex() == 1
-            return lambda images: images.background_map(save_to, **mesh, rms=rms)
+            return lambda images, save_to: images.background_map(save_to, **mesh, rms=rms)
 
         def number(field: QtWidgets.QLineEdit, name: str) -> float:
             return read_number(field.text().strip(), name)

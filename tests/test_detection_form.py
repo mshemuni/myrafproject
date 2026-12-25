@@ -230,6 +230,18 @@ def test_background_levels_and_maps(window: MainWindow, qtbot: Any, files: list[
         "Detection · background", "Detection · background_rms"]
 
 
+def test_maps_never_replace_the_images(window: MainWindow, qtbot: Any, files: list[Path], tmp_path: Path,
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    before = [path.read_bytes() for path in files]
+    form = _open(window)
+    monkeypatch.setattr(form, "ask", lambda question: pytest.fail("asked"))
+    form.form.find.setCurrentIndex(BACKGROUND)
+    form.ui.folder.setText(str(files[0].parent))
+    _run(form, qtbot)
+    assert "Detection: the maps would replace the images themselves: choose another folder" in _messages(window)
+    assert [path.read_bytes() for path in files] == before
+
+
 def test_background_map_of_the_library(files: list[Path], tmp_path: Path) -> None:
     image = Fits.from_path(files[0])
     saved = image.background_map(tmp_path / "one", 30)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 
 from myrafgui.choosing import ImageBox
 from myrafgui.forms.base import BaseForm, Operation
@@ -28,11 +27,11 @@ class AlignForm(BaseForm):
         self.form.boxLayout.addWidget(self.resampling)
         align_labels(self.form.alignLayout, self.resampling.ui.resamplingLayout)
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         path, options = self.reference.path(), self.resampling.options()
         method = ALIGN_METHODS[self.form.method.currentIndex()]
         chosen = self.main.files.targets()
         if path is None and chosen is not None and len(chosen[1]) == 1:
             raise ValueError("choose the reference: one file cannot be aligned onto itself")
-        return lambda images: images.align(0 if path is None else Fits.from_path(path), method, **options,
-                                           save_to=save_to)
+        return lambda images, save_to: images.align(
+            0 if path is None else Fits.from_path(path), method, **options, save_to=save_to)
