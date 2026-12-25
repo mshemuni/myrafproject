@@ -456,6 +456,20 @@ class Fixer:
         return flat
 
     @staticmethod
+    def difference(tree: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
+        """Return what of ``tree`` is not in ``base``, or has another value there; groups with nothing left are out."""
+        left: dict[str, Any] = {}
+        for key, value in tree.items():
+            other = base.get(key)
+            if isinstance(value, dict) and isinstance(other, dict):
+                value = Fixer.difference(value, other)
+                if value:
+                    left[key] = value
+            elif key not in base or value != other:
+                left[key] = value
+        return left
+
+    @staticmethod
     def merge(base: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
         """Return a copy of ``base`` updated with ``update``, nested dicts merged; keys only in ``update`` kept."""
         import copy
