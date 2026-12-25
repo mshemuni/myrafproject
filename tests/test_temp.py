@@ -4,6 +4,7 @@ import gc
 import json
 import logging
 import os
+import socket
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ import psutil
 import pytest
 from astropy.io import fits
 
-from myraflib import _storage, temp
+from myraflib import _storage, _writing, temp
 from myraflib.config import config
 from myraflib.errors import FileFormatError, OverwriteError
 from myraflib.fits import Fits
@@ -54,9 +55,14 @@ def _dead_pid() -> int:
     return pid
 
 
-def _leftover(folder: Path, name: str = "", frames: int = 2, finished: int = 1) -> Path:
+def _name(pid: int, end: str, computer: str = _writing.COMPUTER) -> str:
+    """Return the name of the session folder that a process made."""
+    return f"myraf-{computer}-{pid}-{end}"
+
+
+def _leftover(folder: Path, name: str = "", frames: int = 2, finished: int = 1, computer: str = "obs-1") -> Path:
     """Make a leftover session folder from a process that is gone, with one batch."""
-    path = folder / (name or f"{temp.PREFIX}{_dead_pid()}-old")
+    path = folder / (name or _name(_dead_pid(), "old"))
     (path / "batch1").mkdir(parents=True)
     records = []
     for index in range(frames):
@@ -65,8 +71,7 @@ def _leftover(folder: Path, name: str = "", frames: int = 2, finished: int = 1) 
         if done:
             fits.PrimaryHDU(np.full((4, 4), index + 1, dtype=np.float32)).writeto(path / file)
         records.append({"source": f"frame{index + 1}.fits", "file": file if done else None, "finished": done})
-    pid = path.name.split("-")[1]
-    manifest = {"pid": int(pid) if pid.isdigit() else None, "started_at": 0.0, "created": "2026-12-01T10:00:00+00:00",
+    manifest = {"computer": computer, "started_at": 0.0, "created": "2026-12-01T10:00:00+00:00",
                 "batches": [{"batch": 1, "operation": "shift", "date": "2026-12-01T10:00:00+00:00",
                              "frames": records}]}
     (path / temp.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
@@ -203,7 +208,7 @@ def test_batches_of_a_session(temp_folder: Path) -> None:
     next((old / "batch1").glob("00001_*")).unlink()  # a frame no longer used is deleted: it cannot be restored
     assert temp.batches(old.name)["finished"].tolist() == [1] == temp.analyze()["finished"].tolist()
     assert len(FitsArray.restore(old.name)) == 1
-    empty = temp_folder / f"{temp.PREFIX}{_dead_pid()}-solve-x"
+    empty = temp_folder / _name(_dead_pid(), "solve-x")
     empty.mkdir()
     assert len(temp.batches(empty.name)) == 0
     with pytest.raises(FileNotFoundError, match="no MYRaf temporary session"):
@@ -242,13 +247,13 @@ def test_clean_says_what_it_could_not_delete(temp_folder: Path, monkeypatch: pyt
 
 
 def test_session_names_are_checked(temp_folder: Path) -> None:
-    _leftover(temp_folder)
-    for name in ("myraf-nothing", "../tmp", "other"):
+    old = _leftover(temp_folder)
+    for name in (_name(1, "nothing"), "../tmp", "other", f"{old.name}/batch1"):
         with pytest.raises(FileNotFoundError, match="no MYRaf temporary session"):
             temp.clean(name)
         with pytest.raises(FileNotFoundError):
             FitsArray.restore(name)
-    empty = temp_folder / f"{temp.PREFIX}{_dead_pid()}-empty"
+    empty = temp_folder / _name(_dead_pid(), "empty")
     empty.mkdir()
     with pytest.raises(ValueError, match="has no batches"):
         FitsArray.restore(empty.name)
@@ -256,16 +261,46 @@ def test_session_names_are_checked(temp_folder: Path) -> None:
 
 def test_clean_all_keeps_running_sessions(temp_folder: Path) -> None:
     session = temp.session()
-    first, second = _leftover(temp_folder, f"{temp.PREFIX}{_dead_pid()}-a"), _leftover(temp_folder, "myraf-x-b")
+    first, second = (_leftover(temp_folder, _name(_dead_pid(), end)) for end in "ab")
     assert temp.clean("all") > 0
     assert not first.exists() and not second.exists() and session.path.exists()
 
 
 def test_reused_process_id_is_a_leftover(temp_folder: Path) -> None:
-    path = temp_folder / f"{temp.PREFIX}{os.getpid()}-reused"
-    path.mkdir(parents=True)
-    (path / temp.MANIFEST).write_text(json.dumps({"pid": os.getpid(), "started_at": 0.0}), encoding="utf-8")
+    _leftover(temp_folder, _name(os.getpid(), "reused"))
     assert temp.analyze()["status"].tolist() == ["leftover"]
+
+
+def test_sessions_of_another_computer_are_kept(temp_folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """They may be in use there, whatever is said here of a process with the same number."""
+    held = [_leftover(temp_folder, _name(pid, "x", "0badc0de"), computer="obs-2") for pid in (_dead_pid(), os.getpid())]
+    solve = temp_folder / _name(_dead_pid(), "solve-x", "0badc0de")
+    solve.mkdir()
+    session = temp.session()
+    told = {row["session"]: (row["computer"], row["status"]) for row in temp.analyze()}
+    assert told == {session.name: (socket.gethostname(), "running"), solve.name: ("", "other computer"),
+                    **{path.name: ("obs-2", "other computer") for path in held}}
+    monkeypatch.setattr(temp.psutil, "disk_usage", lambda path: SimpleNamespace(total=100_000, free=10))
+    assert temp.disk_check() is None  # cleaning would not help
+    assert temp.auto_clean() == 0 and temp.clean("all") == 0
+    for path in (*held, solve):
+        with pytest.raises(ValueError, match="is from another computer and may be in use there"):
+            temp.clean(path.name)
+        assert path.is_dir()
+    assert len(FitsArray.restore(held[0].name)) == 1  # that does no harm
+
+
+def test_folders_of_the_user_are_no_sessions(temp_folder: Path) -> None:
+    names = {"myraf-results", "myraf-2026-m51", f"myraf-{_writing.COMPUTER}", _name(_dead_pid(), "m51.old")}
+    for name in names:
+        (temp_folder / name).mkdir(parents=True)
+    (temp_folder / _name(_dead_pid(), "file")).write_text("notes")
+    kept = set(temp_folder.iterdir())
+    assert len(temp.analyze()) == 0 and temp.auto_clean() == 0 and temp.clean("all") == 0
+    for name in names:
+        with pytest.raises(FileNotFoundError, match="no MYRaf temporary session"):
+            temp.clean(name)
+    assert set(temp_folder.iterdir()) == kept
 
 
 def test_auto_clean(temp_folder: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -289,10 +324,9 @@ def test_first_session_cleans_leftovers(temp_folder: Path) -> None:
 
 def test_analyze_with_nothing(temp_folder: Path) -> None:
     table = temp.analyze()
-    assert len(table) == 0 and table.colnames == ["session", "date", "size", "batches", "frames", "finished",
-                                                  "status"]
-    temp_folder.mkdir(parents=True, exist_ok=True)
-    (temp_folder / "myraf-broken").mkdir()  # no manifest, no pid
+    assert len(table) == 0 and table.colnames == ["session", "computer", "date", "size", "batches", "frames",
+                                                  "finished", "status"]
+    (temp_folder / _name(_dead_pid(), "broken")).mkdir(parents=True)  # no manifest
     assert temp.analyze()["status"].tolist() == ["leftover"]
 
 
@@ -302,7 +336,7 @@ def test_analyze_with_nothing(temp_folder: Path) -> None:
 def test_working_folder_of_a_live_process_is_kept(temp_folder: Path) -> None:
     with temp.working_folder("solve") as name:
         path = Path(name)
-        assert path.parent == temp_folder and path.name.startswith(f"{temp.PREFIX}{os.getpid()}-solve-")
+        assert path.parent == temp_folder and path.name.startswith(_name(os.getpid(), "solve-"))
         (path / "image.fits.bz2").write_bytes(b"12345")
         assert temp.auto_clean() == 0 and temp.clean("all") == 0
         assert (path / "image.fits.bz2").is_file()
@@ -324,7 +358,7 @@ def test_working_folder_of_a_dead_process_is_cleaned(temp_folder: Path, monkeypa
     with working as name:
         path = Path(name)
         (path / "image.fits.bz2").write_bytes(b"12345")
-        assert path.name.startswith(f"{temp.PREFIX}{dead}-solve-")
+        assert path.name.startswith(_name(dead, "solve-"))
         assert temp.analyze()["status"].tolist() == ["leftover"]
         with pytest.raises(ValueError, match="has no batches"):
             FitsArray.restore(path.name)

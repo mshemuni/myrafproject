@@ -21,8 +21,12 @@ If there is a session in the list, save the images that were finished, and then 
 
 .. code-block:: bash
 
-   myraf analyze --restore myraf-4711-ab12cd --output-dir restored
-   myraf analyze --delete myraf-4711-ab12cd
+   myraf analyze --restore myraf-3fa91c07-4711-ab12cd34 --output-dir restored
+   myraf analyze --delete myraf-3fa91c07-4711-ab12cd34
+
+If several computers use the same folder for temporary files, for example on a network drive, the list has the sessions of
+all of them. One of another computer can be restored, but not deleted, because it may still be in use there. It goes when
+MYRaf starts on its own computer. If that computer no longer exists, or has a new name, delete the folder yourself.
 
 Most commands write their images straight to files. It is mostly Python programs that leave a session behind. :doc:`/api/temp`
 says more. In the window: :menuselection:`Tools --> Analyze storage`.

@@ -145,6 +145,7 @@ def test_what_a_killed_program_left_is_removed(tmp_path: Path, noise: Fits, capl
     left = _killed_while_writing(path)
     _, computer, process, number = left.name.split("-")
     others = [tmp_path / name for name in (f".myraf-0badc0de-{process}-{number}",  # there it may still run
+                                           f"myraf-{computer}-{process}-{number}",  # a session: a setting keeps them
                                            f".myraf-{computer}-{os.getpid()}-{number}", ".myraf-notes")]
     for folder in others:
         folder.mkdir()

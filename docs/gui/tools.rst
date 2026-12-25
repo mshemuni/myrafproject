@@ -46,6 +46,9 @@ If you would rather look at them first, take the tick from *Delete leftovers whe
 :menuselection:`Tools --> Analyze storage` then lists them: :guilabel:`Restore` saves the finished images to a folder, and
 :guilabel:`Delete` removes them.
 
+The status "other computer" means that another computer uses the same folder, for example on a network drive. Its images can
+be restored too. Only that computer deletes them, because they may still be in use there.
+
 On the command line: :doc:`/cli/analyze`.
 
 .. _tool-settings:

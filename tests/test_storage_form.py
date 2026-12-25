@@ -18,7 +18,7 @@ from myrafgui import app  # noqa: E402
 from myrafgui.forms.analyze import StorageForm, local_time  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
-from myraflib import temp  # noqa: E402
+from myraflib import _writing, temp  # noqa: E402
 from myraflib.config import config  # noqa: E402
 from myraflib.errors import Cancelled  # noqa: E402
 from myraflib.fits import Fits  # noqa: E402
@@ -33,12 +33,12 @@ def keep_leftovers() -> None:
     config.set("temp.auto_clean", False)
 
 
-def _leftover(name: str, *batches: Batch) -> Path:
+def _leftover(name: str, *batches: Batch, computer: str = _writing.COMPUTER) -> Path:
     """Make the session folder of a process that is gone; frame N of a batch holds N."""
     pid = 4_000_000
     while psutil.pid_exists(pid):
         pid += 1
-    path = temp.folder() / f"{temp.PREFIX}{pid}-{name}"
+    path = temp.folder() / f"myraf-{computer}-{pid}-{name}"
     path.mkdir()
     held = []
     for number, (operation, count, finished) in enumerate(batches, start=1):
@@ -51,7 +51,7 @@ def _leftover(name: str, *batches: Batch) -> Path:
             frames.append({"source": f"m51_{index}.fits", "file": file, "finished": index <= finished})
         held.append({"batch": number, "operation": operation, "date": DATE, "frames": frames})
     if batches:
-        (path / temp.MANIFEST).write_text(json.dumps({"pid": pid, "started_at": 0.0, "created": DATE,
+        (path / temp.MANIFEST).write_text(json.dumps({"computer": "obs-2", "started_at": 0.0, "created": DATE,
                                                       "batches": held}), encoding="utf-8")
     return path
 
@@ -122,6 +122,26 @@ def test_sessions_and_batches(window: MainWindow) -> None:
         assert form.ui.summary.text() == summary and _buttons(form) == buttons
     tree.clearSelection()
     assert form.ui.summary.text() == "select a session" and _buttons(form) == (False, False, True)
+
+
+def test_a_session_of_another_computer(window: MainWindow, qtbot: Any, tmp_path: Path) -> None:
+    """It can be restored, but not deleted: it may be in use there."""
+    held, solve = (_leftover(name, *batches, computer="0badc0de")
+                   for name, batches in (("a", [("shift", 3, 2)]), ("solve-b", [])))
+    form = _open(window)
+    first, second = form.items()
+    assert [_texts(item)[-1] for item in (first, second)] == ["other computer"] * 2
+    assert form.ui.summary.text() == f"no leftover files in {temp.folder()}" and _buttons(form) == (False, False, False)
+    form.form.sessions.setCurrentItem(second)
+    assert form.ui.summary.text() == "no finished frames to restore; may be in use on another computer"
+    assert _buttons(form) == (False, False, False)
+    form.form.sessions.setCurrentItem(first)
+    assert form.ui.summary.text() == "restores 2 frame(s) of batch 1 (shift); may be in use on obs-2"
+    assert _buttons(form) == (True, False, False) and form.delete() is None and form.delete_all() is None
+    form.ui.folder.setText(str(tmp_path / "back"))
+    form.ui.runButton.click()
+    _idle(window, qtbot)
+    assert "Restore: wrote to back: 2 file(s)" in _messages(window) and held.is_dir() and solve.is_dir()
 
 
 def test_refresh_keeps_the_selection(window: MainWindow, qtbot: Any) -> None:

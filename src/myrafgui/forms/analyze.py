@@ -5,6 +5,8 @@ in memory. One whose process is gone (a crash, a kill) is a leftover: Restore
 writes the finished frames of one of its batches to the "Save to" folder,
 which must be given, as a new group (``FitsArray.restore``); Delete removes it
 (``temp.clean``) after asking. Sessions of a running MYRaf are only listed.
+One of another computer that uses the same folder can be restored, but not
+deleted: it may be in use there.
 
 By default MYRaf deletes leftovers when it starts, so the list is usually
 empty; the box below it (the setting ``temp.auto_clean``) keeps them. The
@@ -126,7 +128,7 @@ class StorageForm(BaseForm):
         return [item for at in range(tree.topLevelItemCount()) if (item := tree.topLevelItem(at)) is not None]
 
     def leftovers(self) -> list[dict[str, Any]]:
-        """Return the sessions listed that no running MYRaf uses."""
+        """Return the sessions listed that are left over: no running MYRaf uses them."""
         rows = [item.data(0, ROLE) for item in self.items()]
         return [row for row in rows if row["status"] == "leftover"]
 
@@ -147,8 +149,9 @@ class StorageForm(BaseForm):
     def update_summary(self) -> None:
         """Say what Restore would do now; enable the buttons that have something to work on."""
         ui, session, batch, leftovers = self.form, self.session(), self.batch(), self.leftovers()
-        idle, leftover = not self.busy(), session is not None and session["status"] == "leftover"
-        self.ui.runButton.setEnabled(idle and leftover and batch is not None)
+        idle, status = not self.busy(), "" if session is None else session["status"]
+        leftover = status == "leftover"
+        self.ui.runButton.setEnabled(idle and batch is not None and status != "running")
         self.delete_action.setEnabled(idle and leftover)
         ui.deleteButton.setEnabled(idle and leftover)
         ui.deleteAllButton.setEnabled(idle and bool(leftovers))
@@ -158,12 +161,14 @@ class StorageForm(BaseForm):
             text = f"no leftover files in {temp.folder()}"
         elif session is None:
             text = "select a session"
-        elif not leftover:
+        elif status == "running":
             text = "in use by a running MYRaf"
         elif batch is None:
             text = "no finished frames to restore"
         else:
             text = f"restores {batch['finished']} frame(s) of batch {batch['batch']} ({batch['operation']})"
+        if idle and session is not None and status == "other computer":
+            text += f"; may be in use on {session['computer'] or 'another computer'}"
         self.ui.summary.setText(text)
 
     # ----- restoring --------------------------------------------------------------

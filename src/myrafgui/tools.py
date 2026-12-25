@@ -81,7 +81,7 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
         Tool("Import pictures, video or cube", "Make FITS files from pictures, a video or a FITS cube",
              lambda window: window.open_once(ImportForm, "Import", 520, 340)),
         Tool("Analyze storage", "Restore or delete leftover temporary files",
-             lambda window: window.open_once(StorageForm, "Analyze storage", 680, 400).refresh()),
+             lambda window: window.open_once(StorageForm, "Analyze storage", 760, 400).refresh()),
         Tool("Observatories", "Your observatories",
              lambda window: window.open_once(ObservatoriesWindow, "Observatories", 640, 420)),
         Tool("Settings", "Theme, workers, memory, API key",

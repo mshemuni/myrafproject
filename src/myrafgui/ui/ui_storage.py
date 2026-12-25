@@ -90,7 +90,7 @@ class Ui_Storage(object):
 #endif // QT_CONFIG(tooltip)
         self.deleteAllButton.setText(QCoreApplication.translate("Storage", u"Delete all", None))
 #if QT_CONFIG(tooltip)
-        self.deleteAllButton.setToolTip(QCoreApplication.translate("Storage", u"Delete every leftover; sessions of a running MYRaf are kept", None))
+        self.deleteAllButton.setToolTip(QCoreApplication.translate("Storage", u"Delete every leftover; sessions of a running MYRaf and of other computers are kept", None))
 #endif // QT_CONFIG(tooltip)
         pass
     # retranslateUi
