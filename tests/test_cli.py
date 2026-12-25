@@ -1,6 +1,7 @@
 """The ``myraf`` command line interface, run through ``main(argv)``."""
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -765,6 +766,13 @@ def test_config(capsys: pytest.CaptureFixture[str], config_folder: Path) -> None
     assert run(capsys, "config", "reset")[0] == 0
     assert run(capsys, "config", "get", "workers")[1].strip() == "0"
     assert run(capsys, "config", "path")[1].strip() == str(config_folder)
+    run(capsys, "config", "set", "api_key", "my-own-key")
+    for form in ("table", "csv", "json"):  # this is what one copies when asking for help
+        out = run(capsys, "config", "show", "-f", form)[1]
+        assert "my-own-key" not in out and re.search(r"astrometry_apikey\W+\(set\)", out)
+    assert run(capsys, "config", "get", "api_key")[1].strip() == '"my-own-key"'
+    run(capsys, "config", "reset", "api_key")
+    assert "(set)" not in run(capsys, "config", "show")[1]
     code, _, err = run(capsys, "config", "set", "workers", "many")
     assert code == 1 and "workers" in err
 
