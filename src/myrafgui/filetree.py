@@ -365,7 +365,7 @@ class FileTree(QtCore.QObject):
         self.display_requested.emit([path], path.name, shift)
 
     def ask_group_by(self) -> JobDialog | None:
-        """Read the selected group's headers (modal, with Cancel), then let the user choose the keywords."""
+        """Read the selected group's headers (with Cancel), then let the user choose the keywords."""
         groups = self.selected_groups()
         if len(groups) != 1:
             self.window.show_message("Select one group to group by")
@@ -378,8 +378,14 @@ class FileTree(QtCore.QObject):
         count = len(paths)
         dialog = JobDialog(self.window, self.window.jobs, "Group by", f"Reading {count} header" +
                            ("" if count == 1 else "s") + "…", count)
-        dialog.run("Read headers", lambda progress, cancel: read_headers(paths, progress, cancel),
-                   on_result=lambda headers: self.choose_keys(group, headers),
+
+        def choose(headers: Headers) -> None:
+            if self.tree.indexOfTopLevelItem(group) < 0 or self.paths(group) != paths:  # while the job waited
+                self.window.show_message("Group by: the group has changed meanwhile", error=True)
+            else:
+                self.choose_keys(group, headers)
+
+        dialog.run("Read headers", lambda progress, cancel: read_headers(paths, progress, cancel), on_result=choose,
                    on_error=lambda exc: self.window.show_error("Group by", exc),
                    on_cancelled=lambda: self.window.show_message("Group by cancelled"))
         return dialog

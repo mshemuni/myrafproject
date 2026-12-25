@@ -16,9 +16,9 @@
   file of the selected group. With nothing selected they refuse. The line
   under the boxes says which file is shown and what an edit applies to.
 - Edits change the files themselves; the first one asks for confirmation.
-  They run behind the modal progress dialog (so the selection cannot change
-  meanwhile); Cancel stops before the next file. Afterwards the shown header
-  is read again. Success shows no message: the table shows it.
+  They run behind a progress dialog, on the files that were chosen when the
+  button was pressed; Cancel stops before the next file. Afterwards the shown
+  header is read again. Success shows no message: the table shows it.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from astropy.io import fits
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
+from myrafgui.forms.base import ToolWindow
 from myrafgui.groupby import SKIPPED
 from myrafgui.jobs import Reporter
 from myrafgui.messages import error_text
@@ -107,14 +108,15 @@ def show_value(value: Any) -> str:
     return str(value)
 
 
-class HeditWindow(QtWidgets.QWidget):
+class HeditWindow(ToolWindow):
     """Edit the headers of the files chosen in the tree; see the module's description."""
 
+    title = "Edit headers"
+
     def __init__(self, window: MainWindow) -> None:
-        super().__init__()
+        super().__init__(window)
         self.ui = Ui_Hedit()
         self.ui.setupUi(self)
-        self.main = window
         self.shown: Path | None = None
         self.cards: Cards = {}
         self.confirmed = False
@@ -247,7 +249,7 @@ class HeditWindow(QtWidgets.QWidget):
             return str(exc)
         return ""
 
-    def _busy(self) -> bool:
+    def busy(self) -> bool:
         return self.dialog is not None and not self.dialog.ended
 
     def applies_to(self) -> str:
@@ -262,7 +264,7 @@ class HeditWindow(QtWidgets.QWidget):
 
     def _update_buttons(self) -> None:
         refusal = self._refusal()
-        busy = self._busy()
+        busy = self.busy()
         self.ui.deleteButton.setEnabled(bool(self.selected_keys()) and not busy)
         source_ok = not self.ui.fromKey.isChecked() or self.ui.source.currentData() is not None
         self.ui.saveButton.setEnabled(bool(self.key()) and not refusal and not busy and source_ok)
@@ -270,11 +272,6 @@ class HeditWindow(QtWidgets.QWidget):
         self.ui.summary.setText(refusal or f"{shown} · {self.applies_to()}")
 
     # ----- editing ------------------------------------------------------------
-
-    def confirm(self, text: str) -> bool:
-        """Ask the user; return whether they said yes (tests replace this)."""
-        answer = QtWidgets.QMessageBox.question(self, "Edit headers", text)
-        return answer == QtWidgets.QMessageBox.StandardButton.Yes
 
     def save(self) -> JobDialog | None:
         """Add/Update: write Key = Value / Comment to the chosen files (asks once before the first edit).
@@ -304,7 +301,7 @@ class HeditWindow(QtWidgets.QWidget):
 
     def _edit(self, action: str, keys: list[str], value: Any, comment: str | None,
               delete: bool, copy: bool = False) -> JobDialog | None:
-        if self._busy():
+        if self.busy():
             return None
         chosen = self.main.files.targets()
         if chosen is None:
@@ -313,23 +310,31 @@ class HeditWindow(QtWidgets.QWidget):
         paths = chosen[1]  # fixed now: a later selection does not change what this edit changes
         count = len(paths)
         if not self.confirmed:
-            if not self.confirm(f"{action} in {count} file(s)? This changes the files themselves."):
+            if not self.ask(f"{action} in {count} file(s)? This changes the files themselves."):
                 return None
             self.confirmed = True
-        dialog = JobDialog(self.main, self.main.jobs, "Edit headers", f"{action} in {count} file(s)…", count)
+        dialog = JobDialog(self.main, self.main.jobs, self.title, f"{action} in {count} file(s)…", count)
         self.dialog = dialog
         self._update_buttons()
-        dialog.run("Edit headers",
+        typed = self._typed()
+
+        def done(result: EditResult) -> None:
+            self._done(action, paths, result)
+            if not delete and self._typed() == typed:  # not when the next edit was typed while this one waited
+                self.select(*keys)
+
+        dialog.run(self.title,
                    lambda progress, cancel: edit_files(paths, keys, value, comment, delete, progress, cancel, copy),
-                   on_result=lambda result: self._done(action, paths, keys, delete, result),
-                   on_error=lambda exc: self._failed(action, exc))
+                   on_result=done, on_error=lambda exc: self._failed(action, exc),
+                   on_cancelled=lambda: done(EditResult(cancelled=True)))
         return dialog
 
-    def _done(self, action: str, paths: list[Path], keys: list[str], delete: bool, result: EditResult) -> None:
+    def _typed(self) -> tuple[str, str, str]:
+        return self.key(), self.ui.value.text(), self.ui.comment.text()
+
+    def _done(self, action: str, paths: list[Path], result: EditResult) -> None:
         self._update_buttons()
         self.main.files_changed.emit(paths)
-        if not delete:
-            self.select(*keys)
         if result.cancelled:
             self.main.show_message(f"{action}: cancelled")
         elif result.failed:

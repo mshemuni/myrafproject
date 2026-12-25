@@ -157,6 +157,32 @@ def test_cancel_keeps_what_was_imported(window: MainWindow, qtbot: Any, frames: 
     assert "Cancelled: imported 2 of 4 files" in _messages(window)
 
 
+def test_an_import_waits_while_the_window_is_used(window: MainWindow, qtbot: Any, frames: list[Path],
+                                                  long_job: Any) -> None:
+    end = long_job(window)
+    dialog = window.import_files(frames)
+    assert dialog is not None and dialog.isVisible() and QtWidgets.QApplication.activeModalWidget() is None
+    assert dialog.labelText() == "Importing 4 files…\nWaiting until “A long job” is done."
+    end.set()
+    qtbot.waitUntil(lambda: dialog.result_ is not None, timeout=10000)
+    assert dialog.labelText() == "Importing 4 files…" and not dialog.isVisible()
+    assert [group.childCount() for group in window.files.groups()] == [4]
+
+
+def test_an_import_that_waits_is_cancelled_at_once(window: MainWindow, qtbot: Any, frames: list[Path],
+                                                   long_job: Any) -> None:
+    end = long_job(window)
+    dialog, next_ = window.import_files(frames), window.import_files(frames[:1])
+    assert dialog is not None and next_ is not None and window.status.job.text() == "A long job (2 waiting)"
+    dialog.findChild(QtWidgets.QPushButton).click()  # Cancel
+    assert dialog.ended and not dialog.isVisible() and "Cancelled: imported 0 of 4 files" in _messages(window)
+    assert window.status.job.text() == "A long job (1 waiting)"
+    assert window.jobs.current is not None and not window.jobs.current.cancel.is_set()
+    end.set()
+    qtbot.waitUntil(lambda: next_.result_ is not None, timeout=10000)  # the others are not touched
+    assert [group.childCount() for group in window.files.groups()] == [1]
+
+
 def test_read_files_alone(frames: list[Path]) -> None:
     class Quiet:
         def start(self, desc: str, sizes: list[int]) -> None:
@@ -353,6 +379,25 @@ def test_group_by_cancelled_while_reading(window: MainWindow, qtbot: Any, frames
     gate.set()
     qtbot.waitUntil(lambda: "Group by cancelled" in _messages(window), timeout=10000)
     assert len(window.files.groups()) == 1
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_group_by_of_a_group_that_changed_while_it_waited(window: MainWindow, qtbot: Any, frames: list[Path],
+                                                          long_job: Any, monkeypatch: pytest.MonkeyPatch,
+                                                          whole: bool) -> None:
+    _import(window, qtbot, frames)
+    (group,) = window.files.groups()
+    window.files.tree.setCurrentItem(group)
+    end = long_job(window)
+    dialog = window.files.ask_group_by()
+    assert dialog is not None
+    window.files.tree.setCurrentItem(group if whole else group.child(1))
+    window.files.remove()
+    monkeypatch.setattr(window.files, "choose_keys", lambda *args: pytest.fail("these are the headers of other files"))
+    end.set()
+    qtbot.waitUntil(lambda: dialog.ended, timeout=10000)
+    assert "Group by: the group has changed meanwhile" in _messages(window)
+    assert len(window.files.groups()) == (0 if whole else 1)
 
 
 def test_remove_files_and_groups(window: MainWindow, qtbot: Any, frames: list[Path]) -> None:

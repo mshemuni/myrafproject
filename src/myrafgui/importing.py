@@ -1,7 +1,6 @@
-"""Importing files: read them and their statistics as one job, behind a modal :class:`JobDialog`.
+"""Importing files: read them and their statistics as one job, behind a :class:`JobDialog`.
 
-The dialog disables the window until the import ends. Cancel keeps the files
-imported so far: they still make a new group.
+Cancel keeps the files imported so far: they still make a new group.
 """
 
 from __future__ import annotations
@@ -72,7 +71,7 @@ def read_in_background(window: MainWindow, paths: Sequence[Path], use: Callable[
 
 
 class ImportDialog(JobDialog):
-    """The modal progress dialog of one import; Cancel keeps the files imported so far."""
+    """The progress dialog of one import; Cancel keeps the files imported so far."""
 
     def __init__(self, window: MainWindow, paths: Sequence[Path]) -> None:
         count = len(paths)
@@ -85,7 +84,8 @@ class ImportDialog(JobDialog):
     def start(self) -> Job:
         """Show the dialog and start reading."""
         return self.run("Import files", lambda progress, cancel: read_files(self.paths, progress, cancel),
-                        on_result=self._done, on_error=self._failed)
+                        on_result=self._done, on_error=self._failed,
+                        on_cancelled=lambda: self._done(ImportResult(cancelled=True)))
 
     def _done(self, result: ImportResult) -> None:
         self.result_ = result

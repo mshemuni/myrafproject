@@ -124,6 +124,18 @@ class ToolWindow(QtWidgets.QWidget):
         buttons = QtWidgets.QMessageBox.StandardButton
         return QtWidgets.QMessageBox.question(self, self.title, question) == buttons.Yes
 
+    def busy(self) -> bool:
+        """Return whether a job of this window runs or waits."""
+        return False
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802 (Qt's name)
+        """Stay open while the job runs: its result needs the window."""
+        if self.busy():
+            self.main.show_message(f"{self.title} is running: cancel it before closing")
+            event.ignore()
+            return
+        super().closeEvent(event)
+
 
 class BaseForm(ToolWindow):
     """A form of the MDI area; see the module's description."""
@@ -214,7 +226,6 @@ class BaseForm(ToolWindow):
     # ----- running ------------------------------------------------------------
 
     def busy(self) -> bool:
-        """Return whether this form's job runs or waits."""
         return self.job is not None
 
     def folder(self) -> Path | None:
@@ -358,10 +369,6 @@ class BaseForm(ToolWindow):
             self.ui.folder.setText(folder)
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802 (Qt's name)
-        """Stay open while the job runs: its result needs the form."""
-        if self.busy():
-            self.main.show_message(f"{self.title} is running: cancel it before closing")
-            event.ignore()
-            return
-        self.closed.emit()
         super().closeEvent(event)
+        if event.isAccepted():
+            self.closed.emit()
