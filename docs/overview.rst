@@ -90,6 +90,7 @@ Some rules for files:
   ``overwrite=True``.
 - A file is replaced in one step, once the new one is complete, so a crash does not cost you the old one. When only the
   header changes, only the header is written.
+- A file that is write-protected is not changed in place. This is a good way to keep your raw images safe.
 - A file that holds more than one image and its mask and uncertainties is not changed in place, as the rest would be lost.
   Its header can be. A ``.bz2`` file can be replaced, but its header alone cannot be changed.
 - Combining images makes a new one, so :meth:`~myraflib.FitsArray.combine` needs the name of the file to write, and

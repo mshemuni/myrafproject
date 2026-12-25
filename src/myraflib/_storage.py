@@ -267,10 +267,12 @@ _OWN_EXTENSIONS = (MASK_EXTENSION, UNCERTAINTY_EXTENSION, "WCSDVARR", "D2IMARR")
 def rewrite(ccd: CCDData, path: Path, hdu: int | str | None = None) -> None:
     """Replace the file ``path`` with ``ccd``, through a temporary file next to it, so a crash leaves the old file.
 
-    A file holding other extensions than MYRaf's own (mask, uncertainty, WCS
-    lookup tables) is refused: they would be lost. ``.gz`` and ``.bz2`` stay
-    compressed and ``.fz`` is written as a lossless fpack file (see :func:`save`).
+    A file that is write-protected is refused, and so is one holding other extensions
+    than MYRaf's own (mask, uncertainty, WCS lookup tables): they would be lost.
+    ``.gz`` and ``.bz2`` stay compressed and ``.fz`` is written as a lossless fpack
+    file (see :func:`save`).
     """
+    Checker.writable([path])
     with opened(path, lazy_load_hdus=True) as hdul:
         index = _image_hdu_index(hdul, hdu)
         others = [item.name or str(number) for number, item in enumerate(hdus(hdul))

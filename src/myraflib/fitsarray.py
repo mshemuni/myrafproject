@@ -415,12 +415,14 @@ class FitsArray:
 
         Without ``save_to`` every image changes in place (``Fits.<method>``;
         in workers too) and this ``FitsArray`` is returned; the same file or
-        image twice is refused. With ``save_to`` the copies (``Fits._<method>``)
-        are written there and returned as a new ``FitsArray``.
+        image twice is refused, and so is a file that is write-protected. With
+        ``save_to`` the copies (``Fits._<method>``) are written there and
+        returned as a new ``FitsArray``.
         """
         if save_to is not None:
             return self._copies_of(f"_{method}", save_to, *args, **kwargs)
         Checker.unique("images changed in place", [image.path or id(image) for image in self._images])
+        Checker.writable(path for path in self.files() if path is not None)
         self._each(method, *args, parallel=True, **kwargs)
         return self
 
@@ -581,6 +583,7 @@ class FitsArray:
         there and returned instead, and these images are unchanged.
         """
         if save_to is None:
+            Checker.writable(path for path in self.files() if path is not None)
             self._in_process("hedit", "without save_to the edits must reach these images")
             self._each("hedit", keys, values, comments, delete, value_is_key)
             return self
