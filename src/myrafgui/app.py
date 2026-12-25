@@ -32,18 +32,26 @@ def missing_modules() -> list[str]:
 def setup_logging() -> logging.Handler:
     """Send MYRaf's log to ``myraf.log`` in the settings folder, at the ``log.level`` setting; return the handler.
 
-    Only the ``myraflib`` and ``myrafgui`` loggers are set up, not the root
-    logger, so other libraries' logging is left alone. Called once, by :func:`main`.
+    Where that file cannot be written, the log goes to the terminal. Only the ``myraflib`` and ``myrafgui``
+    loggers are set up, not the root logger, so other libraries' logging is left alone. Called once, by
+    :func:`main`.
     """
     from myraflib.config import config
 
-    config.folder.mkdir(parents=True, exist_ok=True)
-    handler = logging.handlers.RotatingFileHandler(config.folder / LOG_FILE, maxBytes=2_000_000,
-                                                   backupCount=LOG_BACKUPS, encoding="utf-8")
+    handler: logging.Handler
+    problem = None
+    try:
+        config.folder.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(config.folder / LOG_FILE, maxBytes=2_000_000,
+                                                       backupCount=LOG_BACKUPS, encoding="utf-8")
+    except OSError as exc:
+        handler, problem = logging.StreamHandler(), exc
     handler.setFormatter(logging.Formatter(LOG_FORMAT))
     for name in PACKAGES:
         logging.getLogger(name).addHandler(handler)
     apply_log_level()
+    if problem is not None:
+        logger.warning("the log is not kept in a file: %s", problem)
     return handler
 
 

@@ -122,14 +122,12 @@ class CombineForm(BaseForm):
         self.form.exposure.setText(weight if scaling == "exposure" and weight != "exposure" else "EXPTIME")
         self._update_fields()
 
-    def save_settings(self) -> None:
-        """Store the options of the kind chosen."""
-        super().save_settings()
+    def values(self) -> dict[str, Any]:
+        """Return the options of the kind chosen."""
         prefix, scaling = f"operations.combine.{SETTINGS[self.kind]}", self.form.scale.currentText()
-        config.set(f"{prefix}.method", METHODS.index(self.form.method.currentText()))
-        config.set(f"{prefix}.clipping", CLIPPINGS.index(self.form.reject.currentText()))
-        keyword = self.form.exposure.text().strip()
-        config.set(f"{prefix}.weight", {"none": "None", "exposure": keyword}.get(scaling, scaling))
+        weight = {"none": "None", "exposure": self.form.exposure.text().strip()}.get(scaling, scaling)
+        return {**super().values(), f"{prefix}.method": METHODS.index(self.form.method.currentText()),
+                f"{prefix}.clipping": CLIPPINGS.index(self.form.reject.currentText()), f"{prefix}.weight": weight}
 
     # ----- fields -------------------------------------------------------------
 

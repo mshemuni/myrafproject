@@ -58,7 +58,7 @@ class StorageForm(BaseForm):
         self.ui.runButton.setText("Restore")
         header = ui.sessions.header()
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
-        ui.autoClean.clicked.connect(lambda on: self.change_setting("temp.auto_clean", on))
+        ui.autoClean.clicked.connect(self._store_auto_clean)
         self.main.settings_changed.connect(self._setting_changed)
         self.delete_action = self._action("Delete", "Del", self.delete)
         self.refresh_action = self._action("Refresh", "F5", self.refresh)
@@ -77,6 +77,10 @@ class StorageForm(BaseForm):
         action.triggered.connect(lambda checked=False: slot())
         self.form.sessions.addAction(action)
         return action
+
+    def _store_auto_clean(self, on: bool) -> None:
+        if not self.main.store({"temp.auto_clean": on}):
+            self.form.autoClean.setChecked(not on)
 
     # ----- the list -------------------------------------------------------------
 

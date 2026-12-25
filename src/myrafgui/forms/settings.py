@@ -178,7 +178,7 @@ class SettingsWindow(ToolWindow):
             value = value.strip()
             widget.setModified(False)
         try:
-            self.change_setting(field.key, field.stored(value))
+            self.main.change_setting(field.key, field.stored(value))
         except (OSError, ValueError) as exc:
             self.main.show_error(self.title, exc)
             self.reread()
@@ -187,14 +187,7 @@ class SettingsWindow(ToolWindow):
         """Put this window's settings back to their defaults, after asking; the astrometry.net key is kept."""
         if not self.ask("Put these settings back to their defaults? Your astrometry.net key is kept."):
             return
-        keys = [field.key for field in self.fields if field.key != API_KEY]
-        changed = [key for key in keys if config.get(key) != config.default(key)]
-        try:
-            for key in changed:
-                config.reset(key)
-                self.main.settings_changed.emit(key)
-        except OSError as exc:
-            self.main.show_error(self.title, exc)
+        self.main.store({field.key: config.default(field.key) for field in self.fields if field.key != API_KEY})
         self.reread()
 
     def _browse(self) -> None:

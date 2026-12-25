@@ -7,7 +7,7 @@ show the same actions, made from :data:`myrafgui.tools.GROUPS`.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from importlib import resources
 from pathlib import Path
 from typing import Any, TypeVar
@@ -34,6 +34,7 @@ from myrafgui.viewer import Viewer
 from myrafgui.widgets import Toaster
 from myraflib import temp, version_string
 from myraflib.config import config
+from myraflib.errors import ConfigError
 
 logger = logging.getLogger(__name__)
 
@@ -280,8 +281,7 @@ class MainWindow(QtWidgets.QMainWindow):
         mode = QtWidgets.QMdiArea.ViewMode
         self.ui.mdi.setViewMode(mode.TabbedView if on else mode.SubWindowView)
         self.ui.mdi.setTabsClosable(True)
-        if config.get("gui.tabs") != on:
-            config.set("gui.tabs", on)
+        self.store({"gui.tabs": on})
 
     def _mdi_menu(self, position: QtCore.QPoint) -> None:
         """Right click on the empty MDI area: Tile, Cascade, Tabs."""
@@ -338,14 +338,40 @@ class MainWindow(QtWidgets.QMainWindow):
             self.disk_notice = Toaster.show_message(self.ui.mdi, message, buttons=(
                 ("Analyze storage", lambda: self.open_tool("Analyze storage")), ("Not now", lambda: None)))
 
+    # ----- settings ---------------------------------------------------------
+
+    def change_setting(self, key: str, value: Any) -> None:
+        """Store a setting, and tell the windows when that changes it."""
+        before = config.get(key)
+        if value != before and config.set(key, value) != before:
+            self.settings_changed.emit(key)
+
+    def store(self, values: Mapping[str, Any]) -> bool:
+        """Store settings by their keys; when they cannot be written, a message says so and this returns ``False``.
+
+        A value that does not fit its setting is left out: a field that is not in use may hold any text.
+        """
+        for key, value in values.items():
+            try:
+                self.change_setting(key, value)
+            except ConfigError as exc:
+                logger.info("setting not stored: %s", exc)
+            except OSError as exc:  # nor can the others
+                self.show_error("The settings cannot be stored", exc)
+                return False
+        return True
+
     # ----- closing ----------------------------------------------------------
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802 (Qt's name)
-        """Save the window's layout; stop a running job (what it finished is kept)."""
-        settings.save_window(self)
+        """Stop a running job (what it finished is kept) and store the window's layout."""
         if self.jobs.busy():
             self.jobs.stop_all()
             self.jobs.wait(10000)
+        try:
+            settings.save_window(self)
+        except OSError as exc:  # it closes all the same
+            logger.warning("the window's layout is not stored: %s", exc)
         if temp.on_disk_notice is self._tell_disk:
             temp.on_disk_notice = None
         super().closeEvent(event)

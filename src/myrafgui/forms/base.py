@@ -8,7 +8,8 @@ and Run. A subclass gives:
   (with ``writes()`` when it can also only show something);
 - ``build()``: put the fields in ``self.ui.body``;
 - ``fields()``: which field holds which setting (read when the form opens, stored on Run);
-  with ``has_defaults = True`` a button puts them back to their defaults;
+  with ``has_defaults = True`` a button puts them back to their defaults. Settings that are
+  not just what a field holds need ``load_settings()`` and ``values()`` too;
 - ``operation()``: read the fields and return the function to run, or raise
   ``ValueError`` to refuse. It is called with the images, and when the form
   ``writes()`` also with the folder to write to (``None``: change the files);
@@ -40,7 +41,6 @@ from myrafgui import style
 from myrafgui.jobs import Job, JobFunction
 from myrafgui.ui.ui_base_form import Ui_BaseForm
 from myraflib.config import config
-from myraflib.errors import ConfigError
 from myraflib.fitsarray import FitsArray, replace_files
 from myraflib.protocol import CancelEvent, Progress
 
@@ -123,12 +123,6 @@ class ToolWindow(QtWidgets.QWidget):
         """Ask the user a yes or no question (tests replace this)."""
         buttons = QtWidgets.QMessageBox.StandardButton
         return QtWidgets.QMessageBox.question(self, self.title, question) == buttons.Yes
-
-    def change_setting(self, key: str, value: Any) -> None:
-        """Store a setting that is not only this window's, and tell the others when that changes it."""
-        before = config.get(key)
-        if config.set(key, value) != before:
-            self.main.settings_changed.emit(key)
 
 
 class BaseForm(ToolWindow):
@@ -213,15 +207,9 @@ class BaseForm(ToolWindow):
             except (OverflowError, TypeError, ValueError) as exc:
                 logger.warning("setting %s not used: %s", key, exc)
 
-    def save_settings(self) -> None:
-        """Store the fields in the settings; one not in use may hold a text that does not fit: it is left out."""
-        for key, widget in self.fields().items():
-            value = field_value(widget)
-            if value != config.get(key):
-                try:
-                    config.set(key, value)
-                except ConfigError as exc:
-                    logger.info("setting not stored: %s", exc)
+    def values(self) -> dict[str, Any]:
+        """Return what Run stores, by setting key: what the fields hold."""
+        return {key: field_value(widget) for key, widget in self.fields().items()}
 
     # ----- running ------------------------------------------------------------
 
@@ -274,7 +262,7 @@ class BaseForm(ToolWindow):
         yes, never = self.confirm(f"{self.title}: change {count} file(s) themselves?\n"
                                   "To keep them, choose a folder in \"Save to\".")
         if never:
-            self.change_setting("gui.confirm_in_place", False)
+            self.main.store({"gui.confirm_in_place": False})
         self.confirmed = yes
         return yes
 
@@ -300,7 +288,7 @@ class BaseForm(ToolWindow):
         there = self._may_replace([] if save_to is None else [save_to] if self.one_file else copies_in(save_to, paths))
         if there is None:
             return None
-        self.save_settings()
+        self.main.store(self.values())
         self.save_to, self.paths = save_to, paths
         self.subject = name if whole else paths[0].name if len(paths) == 1 else f"{len(paths)} files of {name}"
 

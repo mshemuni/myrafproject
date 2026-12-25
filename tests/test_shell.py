@@ -382,6 +382,20 @@ def test_form_dont_ask_again(loaded: MainWindow, qtbot: Any, monkeypatch: pytest
     _idle(loaded, qtbot)
 
 
+def test_settings_that_cannot_be_stored_give_a_message(loaded: MainWindow, qtbot: Any, frames: list[Path],
+                                                       cannot_store: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded.ui.actionTabs.setChecked(True)
+    assert loaded.ui.mdi.viewMode() == QtWidgets.QMdiArea.ViewMode.TabbedView
+    assert _messages(loaded).count("The settings cannot be stored: ") == 1
+    monkeypatch.setattr(AddForm, "confirm", lambda form, text: (True, True))  # yes, and don't ask again
+    form = loaded.open_once(AddForm, "Add")
+    form.number.setValue(5)
+    assert form.run() is not None
+    _idle(loaded, qtbot)
+    assert fits.getdata(frames[0])[0, 0] == 6 and _messages(loaded).count("The settings cannot be stored: ") == 3
+    assert config.get("gui.confirm_in_place") is True and config.get("operations.arithmetic.default_value") == 0
+
+
 def test_form_saves_to_a_folder(loaded: MainWindow, qtbot: Any, frames: list[Path], tmp_path: Path,
                                 monkeypatch: pytest.MonkeyPatch) -> None:
     out = tmp_path / "out"
