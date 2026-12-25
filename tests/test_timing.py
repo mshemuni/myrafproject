@@ -316,6 +316,24 @@ def test_fits_timing_and_set_timing() -> None:
         values.airmass)  # no DATE-OBS: the exposure is centred on the given time
 
 
+@pytest.mark.parametrize(("cards", "said"), [
+    ({"DATE-OBS": "unknown"}, "no readable DATE-AVG or DATE-OBS"), ({"RA": "unknown"}, "cannot read the coordinates"),
+    ({"OBSGEO-L": "east"}, "place of the observatory cannot be read"), ({"OBSGEO-B": 128.76}, "128.76"),
+    ({"OBSGEO-X": "a", "OBSGEO-Y": 1.0, "OBSGEO-Z": 2.0}, "place of the observatory cannot be read")])
+def test_a_header_that_cannot_be_used_is_named(cards: dict[str, Any], said: str) -> None:
+    header = _observed().pure_header()
+    header.update(cards)
+    image = Fits.from_data_header(np.zeros((8, 8)), header)
+    with pytest.raises((HeaderKeyError, CoordinateError)) as raised:
+        image.timing()
+    assert raised.value.args[0].startswith(f"{image.label}: ") and said in raised.value.args[0]
+    if "DATE-OBS" in cards:
+        with pytest.raises(HeaderKeyError, match=f"{image.label}: DATE-OBS = 'unknown' is not a time"):
+            image.shift_time(1, "hour")
+    with pytest.raises(ValueError, match="^airmass="):  # a wrong option is not about the image
+        _observed().timing(airmass="end of it")
+
+
 def test_set_timing_iraf_keys(caplog: pytest.LogCaptureFixture) -> None:
     image = _observed()
     header = image.pure_header()

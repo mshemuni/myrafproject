@@ -246,7 +246,10 @@ def resolve_location(location: Any, header: fits.Header | None = None, west_long
     if isinstance(location, EarthLocation):
         return location
     if location is None:
-        found = location_from_header(header, west_longitude)
+        try:
+            found = location_from_header(header, west_longitude)
+        except (TypeError, ValueError) as exc:
+            raise HeaderKeyError(f"the header's place of the observatory cannot be read: {exc}") from exc
         if found is None:
             raise HeaderKeyError("no observatory given and the header has no OBSGEO/SITELAT/LAT-OBS keywords")
         return found
