@@ -6,6 +6,7 @@ import itertools
 import os
 import stat
 import sys
+import warnings
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ from astropy.nddata import CCDData, InverseVariance, StdDevUncertainty, Variance
 from astropy.table import QTable
 from astropy.wcs import WCS
 
-from myraflib import _readers, _storage
+from myraflib import _readers, _storage, _writing
 from myraflib.errors import FileFormatError, OverwriteError
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray
@@ -550,6 +551,21 @@ def test_read_header_refusals(tmp_path: Path) -> None:
         _storage.read_header(text)
 
 
+@pytest.mark.parametrize("name", ["a.fits", "a.fits.gz"])
+@pytest.mark.parametrize("number", [1, 60], ids=["fits in", "needs more room"])
+def test_a_header_change_keeps_the_rest_and_the_checksums(tmp_path: Path, name: str, number: int) -> None:
+    path, data = tmp_path / name, np.arange(12, dtype=np.uint16).reshape(3, 4)
+    table = fits.BinTableHDU.from_columns([fits.Column("n", "J", array=np.arange(5))], name="NOTES")
+    fits.HDUList([fits.PrimaryHDU(data), fits.ImageHDU(data * 2, name="SECOND"), table]).writeto(path, checksum=True)
+    Fits.from_path(path).hedit([f"KEY{n}" for n in range(number)], 1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # astropy warns about a wrong checksum
+        with fits.open(path, checksum=True) as hdul:
+            assert [hdu.name for hdu in hdul] == ["PRIMARY", "SECOND", "NOTES"]
+            assert (hdul[0].data == data).all() and (hdul[1].data == data * 2).all() and len(hdul[2].data) == 5
+            assert all("CHECKSUM" in hdu.header for hdu in hdul) and hdul[0].header[f"KEY{number - 1}"] == 1
+
+
 def test_header_tables_do_not_read_pixels(small_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def no_pixels(*args: object, **kwargs: object) -> None:
         raise AssertionError("pixels were read")
@@ -573,7 +589,11 @@ def test_in_place_rewrites_the_file(tmp_path: Path, suffix: str) -> None:
     assert image.crop(1, 2, 4, 3) is image and image.path == path
     np.testing.assert_array_equal(Fits.from_path(path).data(), data[2:5, 1:5])  # lossless, also in fpack
     assert Fits.from_path(path).history()[-1].startswith("crop(")
-    assert not list(tmp_path.glob(".myraf-*"))  # the temporary file is gone
+    assert os.listdir(tmp_path) == [path.name]  # nothing else is left
+    if suffix == ".fits.gz":  # it holds the name that it was packed with: gunzip -N uses it
+        assert path.read_bytes()[10:].startswith(b"frame.fits\0")
+        assert Fits.from_path(path).hedit("OBJECT", "y").path == path
+        assert path.read_bytes()[10:].startswith(b"frame.fits\0")
     with fits.open(path) as hdul:
         assert (suffix == ".fits.fz") == isinstance(hdul[-1], fits.CompImageHDU)
 
@@ -583,18 +603,20 @@ def test_in_place_rewrites_the_file(tmp_path: Path, suffix: str) -> None:
 @pytest.mark.parametrize("mode", [0o600, 0o640, 0o666])
 def test_in_place_keeps_the_permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int,
                                         name: str) -> None:
-    path, save, meanwhile = tmp_path / name, _storage.save, []
-    save(CCDData(np.ones((4, 4), dtype=np.float32), unit="adu"), path)
+    path, move, meanwhile = tmp_path / name, _writing.move, []
+    _storage.save(CCDData(np.ones((4, 4), dtype=np.float32), unit="adu"), path)
     path.chmod(mode)
 
-    def saved(ccd: CCDData, file: Path, **options: Any) -> None:
-        save(ccd, file, **options)
-        meanwhile.append(stat.S_IMODE(file.stat().st_mode))
+    def moved(new: Path, file: Path) -> None:
+        meanwhile.append((stat.S_IMODE(new.parent.stat().st_mode), stat.S_IMODE(new.stat().st_mode)))
+        move(new, file)
 
-    monkeypatch.setattr(_storage, "save", saved)
+    monkeypatch.setattr(_writing, "move", moved)
     Fits.from_path(path).imarith(1, "+")
     assert stat.S_IMODE(path.stat().st_mode) == mode and Fits.from_path(path).data()[0, 0] == 2
-    assert meanwhile == [0o600]  # nobody else could read the new file before it was in its place
+    Fits.from_path(path).hedit([f"KEY{number}" for number in range(40)], 1)  # needs more room
+    assert stat.S_IMODE(path.stat().st_mode) == mode and Fits.from_path(path).pure_header()["KEY39"] == 1
+    assert meanwhile == [(0o700, mode)] * 2  # nobody else could reach the new file before it was in its place
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="files have no group there")
@@ -630,7 +652,7 @@ def test_another_group_does_not_get_the_rights_of_the_old_one(monkeypatch: pytes
 
     monkeypatch.setattr(os, "chown", refuse)
     new = File(1000, 0o600)
-    _storage._keep_access(File(20, before), new)  # type: ignore[arg-type]
+    _writing.keep_access(File(20, before), new)  # type: ignore[arg-type]
     assert (new.st_gid, new.st_mode) == (1000, after)
 
 

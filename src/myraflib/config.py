@@ -26,7 +26,6 @@ import logging
 import math
 import os
 import platform
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any
@@ -34,6 +33,7 @@ from typing import Any
 from astropy import units as u
 from astropy.coordinates import EarthLocation
 
+from myraflib import _writing
 from myraflib.errors import ConfigError
 from myraflib.utils import Checker, Fixer
 
@@ -189,17 +189,12 @@ class Config:
             logger.warning("%s could not be read: it is kept as %s", path, kept.name)
 
     def _write(self, name: str, content: dict[str, Any]) -> None:
-        folder = self.folder
-        folder.mkdir(parents=True, exist_ok=True)
-        handle, temporary = tempfile.mkstemp(prefix=f".{name}.", dir=folder)
-        try:
-            with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                json.dump(content, stream, indent=2)
-            self._keep_broken(folder / name)
-            os.replace(temporary, folder / name)
-        except BaseException:
-            Path(temporary).unlink(missing_ok=True)
-            raise
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _writing.replacing(path) as new:
+            new.touch(mode=0o600)  # for nobody else: the settings hold the API key
+            new.write_text(json.dumps(content, indent=2), encoding="utf-8")
+            self._keep_broken(path)
 
     # ----- settings -------------------------------------------------------
 

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import glob
 import logging
-import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, overload
@@ -21,7 +20,7 @@ import numpy.typing as npt
 from astropy.table import MaskedColumn, QTable, vstack
 
 from myraflib import (
-    _astrometry, _calibration, _geometry, _header, _photometry, _plotting, _readers, _timing, _worker, temp,
+    _astrometry, _calibration, _geometry, _header, _photometry, _plotting, _readers, _timing, _worker, _writing, temp,
 )
 from myraflib.errors import (
     Cancelled, FileFormatError, HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError,
@@ -1114,10 +1113,12 @@ def replace_files(folder: str | Path, write: Callable[[Path], FitsArray]) -> Fit
     """
     target = Path(folder)
     target.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".myraf-", dir=target) as ready:  # on the same disk
-        images = write(Path(ready))
-        files = [path.replace(target / path.name) for path in images.files() if path is not None]
-    return images._new([Fits.from_path(path) for path in files])
+    with _writing.hidden_folder(target) as ready:
+        images = write(ready)
+        files = [path for path in images.files() if path is not None]
+        for path in files:
+            _writing.move(path, target / path.name)
+    return images._new([Fits.from_path(target / path.name) for path in files])
 
 
 class _Output:

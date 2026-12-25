@@ -4,6 +4,8 @@ import json
 import math
 import platform
 import re
+import stat
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -147,6 +149,14 @@ def test_a_file_of_version_3_counts_as_a_whole(config_folder: Path, monkeypatch:
     assert (config.get("display.interval"), config.get("workers"), config.get("ZMag")) == (100, 8, 21)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a file has the rights of its folder there")
+def test_the_settings_are_for_nobody_else(config_folder: Path) -> None:
+    config.set("api_key", "secret")
+    config.set("ZMag", 20)
+    assert [path.name for path in config_folder.iterdir()] == ["settings.json"]
+    assert stat.S_IMODE((config_folder / "settings.json").stat().st_mode) == 0o600
+
+
 @pytest.mark.parametrize("content", ["{not json", "[1, 2]"])
 def test_broken_file_falls_back(config_folder: Path, content: str, caplog: pytest.LogCaptureFixture) -> None:
     config_folder.mkdir(parents=True)
@@ -245,9 +255,9 @@ def test_fixer_like() -> None:
 
 
 def test_write_failure_leaves_no_temporary(config_folder: Path) -> None:
-    with mock.patch("json.dump", side_effect=OSError("disk full")), pytest.raises(OSError):
+    with mock.patch.object(Path, "write_text", side_effect=OSError("disk full")), pytest.raises(OSError):
         config.set("ZMag", 20)
-    assert not list(config_folder.glob(".settings.json.*"))
+    assert list(config_folder.iterdir()) == []
 
 
 # ----- observatories ----------------------------------------------------------------
