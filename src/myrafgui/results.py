@@ -272,7 +272,7 @@ def export_table(window: MainWindow, parent: QtWidgets.QWidget, model: TableMode
         model.write(path)
     except Exception as exc:
         logger.exception("export to %s failed", path)
-        window.show_message(f"Export failed: {exc}", error=True)
+        window.show_error("Export failed", exc)
         return None
     window.show_message(f"Exported {len(model.rows)} row(s) to {path.name}")
     return path

@@ -9,8 +9,9 @@ and Run. A subclass gives:
 - ``build()``: put the fields in ``self.ui.body``;
 - ``fields()``: which field holds which setting (read when the form opens, stored on Run);
   with ``has_defaults = True`` a button puts them back to their defaults;
-- ``operation(save_to)``: read the fields and return the function to run on
-  the files, or raise ``ValueError`` to refuse;
+- ``operation()``: read the fields and return the function to run, or raise
+  ``ValueError`` to refuse. It is called with the images, and when the form
+  ``writes()`` also with the folder to write to (``None``: change the files);
 - ``done(result)``, only to do more than usual with the result: tables open
   in a result window and images are handled here.
 
@@ -19,16 +20,16 @@ selected group's), as a background job: the window stays usable, and the
 status bar shows progress and Cancel. Without a "Save to" folder the files
 themselves are changed, after asking once per form (the setting
 ``gui.confirm_in_place``); the tree's statistics and the viewers are then
-read again. With one, the new files become a new group in the tree.
+read again. With one, the new files become a new group in the tree; those that
+exist there are replaced only after asking, when all the new ones are ready.
 A form that makes one file from many (``one_file = True``) has "Save as"
-instead: ``save_to`` is that file, and an existing one is replaced only after
-asking. A form cannot be closed while its job runs.
+instead: ``save_to`` is that file. A form cannot be closed while its job runs.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -40,7 +41,8 @@ from myrafgui.jobs import Job, JobFunction
 from myrafgui.ui.ui_base_form import Ui_BaseForm
 from myraflib.config import config
 from myraflib.errors import ConfigError
-from myraflib.fitsarray import FitsArray
+from myraflib.fitsarray import FitsArray, replace_files
+from myraflib.protocol import CancelEvent, Progress
 
 if TYPE_CHECKING:
     from myrafgui.main_window import MainWindow
@@ -48,7 +50,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-Operation = Callable[[FitsArray], Any]
+Operation = Callable[..., Any]  # f(images), or f(images, save_to) when the form writes images
+KEPT = "the files already finished are kept"  # after Cancel
 IMAGES = "FITS images (*.fits *.fit *.fts *.fits.gz *.fits.bz2 *.fits.fz *.fz *.gz *.bz2);;All files (*)"
 
 
@@ -83,6 +86,11 @@ def set_field(widget: QtWidgets.QWidget, value: Any) -> None:
         widget.setText(str(value))
     else:
         raise TypeError(f"cannot show a value in a {type(widget).__name__}")
+
+
+def copies_in(folder: Path, paths: Sequence[Path]) -> list[Path]:
+    """Return the files that copies of the images ``paths`` are written to in ``folder``: each has the image's name."""
+    return [folder / path.resolve().name for path in paths]  # the library follows links
 
 
 def read_number(text: str, name: str) -> float:
@@ -164,11 +172,13 @@ class BaseForm(ToolWindow):
         """Return the fields kept in the settings, by setting key."""
         return {}
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         """Read the fields and return what to run on the files; raise ``ValueError`` to refuse.
 
         Called on the main thread; the function returned runs on the job's
-        thread, so it must not touch any widget.
+        thread, so it must not touch any widget. When the form writes images,
+        it writes them to the folder it is given, not to :meth:`folder`: files
+        that are replaced are written next to the old ones first.
         """
         raise NotImplementedError
 
@@ -247,9 +257,15 @@ class BaseForm(ToolWindow):
         yes = box.exec() == QtWidgets.QMessageBox.StandardButton.Yes
         return yes, yes and never.isChecked()
 
-    def _may_replace(self, path: Path) -> bool:
-        """Ask before replacing the file ``path``, every time."""
-        return not path.exists() or self.ask(f"{path.name} exists in {path.parent}. Replace it?")
+    def _may_replace(self, files: Sequence[Path]) -> list[Path] | None:
+        """Ask before replacing ``files``, all of one folder; return those that exist, or ``None`` for no."""
+        there = [path for path in dict.fromkeys(files) if path.exists()]
+        if not there:
+            return []
+        folder = there[0].parent
+        question = (f"{there[0].name} exists in {folder}. Replace it?" if len(files) == 1
+                    else f"{len(there)} of the files exist in {folder}. Replace them?")
+        return there if self.ask(question) else None
 
     def _may_change(self, count: int) -> bool:
         """Ask before changing the files themselves, once per form and only while the setting is on."""
@@ -272,25 +288,27 @@ class BaseForm(ToolWindow):
             return None
         group, paths, whole = chosen  # fixed now: a later selection does not change what this run works on
         name = self.main.files.name(group)
-        save_to = self.folder()
-        try:
-            operation = self.operation(save_to)
-        except ValueError as exc:
-            self.main.show_message(f"{self.title}: {exc}", error=True)
-            return None
-        writes = self.writes()
+        writes, save_to = self.writes(), self.folder()
         in_place = writes and save_to is None
+        try:
+            operation = self.operation()
+        except ValueError as exc:
+            self.main.show_error(self.title, exc)
+            return None
         if in_place and not self._may_change(len(paths)):
             return None
-        if self.one_file and save_to is not None and not self._may_replace(save_to):
+        there = self._may_replace([] if save_to is None else [save_to] if self.one_file else copies_in(save_to, paths))
+        if there is None:
             return None
         self.save_settings()
         self.save_to, self.paths = save_to, paths
         self.subject = name if whole else paths[0].name if len(paths) == 1 else f"{len(paths)} files of {name}"
 
-        def ended() -> None:
-            if in_place:  # also after an error or Cancel: some files may have changed
-                self.main.refresh_files(paths)
+        def work(progress: Progress, cancel: CancelEvent) -> Any:
+            images = FitsArray.from_paths(paths, progress=progress, cancel=cancel)
+            if save_to is not None and there and not self.one_file:
+                return replace_files(save_to, lambda folder: operation(images, folder))
+            return operation(images, save_to) if writes else operation(images)
 
         def result(value: Any) -> None:
             if save_to is not None and isinstance(value, FitsArray):
@@ -298,17 +316,18 @@ class BaseForm(ToolWindow):
                 self.main.add_files(files, f"{self.title} · {save_to.name}")
             self.done(value)
 
-        return self.start(
-            self.title,
-            lambda progress, cancel: operation(FitsArray.from_paths(paths, progress=progress, cancel=cancel)),
-            result, ended, "; the files already finished are kept" if writes and not self.one_file else "")
+        if not writes or self.one_file:  # one file is written at the very end, and ``done`` shows it
+            return self.start(self.title, work, result)
+        return self.start(self.title, work, result, changes=paths if in_place else there,
+                          kept="no file was replaced" if there else KEPT)
 
     def start(self, name: str, function: JobFunction, result: Callable[[Any], object],
-              ended: Callable[[], object] | None = None, kept: str = "") -> Job | None:
+              ended: Callable[[], object] | None = None, changes: Sequence[Path] = (), kept: str = "") -> Job | None:
         """Run ``function`` as this form's job ``name`` and give its result to ``result``; ``None`` when one runs.
 
-        ``ended`` is called first, also after an error or Cancel; ``kept``
-        is added to the message about Cancel.
+        ``changes`` are the files the job may change: they are read again in the
+        tree and the viewers. That and ``ended`` come first, also after an error
+        or Cancel. ``kept`` is what the message about Cancel says about the files.
         """
         if self.busy():
             self.main.show_message(f"{self.title}: wait until its job is done")
@@ -317,6 +336,8 @@ class BaseForm(ToolWindow):
         def end() -> None:
             self.job = None
             self.update_summary()
+            if changes:
+                self.main.refresh_files(changes)
             if ended is not None:
                 ended()
 
@@ -326,11 +347,11 @@ class BaseForm(ToolWindow):
 
         def failed(exc: BaseException) -> None:
             end()
-            self.main.show_message(f"{name} failed: {exc}", error=True)
+            self.main.show_error(f"{name} failed", exc)
 
         def cancelled() -> None:
             end()
-            self.main.show_message(f"{name}: cancelled{kept}")
+            self.main.show_message(f"{name}: cancelled" + (f"; {kept}" if kept else ""))
 
         self.job = self.main.jobs.submit(name, function, on_result=finished, on_error=failed, on_cancelled=cancelled)
         self.update_summary()

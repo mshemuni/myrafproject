@@ -180,7 +180,7 @@ class ObservatoriesWindow(ToolWindow):
         self.main.observatories_changed.emit()
 
     def _refused(self, exc: BaseException) -> None:
-        self.main.show_message(f"{self.title}: {exc}", error=True)
+        self.main.show_error(self.title, exc)
 
     def remove(self) -> None:
         """Remove the user's observatory in the fields, after asking."""

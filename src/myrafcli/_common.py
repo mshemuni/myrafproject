@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -207,14 +206,14 @@ def note(args: argparse.Namespace, message: str) -> None:
 
 
 def write_images(args: argparse.Namespace, images: FitsArray,
-                 run: Callable[[FitsArray, str | None], FitsArray]) -> int:
+                 run: Callable[[FitsArray, str | Path | None], FitsArray]) -> int:
     """Run ``run(images, save_to)``: in place, or as copies in ``--output-dir``; return the exit code.
 
     - No ``--output-dir``: the files themselves change (``save_to=None``).
-    - ``--output-dir``: each copy is written there as soon as it is made, and
-      an existing file stops the batch.
+    - ``--output-dir``: each copy is written there as soon as it is made; if one of the
+      files exists, nothing is done.
     - ``--output-dir`` with ``--overwrite``: the copies replace what is there when
-      all of them are ready. After an error, or Ctrl+C, the folder is as it was.
+      all of them are ready (see ``replace_files``).
     """
     if not args.output_dir:
         if args.overwrite:
@@ -222,16 +221,11 @@ def write_images(args: argparse.Namespace, images: FitsArray,
         run(images, None)
         note(args, f"changed {len(images)} file(s) in place")
         return 0
-    if args.overwrite:
-        folder = Path(args.output_dir)
-        folder.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".myraf-", dir=folder) as ready:  # on the same disk
-            count = len(run(images, ready))
-            for path in Path(ready).iterdir():
-                path.replace(folder / path.name)
-    else:
-        count = len(run(images, args.output_dir))
-    note(args, f"wrote {count} image(s) to {args.output_dir}")
+    from myraflib.fitsarray import replace_files
+
+    made = (replace_files(args.output_dir, lambda folder: run(images, folder)) if args.overwrite
+            else run(images, args.output_dir))
+    note(args, f"wrote {len(made)} image(s) to {args.output_dir}")
     return 0
 
 

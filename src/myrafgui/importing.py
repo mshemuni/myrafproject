@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from myrafgui.filetree import STATS, Imported
 from myrafgui.jobs import Job, Reporter
+from myrafgui.messages import error_text
 from myrafgui.widgets import JobDialog
 from myraflib.fits import Fits
 
@@ -48,7 +49,7 @@ def read_files(paths: Sequence[Path], progress: Reporter, cancel: threading.Even
                 table = Fits.from_path(path).imstat()
             except Exception as exc:
                 logger.warning("cannot import %s: %s", path, exc)
-                result.failed.append((path, str(exc)))
+                result.failed.append((path, error_text(exc)))
             else:
                 result.entries.append(Imported(path, {key: table[key][0] for key in STATS}))
             progress.advance(0)
@@ -102,4 +103,4 @@ class ImportDialog(JobDialog):
             window.show_message(". ".join(parts), error=bool(result.failed))
 
     def _failed(self, exc: BaseException) -> None:
-        self.window_.show_message(f"Import failed: {exc}", error=True)
+        self.window_.show_error("Import failed", exc)

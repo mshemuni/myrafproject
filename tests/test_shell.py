@@ -16,12 +16,16 @@ from myrafgui import app  # noqa: E402
 from myrafgui.forms.base import BaseForm, Operation, field_value, set_field  # noqa: E402
 from myrafgui.hedit import HeditWindow  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
+from myrafgui.messages import WORDS, error_text  # noqa: E402
 from myrafgui.palette import plain  # noqa: E402
 from myrafgui.statusbar import SegmentedBar  # noqa: E402
 from myrafgui.tools import GROUPS  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
 from myraflib.config import config  # noqa: E402
 from myraflib.errors import Cancelled  # noqa: E402
+from myraflib.fits import Fits  # noqa: E402
+from myraflib.fitsarray import FitsArray  # noqa: E402
+from myraflib.utils import Checker  # noqa: E402
 
 
 @pytest.fixture
@@ -67,6 +71,7 @@ class AddForm(BaseForm):
     makes_images = True
     gate: threading.Event | None = None
     fail: BaseException | None = None
+    fail_after: BaseException | None = None
 
     def build(self) -> None:
         self.number = QtWidgets.QDoubleSpinBox(self.ui.body)
@@ -74,17 +79,20 @@ class AddForm(BaseForm):
     def fields(self) -> Mapping[str, QtWidgets.QWidget]:
         return {"operations.arithmetic.default_value": self.number}
 
-    def operation(self, save_to: Path | None) -> Operation:
-        number, gate, fail = self.number.value(), self.gate, self.fail
+    def operation(self) -> Operation:
+        number, gate, fail, fail_after = self.number.value(), self.gate, self.fail, self.fail_after
         if number == 0:
             raise ValueError("nothing to add")
 
-        def add(images: Any) -> Any:
+        def add(images: Any, save_to: Path | None) -> Any:
             if gate is not None:
                 gate.wait(10)
             if fail is not None:
                 raise fail
-            return images.imarith(number, "+", save_to=save_to)
+            made = images.imarith(number, "+", save_to=save_to)
+            if fail_after is not None:
+                raise fail_after
+            return made
 
         return add
 
@@ -95,8 +103,8 @@ class MeanForm(BaseForm):
     title = "Means"
     result: Any = None
 
-    def operation(self, save_to: Path | None) -> Operation:
-        assert save_to is None
+    def operation(self) -> Operation:
+        assert self.folder() is None
         return lambda images: images.imstat()
 
     def done(self, result: Any) -> None:
@@ -388,6 +396,84 @@ def test_form_saves_to_a_folder(loaded: MainWindow, qtbot: Any, frames: list[Pat
     assert loaded.files.stats(made.child(2))["mean"] == pytest.approx(8)
 
 
+def test_form_asks_before_it_replaces_files(loaded: MainWindow, qtbot: Any, frames: list[Path], tmp_path: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    for path in frames[1:]:
+        fits.PrimaryHDU(np.zeros((6, 8), dtype=np.float32)).writeto(out / path.name)
+    before = {path.name: path.read_bytes() for path in out.iterdir()}
+    viewer = loaded.display([out / frames[1].name], "old")
+    form = loaded.open_once(AddForm, "Add")
+    form.ui.folder.setText(str(out))
+    asked: list[str] = []
+    answers = [False, True, True, True]
+    monkeypatch.setattr(form, "ask", lambda question: asked.append(question) or answers.pop(0))
+    monkeypatch.setattr(form, "confirm", lambda text: pytest.fail("the files themselves are not changed"))
+    assert form.run() is None and "nothing to add" in _messages(loaded) and not asked  # refused before asking
+    form.number.setValue(5)
+    assert form.run() is None  # said no
+    form.fail_after = RuntimeError("disk full")  # all three were written by then
+    form.run()
+    _idle(loaded, qtbot)
+    assert "Add failed: disk full" in _messages(loaded)
+    form.fail_after = Cancelled("cancelled")
+    form.run()
+    _idle(loaded, qtbot)
+    assert "Add: cancelled; no file was replaced" in _messages(loaded)
+    assert {path.name: path.read_bytes() for path in out.iterdir()} == before
+    form.fail_after = None
+    form.run()
+    _idle(loaded, qtbot)
+    assert asked == [f"2 of the files exist in {out}. Replace them?"] * 4
+    assert [fits.getdata(out / path.name)[0, 0] for path in frames] == [6, 7, 8] and len(list(out.iterdir())) == 3
+    assert loaded.files.paths(loaded.files.group("Add · out")) == [out / path.name for path in frames]
+    assert viewer.frame is not None and viewer.frame.data[0, 0] == 7
+
+
+def test_form_does_not_replace_a_file_that_came_later(loaded: MainWindow, qtbot: Any, frames: list[Path],
+                                                      tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    out = tmp_path / "out"
+    form = loaded.open_once(AddForm, "Add")
+    monkeypatch.setattr(form, "ask", lambda question: pytest.fail("asked"))
+    form.ui.folder.setText(str(out))
+    form.number.setValue(5)
+    form.gate = threading.Event()
+    form.run()
+    out.mkdir()
+    (out / frames[2].name).write_bytes(b"mine")
+    form.gate.set()
+    _idle(loaded, qtbot)
+    assert _messages(loaded).endswith(f"Add failed: {out / frames[2].name} exists")  # no advice for a script
+    assert [path.read_bytes() for path in out.iterdir()] == [b"mine"]
+
+
+def test_errors_are_in_the_words_of_the_window(window: MainWindow, tmp_path: Path) -> None:
+    packed = tmp_path / "a.fits.bz2"
+    fits.writeto(packed, np.ones((4, 4), np.int16))
+
+    def said(function: Any, *arguments: Any) -> str:
+        with pytest.raises(Exception) as raised:  # noqa: PT011
+            function(*arguments)
+        return error_text(raised.value)
+
+    assert said(Checker.overwrite, [packed], False) == f"{packed} exists"
+    corrected = said(Checker.not_corrected, {"FLATCOR": "done"}, "FLATCOR", "flat", False)
+    assert corrected == ("the image is already flat corrected (FLATCOR = 'done'); "
+                         "tick “Correct again” to correct it again")
+    assert said(Checker.resampling, "sinc", "wrap", False).endswith("'spline3', or tick “IRAF’s exact pixels”")
+    assert said(Fits.from_path(packed).hedit, "A", 1) == (
+        f"{packed.name}: a bzip2 file cannot be edited in place; write a copy")
+    images = FitsArray([Fits.from_path(packed)])
+    assert said(images.ccdproc, images[0]).endswith("leave it out, or write copies")
+    assert said(Fits.from_path(packed).shift_time, 1) == f"{packed}: the header has no 'DATE-OBS' keyword"  # no quotes
+    assert error_text(RuntimeError()) == "RuntimeError"
+    for tool, field in (("CCDProc", "force"), ("Shift", "matchIraf")):  # the fields have these names
+        window.tools[tool].trigger()
+        (box,) = [box for box in window.ui.mdi.findChildren(QtWidgets.QCheckBox) if box.objectName() == field]
+        assert any(f"“{box.text()}”" in words for words in WORDS.values())
+
+
 def test_form_errors_cancel_and_closing(loaded: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(AddForm, "confirm", lambda form, text: (True, False))
     form = loaded.open_once(AddForm, "Add")
@@ -421,7 +507,7 @@ def test_form_with_a_table(loaded: MainWindow, qtbot: Any) -> None:
 def test_operation_is_the_forms_own(window: MainWindow) -> None:
     form = window.open_once(BaseForm, "Base")
     with pytest.raises(NotImplementedError):
-        form.operation(None)
+        form.operation()
 
 
 def test_added_files_that_cannot_be_read(window: MainWindow, qtbot: Any, tmp_path: Path) -> None:

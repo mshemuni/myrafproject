@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import glob
 import logging
-from collections.abc import Iterator, Sequence
+import tempfile
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, overload
 
@@ -23,8 +24,7 @@ from myraflib import (
     _astrometry, _calibration, _geometry, _header, _photometry, _plotting, _readers, _timing, _worker, temp,
 )
 from myraflib.errors import (
-    Cancelled, FileFormatError, HeaderKeyError, OverCorrectionError, OverwriteError, ShapeMismatchError,
-    UnitMismatchError,
+    Cancelled, FileFormatError, HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError,
 )
 from myraflib.fits import Fits
 from myraflib.protocol import CancelEvent, Progress
@@ -224,13 +224,7 @@ class FitsArray:
         """
         output = None
         if save_to is not None:
-            Checker.unique("output file names", names)
-            folder = Path(save_to)
-            taken = next((folder / name for name in names if (folder / name).exists()), None)
-            if taken is not None and not overwrite:
-                raise OverwriteError(f"{taken} exists; pass overwrite=True to replace it")
-            folder.mkdir(parents=True, exist_ok=True)
-            output = _Output(names, directory=folder, overwrite=overwrite)
+            output = _Output.in_folder(save_to, names, overwrite)
         elif not temp.fits_in_memory(estimate):
             session = temp.session()
             output = _Output(names, session=session, batch=session.start_batch(operation, names))
@@ -443,21 +437,17 @@ class FitsArray:
         snapshot._label = other.label  # the history names the image, not the copy
         return snapshot
 
-    def _copies_of(self, method: str, save_to: str | Path | None, *args: Any, overwrite: bool = False,
-                   **kwargs: Any) -> FitsArray:
+    def _copies_of(self, method: str, save_to: str | Path | None, *args: Any, **kwargs: Any) -> FitsArray:
         """Return the new images ``method`` makes from each image, keeping each one's output name.
 
-        With ``save_to`` each result is written there under its output name
-        (replacing a file there only with ``overwrite``).
-        Otherwise results stay in memory if they fit the memory budget, and
-        spill to temporary files if they do not.
+        With ``save_to`` each result is written there under its output name; if a
+        file with one of these names is there already, nothing is done. Otherwise
+        results stay in memory if they fit the memory budget, and spill to
+        temporary files if they do not.
         """
         output = None
         if save_to is not None:
-            Checker.unique("output file names", self._names)
-            target = Path(save_to)
-            target.mkdir(parents=True, exist_ok=True)
-            output = _Output(self._names, directory=target, overwrite=overwrite)
+            output = _Output.in_folder(save_to, self._names)
         elif self._images and not temp.fits_in_memory(self._batch_bytes()):
             session = temp.session()
             output = _Output(self._names, session=session,
@@ -573,14 +563,12 @@ class FitsArray:
 
         An image keeps the name of the file it came from, whatever was done to it; one that never
         had a file is ``memory_N.fits``. Two images with the same name are refused, and so are
-        files that are there already, unless ``overwrite``. ``dtype`` is as for :meth:`Fits.save`.
+        files that are there already, unless ``overwrite``; then nothing is written.
+        ``dtype`` is as for :meth:`Fits.save`.
         """
-        Checker.unique("output file names", self._names)
-        folder = Path(directory)
-        folder.mkdir(parents=True, exist_ok=True)
-        saved = [image.save(folder / name, overwrite=overwrite, dtype=dtype)
-                 for image, name in zip(self._images, self._names, strict=True)]
-        return self._new(saved)
+        output = _Output.in_folder(directory, self._names, overwrite)
+        return self._new([image.save(output.target(index)[0], overwrite=overwrite, dtype=dtype)
+                          for index, image in enumerate(self._images)])
 
     # ----- header and arithmetic ----------------------------------------
 
@@ -886,8 +874,7 @@ class FitsArray:
         if not self._images:
             raise ValueError("nothing to combine")
         target = Path(save_to)
-        if target.exists() and not overwrite:  # before the work, not after it
-            raise OverwriteError(f"{target} exists; pass overwrite=True to replace it")
+        Checker.overwrite([target], overwrite)  # before the work, not after it
         ccds = self._each("_loaded", desc=name)
         result = _calibration.combine(ccds, labels=self.labels(), **params)
         return self._images[0]._derived(result, name, {"images": self.labels(), **params}).save(target, overwrite)
@@ -907,13 +894,17 @@ class FitsArray:
                        overwrite: bool = False) -> FitsArray:
         """Write the sky background of every image to the folder ``save_to`` (see :meth:`Fits.background_map`).
 
-        Files that are there already are refused unless ``overwrite``; the files of these images are
-        never replaced.
+        Files that are there already are refused unless ``overwrite``: then they are replaced when all
+        the maps are ready. The files of these images are never replaced.
         """
         targets = {(Path(save_to) / name).resolve() for name in self._names}
         if targets & {self._identity(image) for image in self._images}:
             raise ValueError(f"the maps would replace the images themselves: choose another folder than {save_to}")
-        return self._copies_of("_background_map", save_to, box_size, filter_size, rms, overwrite=overwrite)
+
+        def write(folder: str | Path) -> FitsArray:
+            return self._copies_of("_background_map", folder, box_size, filter_size, rms)
+
+        return replace_files(save_to, write) if overwrite else write(save_to)
 
     def extract(self, threshold: float = 1.5, n_pixels: int = 5, deblend: bool = True, n_levels: int = 32,
                 contrast: float = 0.005, box_size: int = 64, filter_size: int = 3) -> QTable:
@@ -1087,6 +1078,20 @@ class FitsArray:
         return self._images_of("set_timing", save_to, *options, iraf_keys, each={"values": values})
 
 
+def replace_files(folder: str | Path, write: Callable[[Path], FitsArray]) -> FitsArray:
+    """Return the images that ``write`` makes, in ``folder``, where they replace the files with their names.
+
+    ``write`` gets a hidden folder there to write them to, and they are moved when all of them are
+    ready. After an error, a cancel or Ctrl+C the files in ``folder`` are as they were.
+    """
+    target = Path(folder)
+    target.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".myraf-", dir=target) as ready:  # on the same disk
+        images = write(Path(ready))
+        files = [path.replace(target / path.name) for path in images.files() if path is not None]
+    return images._new([Fits.from_path(path) for path in files])
+
+
 class _Output:
     """Where a batch's image results are written: ``save_to`` (a folder) or a temporary-session batch."""
 
@@ -1095,6 +1100,19 @@ class _Output:
         self.names, self.session, self.batch, self.overwrite = list(names), session, batch, overwrite
         # Absolute: workers keep the folder they were started in, and this process may have changed its own since.
         self.directory = directory.absolute() if directory is not None else None
+
+    @classmethod
+    def in_folder(cls, folder: str | Path, names: Sequence[str], overwrite: bool = False) -> _Output:
+        """Return one that writes files called ``names`` to ``folder``, which is made if needed.
+
+        A name that is there twice is refused, and so is a file that exists, unless ``overwrite``: all
+        of them now, before anything is written.
+        """
+        directory = Path(folder)
+        Checker.unique("output file names", names)
+        Checker.overwrite((directory / name for name in names), overwrite)
+        directory.mkdir(parents=True, exist_ok=True)
+        return cls(names, directory=directory, overwrite=overwrite)
 
     def target(self, index: int) -> tuple[Path, bool]:
         """Return where frame ``index`` goes, and whether an existing file there may be replaced."""

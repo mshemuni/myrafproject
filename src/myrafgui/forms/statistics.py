@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -31,7 +30,7 @@ class StatisticsForm(BaseForm):
         if not on:
             self.positions.finish()
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         if not self.form.values.isChecked():
             return lambda images: images.imstat()
         points = self.positions.points()

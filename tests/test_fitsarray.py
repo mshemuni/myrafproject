@@ -17,7 +17,7 @@ import myraflib
 from myraflib import _calibration, _timing
 from myraflib.errors import FileFormatError, HeaderKeyError, OverwriteError
 from myraflib.fits import Fits
-from myraflib.fitsarray import FitsArray
+from myraflib.fitsarray import FitsArray, replace_files
 from myraflib.protocol import METHODS, ImageOps
 from myraflib.utils import Checker
 
@@ -438,6 +438,45 @@ def test_every_operation_reaches_the_images(monkeypatch: pytest.MonkeyPatch) -> 
     snapshot = calls[0][1][0]  # the reference is one of the images changed in place: a copy taken first
     assert isinstance(snapshot, Fits) and snapshot is not image and snapshot.label == image.label
     assert calls[2][1][0] is master and calls[10][2]["niter"] == 2
+
+
+# ----- files that exist ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("write", [
+    lambda images, folder: images.save(folder), lambda images, folder: images.bin(2, save_to=folder),
+    lambda images, folder: images.hedit("A", 1, save_to=folder),
+    lambda images, folder: images.background_map(folder, 2, 1)], ids=["save", "bin", "hedit", "background_map"])
+def test_files_that_exist_are_seen_before_any_is_written(files: list[Path], tmp_path: Path, write: Any) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / files[2].name).write_bytes(b"mine")
+    for workers in (1, 2):
+        with pytest.raises(OverwriteError, match=f"{files[2].name} exists; pass overwrite=True to replace it"):
+            write(FitsArray.from_paths(files, workers=workers), out)
+    assert [(path.name, path.read_bytes()) for path in out.iterdir()] == [(files[2].name, b"mine")]
+    with pytest.raises(ValueError, match=f"output file names repeat: {files[0].name}"):
+        write(FitsArray.from_paths([files[0], files[1], files[0]]), tmp_path / "new")
+    assert not (tmp_path / "new").exists()
+
+
+def test_replace_files(files: list[Path], tmp_path: Path) -> None:
+    out, images = tmp_path / "out", FitsArray.from_paths(files, workers=1)
+    out.mkdir()
+    for name in (files[0].name, "other.fits"):
+        (out / name).write_bytes(b"old")
+
+    def fail(folder: Path) -> FitsArray:
+        images.bin(2, save_to=folder)
+        raise RuntimeError("half-way")
+
+    with pytest.raises(RuntimeError, match="half-way"):
+        replace_files(out, fail)
+    assert {path.name: path.read_bytes() for path in out.iterdir()} == {files[0].name: b"old", "other.fits": b"old"}
+    made = replace_files(out, lambda folder: images.bin(2, save_to=folder))
+    assert made.files() == [out / path.name for path in files] and made.workers == 1
+    assert [image.data()[0, 0] for image in made] == [1, 2, 3]
+    assert sorted(path.name for path in out.iterdir()) == sorted([path.name for path in files] + ["other.fits"])
 
 
 # ----- Fits.hedit ----------------------------------------------------------------------

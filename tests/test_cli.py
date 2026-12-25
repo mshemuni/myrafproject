@@ -261,6 +261,13 @@ def test_hedit_refuses_existing_files_without_overwrite(capsys: pytest.CaptureFi
     assert code == 1 and "use --overwrite" in err and "overwrite=True" not in err
 
 
+def test_a_copy_is_advised_with_the_option_for_it(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    path = tmp_path / "a.fits.bz2"
+    fits.writeto(path, np.ones((4, 4), np.int16))
+    code, _, err = run(capsys, "hedit", str(path), "-k", "A", "-v", "1")
+    assert code == 1 and err.endswith("a bzip2 file cannot be edited in place; write a copy (--output-dir)\n")
+
+
 @pytest.mark.parametrize(("argv", "message"), [
     (["-k", "A"], "one --value for each --key"),
     (["-k", "A", "-v", "1", "--delete"], "--delete takes no --value"),
@@ -427,7 +434,7 @@ def test_fast_path_refuses_iraf_only_interpolant(capsys: pytest.CaptureFixture[s
                                                  tmp_path: Path) -> None:
     code, _, err = run(capsys, "shift", str(star_file), "--dx", "1", "--dy", "1", "--interpolant", "sinc",
                        "-o", str(tmp_path / "out"))
-    assert code == 1 and "match_iraf=True" in err
+    assert code == 1 and "or --match-iraf" in err
 
 
 def test_align(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
@@ -938,11 +945,14 @@ def test_overwrite_replaces_nothing_when_an_image_fails(capsys: pytest.CaptureFi
     crop = ("--x", "0", "--y", "0", "--width", "50", "--height", "50", "-o", str(out), "--overwrite")
     code, _, err = run(capsys, "crop", str(raw / "x*.fits"), *crop)
     assert code == 1 and "outside the image" in err
-    # this one is found only when the image is reached: x1 is ready by then
-    fits.setval(raw / "x1.fits", "DATE-OBS", value="2020-01-01T00:00:00")
-    shift = ("hcalc", "shift", str(raw / "x*.fits"), "--amount", "5", "--unit", "min", "--workers", "1")
-    code, _, _ = run(capsys, *shift, "-o", str(out), "--overwrite")
-    assert code == 1
+    # these are found only when the image is reached: x1 is ready by then
+    replacing = ("--workers", "1", "-o", str(out), "--overwrite")
+    code, _, err = run(capsys, "shift", str(raw / "x*.fits"), "--dx", "30", "--dy", "0", "--match-iraf", *replacing)
+    assert code == 1 and "x shift 30.0 is out of bounds" in err
+    damaged = (raw / "x3.fits").read_bytes()[:-2880]
+    (raw / "x2.fits").write_bytes(damaged)
+    code, _, err = run(capsys, "background", str(raw / "x*.fits"), *replacing)
+    assert code == 1 and "x2.fits" in err
     assert {path.name: path.read_bytes() for path in out.iterdir()} == before  # no hidden files either
     (raw / "x2.fits").unlink()
     code, _, err = run(capsys, "crop", str(raw / "x*.fits"), *crop)

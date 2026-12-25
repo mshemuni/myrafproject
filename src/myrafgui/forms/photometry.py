@@ -146,7 +146,7 @@ class PhotometryForm(BaseForm):
 
     # ----- running ------------------------------------------------------------
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         form, points, track = self.form, self.positions.points(), self.form.track.isChecked()
         if not points and not track:
             raise ValueError("mark the stars to measure, or track those of a reference image")

@@ -92,9 +92,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _message(exc: Exception) -> str:
     """Return the one-line message for an error, worded for the command line.
 
-    ``KeyError``'s quotes are dropped, and a Python argument the library names
-    becomes the option: "pass overwrite=True" reads "use --overwrite".
+    A Python argument the library names becomes the option: "pass overwrite=True"
+    reads "use --overwrite", and "write a copy (save_to=...)" "write a copy (--output-dir)".
     """
-    text = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc).strip()
-    text = re.sub(r"pass (\w+)=True", lambda match: f"use --{match.group(1).replace('_', '-')}", text)
-    return text or type(exc).__name__
+    from myraflib.utils import Fixer
+
+    text = re.sub(r"\bsave_to(=\.\.\.)?", "--output-dir", Fixer.error_text(exc))
+    return re.sub(r"(pass )?\b(\w+)=True",
+                  lambda match: f"{'use ' if match[1] else ''}--{match[2].replace('_', '-')}", text)

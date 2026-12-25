@@ -19,7 +19,7 @@ from typing import Any
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from myrafgui.forms.base import BaseForm
+from myrafgui.forms.base import KEPT, BaseForm
 from myrafgui.jobs import Job
 from myrafgui.ui.ui_storage import Ui_Storage
 from myraflib import temp
@@ -176,17 +176,13 @@ class StorageForm(BaseForm):
         try:
             files = [folder / temp.output_name(file) for file in temp.finished_frames(name, number)]
         except (FileNotFoundError, ValueError) as exc:  # deleted since it was listed
-            self.main.show_message(f"{self.title}: {exc}", error=True)
+            self.main.show_error(self.title, exc)
             self.refresh()
             return None
-        there = [path for path in files if path.exists()]
-        if there and not self.ask(f"{len(there)} of the files exist in {folder}. Replace them?"):
+        there = self._may_replace(files)
+        if there is None:
             return None
         self.save_to = folder
-
-        def ended() -> None:
-            if there:  # also after an error or Cancel: some may have been replaced
-                self.main.refresh_files(there)
 
         def restored(images: FitsArray) -> None:
             self.main.add_files([path for path in images.files() if path is not None],
@@ -195,7 +191,7 @@ class StorageForm(BaseForm):
 
         return self.start("Restore", lambda progress, cancel: FitsArray.restore(
             name, number, progress=progress, cancel=cancel, save_to=folder, overwrite=bool(there)),
-            restored, ended, "; the files already finished are kept")
+            restored, changes=there, kept=KEPT)
 
     # ----- deleting ---------------------------------------------------------------
 

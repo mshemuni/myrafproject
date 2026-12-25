@@ -17,7 +17,7 @@ import numpy as np
 import numpy.typing as npt
 
 from myraflib.errors import (
-    ApiKeyError, DisplayError, NotSolvedError, OperatorError, OverCorrectionError, ShapeMismatchError,
+    ApiKeyError, DisplayError, NotSolvedError, OperatorError, OverCorrectionError, OverwriteError, ShapeMismatchError,
     UnitMismatchError,
 )
 
@@ -112,6 +112,13 @@ class Checker:
         repeats = sorted(repeated)
         if repeats:
             raise ValueError(f"{name} repeat: {', '.join(repeats)}")
+
+    @staticmethod
+    def overwrite(files: Iterable[Path], allowed: bool) -> None:
+        """Raise :class:`OverwriteError` if one of ``files`` is there already, unless replacing it is ``allowed``."""
+        taken = None if allowed else next((path for path in files if path.exists()), None)
+        if taken is not None:
+            raise OverwriteError(f"{taken} exists; pass overwrite=True to replace it")
 
     @staticmethod
     def display(notebook: bool = False) -> None:
@@ -303,6 +310,12 @@ class Fixer:
                     return parsed
             return [Fixer._scalar(part.strip()) for part in text.split(",") if part.strip()]
         return text
+
+    @staticmethod
+    def error_text(exc: BaseException) -> str:
+        """Return what an error says: without the quotes that a ``KeyError`` adds, and its name when it says nothing."""
+        text = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc).strip()
+        return text or type(exc).__name__
 
     @staticmethod
     def text_value(text: str) -> Any:

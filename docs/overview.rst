@@ -86,7 +86,8 @@ image or a file.
 Some rules for files:
 
 - A copy in ``save_to`` has the name of the image's file, or ``memory_N.fits`` if it has none. A file that is there already is
-  never replaced: MYRaf raises an error instead. :meth:`~myraflib.Fits.save` replaces one with ``overwrite=True``.
+  never replaced: MYRaf raises an error instead, before it writes any copy. :meth:`~myraflib.Fits.save` replaces one with
+  ``overwrite=True``.
 - A file is replaced in one step, once the new one is complete, so a crash does not cost you the old one. When only the
   header changes, only the header is written.
 - A file that holds more than one image and its mask and uncertainties is not changed in place, as the rest would be lost.

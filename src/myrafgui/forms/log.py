@@ -169,7 +169,7 @@ class LogWindow(ToolWindow):
         try:
             Path(name).write_text(self.ui.text.toPlainText() + "\n", encoding="utf-8")
         except OSError as exc:
-            self.main.show_message(f"{self.title}: {exc}", error=True)
+            self.main.show_error(self.title, exc)
             return
         self.main.show_message(f"{self.title}: {self.shown} entries saved to {Path(name).name}")
 
@@ -187,5 +187,5 @@ class LogWindow(ToolWindow):
             if self.path.exists():
                 os.truncate(self.path, 0)  # MYRaf goes on writing to the same file
         except OSError as exc:
-            self.main.show_message(f"{self.title}: {exc}", error=True)
+            self.main.show_error(self.title, exc)
         self._start_over()

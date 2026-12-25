@@ -178,7 +178,7 @@ class SettingsWindow(ToolWindow):
         try:
             self.change_setting(field.key, field.stored(value))
         except (OSError, ValueError) as exc:
-            self.main.show_message(f"{self.title}: {exc}", error=True)
+            self.main.show_error(self.title, exc)
             self.reread()
 
     def reset(self) -> None:
@@ -192,7 +192,7 @@ class SettingsWindow(ToolWindow):
                 config.reset(key)
                 self.main.settings_changed.emit(key)
         except OSError as exc:
-            self.main.show_message(f"{self.title}: {exc}", error=True)
+            self.main.show_error(self.title, exc)
         self.reread()
 
     def _browse(self) -> None:

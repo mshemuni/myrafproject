@@ -35,6 +35,7 @@ from myrafgui.forms.base import BaseForm, Operation, read_number
 from myrafgui.forms.observatories import read_sites
 from myrafgui.hedit import Cards, read_cards, show_value
 from myrafgui.keywords import KeywordPicker
+from myrafgui.messages import error_text
 from myrafgui.ui.ui_header import Ui_Header
 from myrafgui.ui.ui_header_calculator import Ui_HeaderCalculator
 from myrafgui.widgets import offer, search_list
@@ -70,7 +71,7 @@ class HeaderForm(BaseForm):
         self.form.setupUi(self.ui.body)
         self.showing = self.title  # what the last run read, for the result's title
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         if self.form.myrafHistory.isChecked():
             self.showing = "MYRaf history"
             return lambda images: images.history()
@@ -115,7 +116,7 @@ class CurrentHeader(QtCore.QObject):
                 self.cards = read_cards(self.path)
             except Exception as exc:
                 logger.warning("cannot read the header of %s: %s", self.path, exc)
-                self.error = str(exc)
+                self.error = error_text(exc)
         self.changed.emit()
 
     def _tree_changed(self) -> None:
@@ -165,7 +166,7 @@ class HselectForm(BaseForm):
         layout.addWidget(self.picker)
         self.ui.formLayout.setStretchFactor(self.ui.body, 1)  # the lists take the window's free height
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         keys = self.picker.chosen()
         if not keys:
             raise ValueError("tick the keywords to show, or type one and press Enter")
@@ -250,18 +251,19 @@ class HeaderCalculatorForm(BaseForm):
         self.form.note.setText(f"{self.header.path.name} has no {key}: its exposure counts as 0"
                                if lacks and self.header.path is not None else "")
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         self.table = None
-        return self._shift(save_to) if self.form.shift.isChecked() else self._timing(save_to)
+        return self._shift() if self.form.shift.isChecked() else self._timing()
 
-    def _shift(self, save_to: Path | None) -> Operation:
+    def _shift(self) -> Operation:
         amount = read_number(self.form.amount.text().strip(), "amount")
         unit = UNITS[self.form.unit.currentIndex()]
         key = self.form.shiftKey.currentText().strip().upper() or TIME
         output_key = self.output_key = self.form.outputKey.text().strip().upper() or KEYS["time"]
-        return lambda images: images.shift_time(amount, unit, key=key, output_key=output_key, save_to=save_to)
+        return lambda images, save_to: images.shift_time(amount, unit, key=key, output_key=output_key,
+                                                         save_to=save_to)
 
-    def _timing(self, save_to: Path | None) -> Operation:
+    def _timing(self) -> Operation:
         write = self.form.write.isChecked()
         iraf_keys = write and self.form.irafKeys.isChecked()
         options: dict[str, Any] = {
@@ -275,7 +277,7 @@ class HeaderCalculatorForm(BaseForm):
                       if self.form.formula.currentIndex() == 0 else None),
         }
 
-        def run(images: FitsArray) -> FitsArray | None:
+        def run(images: FitsArray, save_to: Path | None = None) -> FitsArray | None:
             values = images.timing(**options)
             self.table = timing_table(images.labels(), values, iraf_keys)
             return images.set_timing(**options, iraf_keys=iraf_keys, values=values, save_to=save_to) if write else None

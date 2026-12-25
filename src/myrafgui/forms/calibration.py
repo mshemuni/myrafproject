@@ -58,7 +58,7 @@ class CCDProcForm(BaseForm):
     def _update_fields(self) -> None:
         self.form.exposure.setEnabled(bool(self.dark.ui.image.currentText().strip()))
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         zero, dark, flat = self.zero.path(), self.dark.path(), self.flat.path()
         if zero is None and dark is None and flat is None:
             raise ValueError("choose a zero, a dark or a flat")
@@ -68,7 +68,7 @@ class CCDProcForm(BaseForm):
         exposure = {"none": None, "auto": "auto"}.get(typed.lower(), typed)
         force = self.form.force.isChecked()
 
-        def correct(images: Any) -> Any:
+        def correct(images: Any, save_to: Path | None) -> Any:
             masters = [None if path is None else Fits.from_path(path) for path in (zero, dark, flat)]
             return images.ccdproc(*masters, exposure=exposure, force=force, save_to=save_to)
 
@@ -184,16 +184,16 @@ class CombineForm(BaseForm):
             path = path.with_name(f"{path.name}.fits")
         return path if path.is_absolute() or chosen is None else chosen[1][0].parent / path
 
-    def operation(self, save_to: Path | None) -> Operation:
-        options, kind, chosen = self.options(), self.kind, self.main.files.targets()
-        if save_to is None:
+    def operation(self) -> Operation:
+        options, kind, chosen, file = self.options(), self.kind, self.main.files.targets(), self.folder()
+        if file is None:
             raise ValueError("give the file to write in \"Save as\"")
-        if save_to.is_dir():
-            raise ValueError(f"{save_to} is a folder: give a file name")
-        if chosen is not None and save_to.resolve() in [path.resolve() for path in chosen[1]]:
-            raise ValueError(f"{save_to.name} is one of the files combined: give another name")
-        name, replace = "combine" if kind == "plain" else f"{kind}_combine", save_to.exists()
-        return lambda images: getattr(images, name)(save_to, overwrite=replace, **options)
+        if file.is_dir():
+            raise ValueError(f"{file} is a folder: give a file name")
+        if chosen is not None and file.resolve() in [path.resolve() for path in chosen[1]]:
+            raise ValueError(f"{file.name} is one of the files combined: give another name")
+        name, replace = "combine" if kind == "plain" else f"{kind}_combine", file.exists()
+        return lambda images, save_to: getattr(images, name)(save_to, overwrite=replace, **options)
 
     def done(self, result: Any) -> None:
         """Put the combined image in the tree, or show it again where it is already."""
@@ -247,7 +247,7 @@ class CosmicCleanForm(BaseForm):
         if name:
             self.form.kernel.setText(name)
 
-    def operation(self, save_to: Path | None) -> Operation:
+    def operation(self) -> Operation:
         options: dict[str, Any] = {}
         for name, called in self.NUMBERS.items():
             field = getattr(self.form, name)
@@ -259,4 +259,4 @@ class CosmicCleanForm(BaseForm):
                     "sepmed": self.form.sepmed.isChecked(), "gain_apply": self.form.gainApply.isChecked()}
         kernel = self.form.kernel.text().strip() if self.form.kernel.isEnabled() else ""
         psfk = read_kernel(kernel) if kernel else None
-        return lambda images: images.cosmic_clean(**options, psfk=psfk, save_to=save_to)
+        return lambda images, save_to: images.cosmic_clean(**options, psfk=psfk, save_to=save_to)
