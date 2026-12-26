@@ -58,7 +58,7 @@ def _pick(table: Any, stars: list[int], name: str, aperture: float | None = None
 def test_one_step_of_centring(monkeypatch: pytest.MonkeyPatch) -> None:
     """IRAF stops when a step is shorter than a pixel, so the first step of these stars is its answer."""
     monkeypatch.setattr(P, "CENTER_MAX_ITER", 1)
-    iraf, stars = _iraf("centroid", "mode"), [*GOOD, *EDGE, HOLE]
+    iraf, stars = _iraf("centroid", "mode"), [*GOOD, *EDGE, HOLE, DIAGONAL]
     for star, x, y in zip(stars, _pick(iraf, stars, "xcenter"), _pick(iraf, stars, "ycenter")):
         found = P.centre(PIXELS.astype(np.float64), None, *POSITIONS[star - 1], "centroid", 5.0)
         assert found[2] == 0
@@ -84,11 +84,13 @@ def test_code_of_a_star_too_far() -> None:
     assert _pick(_myraf("centroid", "mode"), [FAR], "cier") == _pick(_iraf("centroid", "mode"), [FAR], "cier") == 107
 
 
-@pytest.mark.xfail(strict=True, reason="IRAF compares x and y with maxshift one by one, MYRaf the distance")
 def test_star_off_by_less_than_maxshift_in_x_and_in_y() -> None:
+    """Both compare x and y with ``maxshift`` one by one; the distance of this star is above it."""
     iraf, myraf = _iraf("centroid", "mode"), _myraf("centroid", "mode")
-    assert _pick(iraf, [DIAGONAL], "cier") == 0
-    assert _pick(myraf, [DIAGONAL], "cier") == 0
+    assert _pick(iraf, [DIAGONAL], "cier") == _pick(myraf, [DIAGONAL], "cier") == 0
+    shifts = [_pick(myraf, [DIAGONAL], name)[0] - given
+              for name, given in zip(("x_centroid", "y_centroid"), POSITIONS[DIAGONAL - 1])]
+    assert max(np.abs(shifts)) < 1 < np.hypot(*shifts)
 
 
 # ----- sky ------------------------------------------------------------------------------

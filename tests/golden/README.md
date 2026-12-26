@@ -65,8 +65,8 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
 - `phot`, edge of the aperture: IRAF weighs a pixel by `radius + 0.5 - distance` (within 0 to 1), MYRaf by its exact area.
   The sums differ by up to 3.5% in an aperture of 2 pixels, 0.7% in 3.5 and 0.2% in 6 (stars with a sigma of 1.5 pixels).
 - `phot`, centring: IRAF stops when a step is shorter than a pixel, MYRaf goes on until the star does not move (up to
-  0.02 pixels here, 0.18 on the real images of phase 9). Where the star is further away than `maxshift`, IRAF measures at the centre it found, MYRaf at the
-  position given.
+  0.02 pixels here, 0.08 for the star that is 1.1 pixels off, 0.18 on the real images of phase 9). Where the star is
+  further away than `maxshift`, IRAF measures at the centre it found, MYRaf at the position given.
 - `phot`, sky: IRAF clips about the level itself, up to 50 times, with a first cut that is as wide on both sides, and its
   median is the mean of the middle 5%. MYRaf clips about the plain median, up to 10 times. The level differs by up to
   0.05 of the sky's sigma. IRAF's rules written in numpy give its pixel counts exactly, so there is no other cause.
@@ -80,7 +80,6 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
 Different and not on purpose; these tests are marked `xfail` and will say so when MYRaf is changed:
 
 - `combine` with `scale="mean"` sums the pixels after sorting them, IRAF in the order of the image: up to 2e-6.
-- `phot`: `maxshift` is compared with the distance; IRAF compares x and y one by one.
 - `phot` with `salgorithm="centroid"`: all bins of the histogram count; in IRAF only those above their mean. The level
   differs by up to 0.13 of the sky's sigma.
 

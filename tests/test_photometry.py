@@ -148,6 +148,14 @@ def test_centroid_codes() -> None:
     assert P.centre(data, mask, 50.3, 40.7, "centroid", 5.0)[2] == 103  # every box pixel masked
 
 
+@pytest.mark.parametrize(("dx", "dy", "code"), [(0.8, 0.8, 0), (-0.8, 0.8, 0), (1.3, 0.0, 107), (0.0, -1.3, 107)])
+def test_shift_is_compared_in_x_and_in_y(dx: float, dy: float, code: int) -> None:
+    """A star may be off by up to ``maxshift`` in x and in y, as in IRAF (issue #162)."""
+    x, y, found = P.centre(_star_image(x=50.0, y=40.0), None, 50.0 + dx, 40.0 + dy, "centroid", 5.0)
+    assert found == code
+    assert (x, y) == (pytest.approx((50.0, 40.0), abs=0.05) if code == 0 else (50.0 + dx, 40.0 + dy))
+
+
 def test_centering_failure_is_flagged() -> None:
     row = P.photometry(_ccd(np.full((50, 50), 7.0)), 20, 20, calgorithm="centroid")[0]
     assert row["cier"] == 103 and row["flag"] == P.FLAG_CENTERING_FAILED

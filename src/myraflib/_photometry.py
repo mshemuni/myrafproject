@@ -142,7 +142,7 @@ def centre(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float, y: fl
         cx, cy = new_x, new_y
         if moved < 1e-3:
             break
-    if np.hypot(cx - x, cy - y) > MAX_SHIFT:
+    if abs(cx - x) > MAX_SHIFT or abs(cy - y) > MAX_SHIFT:  # one by one, as IRAF
         return x, y, 107
     return cx, cy, code
 
