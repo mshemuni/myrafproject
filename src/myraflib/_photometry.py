@@ -447,7 +447,11 @@ def photometry(
 
 
 def _measure(total: ApertureSum, sky: Sky, radius: float, zmag: float, exposure: float, gain: float) -> dict[str, Any]:
-    """Return flux, error, magnitude and ``pier`` for one aperture (IRAF's formulas)."""
+    """Return flux, error, magnitude and ``pier`` for one aperture (IRAF's formulas).
+
+    With a bad pixel in the aperture (305) there is no magnitude, as in IRAF:
+    the flux is that of the other pixels.
+    """
     pier = total.code
     if pier != 301 and not np.isfinite(sky.value):
         pier = 303
@@ -457,7 +461,7 @@ def _measure(total: ApertureSum, sky: Sky, radius: float, zmag: float, exposure:
         error = float(np.sqrt(max(flux, 0.0) / gain + total.area * sky.std**2
                               + total.area**2 * sky.std**2 / max(sky.count, 1)))
     mag = mag_err = np.nan
-    if np.isfinite(flux) and flux > 0:
+    if np.isfinite(flux) and flux > 0 and pier != 305:
         mag = zmag - 2.5 * np.log10(flux) + 2.5 * np.log10(exposure)
         mag_err = 1.0857 * error / flux
     elif np.isfinite(flux) and pier == 0:

@@ -226,6 +226,7 @@ def test_nan_pixel_is_a_bad_pixel() -> None:
     row = P.photometry(_ccd(data), 50.3, 40.7)[0]
     assert row["pier"] == masked["pier"] == 305
     assert row["flux"] == masked["flux"] and row["area"] == masked["area"]
+    assert np.isnan(row["mag"]) and np.isnan(masked["mag"])
 
 
 def test_bad_data_code() -> None:
@@ -233,6 +234,20 @@ def test_bad_data_code() -> None:
     mask[40, 50] = True
     row = P.photometry(CCDData(_star_image(), unit="adu", mask=mask), 50.3, 40.7)[0]
     assert row["pier"] == 305
+
+
+def test_bad_pixel_leaves_no_magnitude() -> None:
+    """As IRAF: without the light of that pixel the star would be too faint (issue #169)."""
+    mask = np.zeros((100, 120), bool)
+    mask[40, 54] = True  # 3.8 pixels from the centre
+    good = P.photometry(_ccd(_star_image()), 50.3, 40.7, apertures=[2.0, 6.0])
+    table = P.photometry(CCDData(_star_image(), unit="adu", mask=mask), 50.3, 40.7, apertures=[2.0, 6.0])
+    assert table["pier"].tolist() == [0, 305]
+    assert table["mag"][0] == good["mag"][0] and table["mag_err"][0] == good["mag_err"][0]
+    assert np.isnan(table["mag"][1]) and np.isnan(table["mag_err"][1])
+    assert 0 < table["flux"][1] < good["flux"][1]  # that of the other pixels
+    assert table["area"][1].value == pytest.approx(good["area"][1].value - 1)
+    assert np.isfinite(table["snr"][1]) and np.isfinite(table["flux_error"][1])
 
 
 def test_no_sky() -> None:

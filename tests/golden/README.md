@@ -44,7 +44,7 @@ All images are made up. Parameters not given in a script have IRAF's defaults.
 |---|---|---|
 | `combine/` | `combine`, `zerocombine`, `darkcombine`, `flatcombine` (`noao.imred.ccdred`); `imcombine` (`images.immatch`) for `sum`, which `combine` has not | 7 real and 7 16-bit images of 32 x 24 pixels with outliers, and their masks; `cases.txt` has the options of each run |
 | `ccdproc/` | `ccdproc` (`noao.imred.ccdred`) | an unsigned 16-bit image, and a zero, dark and flat |
-| `phot/` | `phot`, `txdump` (`noao.digiphot.apphot`) | 12 stars, among them two at the edge, one off the image, a hole, and two away from the position given |
+| `phot/` | `phot`, `txdump` (`noao.digiphot.apphot`) | 12 stars, among them two at the edge, one off the image, a hole, and two away from the position given; the same with four bad pixels |
 | `arith/` | `imarith` (real), `imstatistics` (`images.imutil`) | two real and two 16-bit images |
 | `times/` | `setjd`, `setairmass` (`noao.astutil`); the sidereal time from `asthedit` | six dates, targets and exposures, one site |
 
@@ -75,6 +75,8 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
   `pier` 304 for a flux below 0 and `cier` 101 for a star off the image without centring; IRAF gives 0.
 - `phot`, an aperture that reaches over the edge of the image: neither measures it, but IRAF writes 0 for its flux and
   MYRaf NaN. If this is the smallest aperture, IRAF gives 301 ("outside") and MYRaf 302 ("partially outside").
+- `phot`, bad pixels: IRAF knows them by `datamin` and `datamax`, MYRaf by the mask and NaN. Neither gives a magnitude for
+  an aperture with one (305). IRAF's flux has the bad value in it, MYRaf's leaves the pixel out.
 - `setjd`: IRAF's HJD has a rounded light time (0.005770 d for one astronomical unit, not 0.0057755 d), up to 0.5 s in all.
 - `setairmass`: IRAF has mean sidereal time and precession only, up to 3e-4 in the airmass.
 

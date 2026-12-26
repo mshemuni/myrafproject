@@ -31,8 +31,14 @@ for (i = 1; i <= 2; i += 1) {
         txdump (calg//"_"//salg//".mag", "ID,XCENTER,YCENTER,CIER,MSKY,STDEV,NSKY,SIER,RAPERT,SUM,AREA,FLUX,MAG,MERR,PIER", yes, headers=no, parameters=no, > calg//"_"//salg//".txt")
     }
 }
-# The level of the first histogram alone: no pixels are clipped after it.
+# The same stars with some bad pixels: all above datamax.
 centerpars.calgorithm = "none"
+fitskypars.salgorithm = "mode"
+datapars.datamax = 50000.
+phot ("bad.fits", "", coords="stars.coo", output="bad.mag", interactive=no, verify=no, update=no, verbose=no, wcsin="logical", wcsout="logical", cache=no)
+txdump ("bad.mag", "ID,MSKY,NSKY,RAPERT,SUM,AREA,FLUX,MAG,MERR,PIER", yes, headers=no, parameters=no, > "bad.txt")
+datapars.datamax = INDEF
+# The level of the first histogram alone: no pixels are clipped after it.
 fitskypars.salgorithm = "centroid"
 fitskypars.smaxiter = 0
 phot ("stars.fits", "", coords="stars.coo", output="first.mag", interactive=no, verify=no, update=no, verbose=no, wcsin="logical", wcsout="logical", cache=no)
