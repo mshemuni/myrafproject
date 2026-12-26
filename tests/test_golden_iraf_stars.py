@@ -97,22 +97,33 @@ def test_star_off_by_less_than_maxshift_in_x_and_in_y() -> None:
 
 
 @pytest.mark.parametrize("calgorithm", ["none", "centroid"])
-@pytest.mark.parametrize("salgorithm", [
-    "mode", "median", "mean",
-    pytest.param("centroid", marks=pytest.mark.xfail(
-        strict=True, reason="IRAF weighs only the bins of the histogram above their mean, MYRaf all of them")),
-])
+@pytest.mark.parametrize("salgorithm", ["mode", "median", "mean", "centroid"])
 def test_sky(calgorithm: str, salgorithm: str) -> None:
     """On purpose: other rules for the pixels left out, which move the sky by a few hundredths of its sigma.
 
     IRAF clips about the level itself, up to 50 times, with a first cut that is as wide on both sides; its median is the
-    mean of the middle 5%. MYRaf clips about the plain median, up to 10 times.
+    mean of the middle 5%. MYRaf clips about the plain median, up to 10 times. The centroid of the histogram changes
+    more than the other levels when a few pixels are added or left out; the next test compares it for the same pixels.
     """
+    limit = 0.1 if salgorithm == "centroid" else 0.05
     iraf, myraf, stars = _iraf(calgorithm, salgorithm), _myraf(calgorithm, salgorithm), [*GOOD, *EDGE, HOLE]
     sigma = _pick(iraf, stars, "stdev")
-    assert np.all(np.abs(_pick(myraf, stars, "sky") - _pick(iraf, stars, "msky")) < 0.05 * sigma)
+    assert np.all(np.abs(_pick(myraf, stars, "sky") - _pick(iraf, stars, "msky")) < limit * sigma)
     assert np.all(np.abs(_pick(myraf, stars, "sky_std") - sigma) < 0.03 * sigma)
     assert np.all(np.abs(_pick(myraf, stars, "nsky") - _pick(iraf, stars, "nsky")) <= 7)
+
+
+def test_centroid_of_the_sky_histogram() -> None:
+    """Without clipping (``smaxiter=0``) IRAF's level is that of its first histogram, which MYRaf makes the same way."""
+    rows = [row for row in Table.read(GOLDEN / "phot" / "centroid_sky.csv", format="ascii.csv") if row["nsky"] > 0]
+    assert len(rows) == 11
+    ys, xs = np.indices(PIXELS.shape, dtype=np.float32) + 1
+    for row in rows:
+        # IRAF takes the pixels on the outer limit of the ring, as they are in single precision, counted from 1.
+        x, y = np.float32(np.add(POSITIONS[row["id"] - 1], 1))
+        square = (xs - x) ** 2 + (ys - y) ** 2
+        values = PIXELS[(square > ANNULUS**2) & (square <= (ANNULUS + DANNULUS)**2)].astype(np.float64)
+        assert P._histogram_centroid(values, float(values.std())) == pytest.approx(float(row["msky"]), abs=0.015)
 
 
 # ----- fluxes and magnitudes ------------------------------------------------------------

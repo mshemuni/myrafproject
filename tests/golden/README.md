@@ -69,7 +69,8 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
   further away than `maxshift`, IRAF measures at the centre it found, MYRaf at the position given.
 - `phot`, sky: IRAF clips about the level itself, up to 50 times, with a first cut that is as wide on both sides, and its
   median is the mean of the middle 5%. MYRaf clips about the plain median, up to 10 times. The level differs by up to
-  0.05 of the sky's sigma. IRAF's rules written in numpy give its pixel counts exactly, so there is no other cause.
+  0.05 of the sky's sigma, with `centroid` by up to 0.08. IRAF's rules written in numpy give its pixel counts exactly, so
+  there is no other cause. `phot/centroid_sky.csv` has the levels of the histogram without clipping; they are the same.
 - `phot`, codes: IRAF's help and its program disagree on `sier` 201 and 202, and MYRaf follows the help. MYRaf also gives
   `pier` 304 for a flux below 0 and `cier` 101 for a star off the image without centring; IRAF gives 0.
 - `phot`, an aperture that reaches over the edge of the image: neither measures it, but IRAF writes 0 for its flux and
@@ -80,8 +81,6 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
 Different and not on purpose; these tests are marked `xfail` and will say so when MYRaf is changed:
 
 - `combine` with `scale="mean"` sums the pixels after sorting them, IRAF in the order of the image: up to 2e-6.
-- `phot` with `salgorithm="centroid"`: all bins of the histogram count; in IRAF only those above their mean. The level
-  differs by up to 0.13 of the sky's sigma.
 
 Not compared: `minreplace` of `ccdproc`, which MYRaf does not have (issue #157); and a division by zero in `imarith`,
 where IRAF writes its parameter `divzero`, 0, and MYRaf infinity.

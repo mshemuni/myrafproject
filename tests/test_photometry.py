@@ -98,7 +98,7 @@ def test_sky_algorithms(algorithm: str, expected: str) -> None:
         "mean": mean,
         "median": median,
         "mode": mean if mean < median else 3 * median - 2 * mean,
-        "centroid": P._histogram_centroid(kept, median, kept.std()),
+        "centroid": P._histogram_centroid(kept, kept.std()),
     }[expected]
     assert sky.value == pytest.approx(reference)
     assert sky.count == kept.size and sky.code == 0
@@ -115,8 +115,18 @@ def test_mode_uses_mean_when_mean_below_median() -> None:
 
 
 def test_histogram_centroid_edge_cases() -> None:
-    assert P._histogram_centroid(np.array([5.0, 5.0]), 5.0, 0.0) == 5.0
-    assert P._histogram_centroid(np.array([1000.0]), 5.0, 1.0) == 5.0
+    assert P._histogram_centroid(np.array([5.0, 5.0]), 0.0) == 5.0
+    assert P._histogram_centroid(np.array([1000.0]), 1.0) == 1000.0
+    assert P._histogram_centroid(np.array([1.0, 1.0, 1.0, 9.0]), 3.5) == 1.0  # the median is the lowest value
+    assert P._histogram_centroid(np.arange(61.0), 17.6) == pytest.approx(30.0)  # every bin has one: no peak
+
+
+def test_centroid_sky_follows_the_peak() -> None:
+    """The long tail of faint stars does not pull the level up, as the mean of the pixels would (issue #163)."""
+    rng = np.random.default_rng(3)
+    values = np.concatenate([rng.normal(100, 5, 4000), rng.uniform(100, 130, 1500)])
+    level = P._histogram_centroid(values, float(values.std()))
+    assert abs(level - 100) < 0.6 * abs(values.mean() - 100)
 
 
 def test_sky_rejects_star_in_annulus() -> None:
