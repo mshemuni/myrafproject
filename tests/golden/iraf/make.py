@@ -31,6 +31,9 @@ TIMES = [  # DATE-OBS, EXPTIME, RA, DEC
     ("2026-12-26T03:30:00.00", 900.0, "12:30:49.42", "+12:23:28.0"),
 ]
 
+# Counted from 0: 5 and 3 pixels from the first and second star, the middle of the sixth, in the ring of the fourth.
+BAD_PIXELS = [(25, 19), (49, 20), (55, 53), (33, 46)]
+
 
 def write(folder: Path, name: str, data: Any, **cards: Any) -> None:
     """Write ``data`` to ``name``.fits in ``folder``, with ``cards`` in the header (``_`` for ``-``)."""
@@ -158,6 +161,10 @@ def phot(folder: Path) -> None:
     np.savetxt(target / "positions.csv", given, fmt="%.2f", delimiter=",", header="x,y", comments="")
     write(folder, "stars", image)
     np.savetxt(folder / "stars.coo", given + 1, fmt="%.2f")
+    bad = image.copy()
+    for x, y in BAD_PIXELS:
+        bad[y, x] = 60000
+    write(folder, "bad", bad)
     iraf(folder, "phot.cl")
     with open(target / "phot.csv", "w", newline="") as file:
         table = csv.writer(file, lineterminator="\n")
@@ -168,6 +175,13 @@ def phot(folder: Path) -> None:
                 star, found = line.split()[:8], line.split()[8:]
                 for k in range(3):  # txdump gives the three apertures of each quantity one after the other
                     table.writerow([calgorithm, salgorithm, *star, *found[k::3]])
+    with open(target / "bad_pixels.csv", "w", newline="") as file:
+        table = csv.writer(file, lineterminator="\n")
+        table.writerow("id msky nsky rapert sum area flux mag merr pier".split())
+        for line in (folder / "bad.txt").read_text().splitlines():
+            star, found = line.split()[:3], line.split()[3:]
+            for k in range(3):
+                table.writerow([*star, *found[k::3]])
     rows = [line.split() for line in (folder / "first.txt").read_text().splitlines()]
     (target / "centroid_sky.csv").write_text(
         "\n".join(",".join(row) for row in [["id", "msky", "stdev", "nsky", "sier"], *rows]) + "\n")

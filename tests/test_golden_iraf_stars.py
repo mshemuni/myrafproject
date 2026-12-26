@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 from astropy.io import fits
+from astropy.nddata import CCDData
 from astropy.table import QTable, Table
 
 from myraflib import Fits
@@ -194,6 +195,29 @@ def test_aperture_over_the_edge_has_no_magnitude() -> None:
         for name in ("flux", "snr", "mag", "mag_err"):
             assert np.isnan(_pick(myraf, [*EDGE], name, aperture)).tolist() == [aperture == 6.0] * 2
     assert not _pick(iraf, [*EDGE], "area", 6.0).any() and not _pick(myraf, [*EDGE], "area", 6.0).any()
+
+
+def test_bad_pixels() -> None:
+    """Pixels above IRAF's ``datamax`` and the same ones masked: the apertures with one have no magnitude."""
+    iraf = Table.read(GOLDEN / "phot" / "bad_pixels.csv", format="ascii.csv", fill_values=[("INDEF", "0")])
+    pixels = PIXELS.copy()
+    bad = np.zeros(pixels.shape, bool)
+    for x, y in ((25, 19), (49, 20), (55, 53), (33, 46)):  # as in make.py
+        pixels[y, x], bad[y, x] = 60000, True
+    myraf = Fits(ccd=CCDData(pixels, unit="adu", mask=bad)).photometry(
+        POSITIONS, apertures=APERTURES, annulus=ANNULUS, dannulus=DANNULUS, itime=1.0, epadu=2.0)
+    stars = [*GOOD, FAR, *EDGE]
+    assert len(iraf) == len(myraf) == 36
+    found = {305: 0, 302: 0, 0: 0}
+    for ours, theirs in zip(myraf, iraf):
+        assert (ours["id"], ours["aperture"].value) == (theirs["id"], theirs["rapert"])
+        if ours["id"] not in stars:  # the hole, and the star off the image: see the codes above
+            continue
+        assert ours["pier"] == theirs["pier"]
+        assert np.isnan(ours["mag"]) == np.isnan(ours["mag_err"]) == np.ma.is_masked(theirs["mag"])
+        assert np.isfinite(ours["flux"]) == (ours["pier"] != 302)
+        found[int(ours["pier"])] += 1
+    assert found == {305: 6, 302: 2, 0: 19}
 
 
 # ----- times ----------------------------------------------------------------------------

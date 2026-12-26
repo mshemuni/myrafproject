@@ -125,7 +125,7 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
 - Photometry: one `photometry(xs, ys, apertures=3.0, annulus=10.0, dannulus=10.0, zmag=25.0, itime=1.0, epadu=1.0, readnoise=0.0, calgorithm="none", cbox=5.0, salgorithm="mode", headers=None)`, following IRAF's `phot`:
   - Centering: `calgorithm` ("none" or "centroid") within `cbox`. As in IRAF, a star may be up to `maxshift` (1 pixel) off in x and in y, compared one by one; beyond it `cier` is 107 (v0.0.138), and the star is measured at the given position.
   - Sky: an annulus from `annulus` to `annulus + dannulus`, fitted with `salgorithm` ("mode", "median", "mean", "centroid") and sigma clipping.
-  - Flux: sum inside each aperture minus aperture area × sky. As in IRAF, an aperture that reaches over the edge of the image (`pier` 302) is not measured: flux, error, SNR and magnitude are NaN (v0.0.138). Masked and NaN pixels (`pier` 305) are left out of the sum and the area.
+  - Flux: sum inside each aperture minus aperture area × sky. As in IRAF, an aperture that reaches over the edge of the image (`pier` 302) is not measured: flux, error, SNR and magnitude are NaN (v0.0.138). Masked and NaN pixels (`pier` 305) are left out of the sum and the area, and the aperture has no magnitude, as in IRAF (v0.0.140).
   - Magnitude: `mag = zmag − 2.5·log10(flux) + 2.5·log10(itime)`.
   - Error: `error = sqrt(flux/epadu + area·σ² + area²·σ²/nsky)`, and `merr = 1.0857·error/flux`.
   - `readnoise` is not in the error: as in IRAF `phot` for stars (`emission=yes`, `apcopmags`), it is recorded in `table.meta` only and does not change `flux_error` or `mag_err`. IRAF uses it only for absorption features (`emission=no`, `apconmags`: `area·(readnoise/epadu)²`), which MYRaf does not measure. The docstrings, the CLI `--readnoise` help and the GUI field say so.
@@ -675,10 +675,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.139**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.140**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.140 | 2026-12-26 | An aperture with a masked or NaN pixel has no magnitude, as in IRAF (issue #169). It had that of the other pixels, which is too faint. |
 | v0.0.139 | 2026-12-26 | `cosmic_clean` leaves the mask as it was (issue #167): the repaired pixels are ordinary pixels, as in IRAF. They were masked, so everything that measures left them out, and the stars that were hit were 0.1 mag too faint. |
 | v0.0.138 | 2026-12-26 | IRAF outputs of `combine`, `ccdproc`, `phot`, `imarith`, `imstat` and the times are in the reference set (issue #158), and the five differences they showed that were not on purpose are gone (issues #160–#164): an aperture over the edge of the image is not measured, a star beyond `maxshift` has `cier` 107, `maxshift` holds for x and y one by one, the `centroid` sky weighs the histogram as IRAF does, and `scale="mean"` rounds as IRAF. Every bug fix and enhancement raises the package's version. |
 | v0.0.137 | 2026-12-26 | MYRaf deletes only what it left itself (issues #152, #154, #155). The name of a session tells the computer: sessions of others that share the folder for temporary files are listed and can be restored, but not deleted, and no other folder is taken for one. A correction of the clock makes no leftover of a running session. |
