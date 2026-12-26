@@ -1,0 +1,9 @@
+name,ncombine,exptime,darktime
+zerocombine_real,7,11.21429,11.45714
+zerocombine_short,7,11.21429,11.45714
+darkcombine_real,7,11.21429,11.47252
+darkcombine_short,7,11.21429,11.47252
+flatcombine_real,7,11.09199,11.34099
+flatcombine_short,7,11.15792,11.40132
+real_minmax_mode_average,7,11.09199,11.34099
+real_none_exposure_median,7,11.21429,11.47252
