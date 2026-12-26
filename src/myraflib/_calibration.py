@@ -156,9 +156,11 @@ def flat_correction(ccd: CCDData, flat: CCDData, flat_name: str, force: bool = F
 def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
     """Return ``ccd`` cleaned with L.A.Cosmic (astroscrappy, through ccdproc).
 
-    ``params`` go to ``ccdproc.cosmicray_lacosmic`` unchanged. The cosmic-ray
-    pixels are added to the mask. A gain that is not above 0 and a PSF with an
-    even side are refused: the pixels would be lost, or moved by half a pixel.
+    ``params`` go to ``ccdproc.cosmicray_lacosmic`` unchanged. The mask stays
+    as it was: ccdproc adds the repaired pixels to it, but then photometry would
+    leave them out, and the stars that were hit would be too faint. A gain that
+    is not above 0 and a PSF with an even side are refused: the pixels would be
+    lost, or moved by half a pixel.
     With ``gain_apply`` the pixels and the uncertainty are multiplied by the
     gain and are in electrons; without it both stay as they are.
     """
@@ -177,7 +179,8 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
     return CCDData(
         np.asarray(result.data, dtype=np.float32), unit=unit, meta=_header.copied(ccd.meta),
         wcs=ccd.wcs.deepcopy() if ccd.wcs is not None else None,
-        mask=result.mask, uncertainty=_scaled(ccd.uncertainty, params.get("gain", 1.0) if applied else 1.0),
+        mask=None if ccd.mask is None else np.array(ccd.mask, dtype=bool),
+        uncertainty=_scaled(ccd.uncertainty, params.get("gain", 1.0) if applied else 1.0),
     )
 
 

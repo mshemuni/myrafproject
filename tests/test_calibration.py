@@ -183,7 +183,7 @@ def test_cosmic_clean_passes_every_parameter(science: Fits) -> None:
         "cleantype", "fsmode", "psfmodel", "psffwhm", "psfsize", "psfk", "psfbeta", "gain_apply",
     }
     assert out.data().dtype == np.float32 and np.all(out.data() == 7)
-    assert np.array_equal(out.ccd().mask, np.eye(10, dtype=bool))
+    assert out.ccd().mask is None  # not the one of ccdproc (issue #167)
     assert out.pure_header()["OBJECT"] == "test"
     assert WCS(out.pure_header()).wcs.crval.tolist() == [10.0, 20.0]
     assert out.history()[0].startswith("cosmic_clean(sigclip=5.0, ")
@@ -196,7 +196,44 @@ def test_cosmic_clean_really_runs() -> None:
     data[20, 20] = 5000.0
     out = Fits.from_data_header(data).cosmic_clean(gain_apply=False)
     assert out.data()[20, 20] < 200
-    assert out.ccd().mask[20, 20]
+    assert out.ccd().mask is None
+
+
+def test_cosmic_clean_keeps_the_mask_it_was_given() -> None:
+    data, mask = np.random.default_rng(3).normal(100, 5, (40, 40)), np.zeros((40, 40), bool)
+    data[20, 20] = data[10, 10] = 5000.0
+    mask[10, 10] = True
+    image = Fits(ccd=CCDData(data, unit="adu", mask=mask))
+    cleaned = image.cosmic_clean(gain_apply=False).ccd()
+    assert cleaned.data[20, 20] < 200 and np.array_equal(cleaned.mask, mask)
+    assert not np.shares_memory(cleaned.mask, mask)
+
+
+def test_stars_keep_their_light_after_cosmic_clean() -> None:
+    """The repaired pixels count: without them the stars would be 0.1 mag too faint (issue #167)."""
+    random = np.random.default_rng(7)
+    rows, columns = np.mgrid[:200, :200]
+    places = np.array([(x, y) for x in (30.2, 77.6, 123.9, 170.4) for y in (29.7, 76.1, 124.4, 169.8)])
+    light = np.full((200, 200), 200.0)
+    for x, y in places:
+        light += 60000 / (2 * np.pi * 1.7**2) * np.exp(-((columns - x) ** 2 + (rows - y) ** 2) / (2 * 1.7**2))
+    clean = (random.poisson(light) + random.normal(0, 5, light.shape)).astype(np.float32)
+    hit = clean.copy()
+    for number, (x, y) in enumerate(places):  # two pixels each, 3 from the centre, to all sides
+        angle = number * np.pi / 8
+        hit[round(y + 3 * np.sin(angle)), round(x + 3 * np.cos(angle)):][:2] += 5000
+
+    def magnitudes(image: Fits) -> tuple[np.ndarray, np.ndarray]:
+        table, sources = image.photometry(places, apertures=6), image.extract()
+        assert not table["pier"].any() and len(sources) == len(places)
+        found = np.column_stack([sources["x_centroid"], sources["y_centroid"]])
+        nearest = np.hypot(*(found[:, None] - places).T).argmin(axis=1)
+        return table["mag"].value, -2.5 * np.log10(np.asarray(sources["segment_flux"], dtype=float)[nearest])
+
+    truth = magnitudes(Fits.from_data_header(clean))
+    cleaned = magnitudes(Fits.from_data_header(hit).cosmic_clean(gain=1.0, readnoise=5.0))
+    for before, after in zip(truth, cleaned):
+        assert abs(np.median(after - before)) < 0.03
 
 
 @pytest.mark.parametrize(("kind", "power"), [(StdDevUncertainty, 1), (VarianceUncertainty, 2), (InverseVariance, -2)])
@@ -209,7 +246,7 @@ def test_cosmic_clean_units_and_uncertainty(kind: type, power: int, unit: str, g
     ccd = image.cosmic_clean(gain=gain, gain_apply=gain_apply).ccd()
     factor = gain if gain_apply else 1.0
     assert ccd.unit == ("electron" if gain_apply else unit)
-    assert ccd.data.mean() == pytest.approx(100 * factor, rel=0.01) and ccd.mask[20, 20]
+    assert ccd.data.mean() == pytest.approx(100 * factor, rel=0.01) and ccd.data[20, 20] < 200 * factor
     assert isinstance(ccd.uncertainty, kind) and ccd.uncertainty.array.dtype == np.float32
     np.testing.assert_allclose(ccd.uncertainty.array, 4 * factor**power)
 
