@@ -16,7 +16,7 @@ from astropy.time import Time
 from astropy.nddata import CCDData, StdDevUncertainty, VarianceUncertainty
 from astropy.utils.masked import Masked
 
-from myraflib import _arith, _geometry, _header
+from myraflib import __version__, _arith, _geometry, _header
 from myraflib.errors import (
     ApiKeyError, DisplayError, NotSolvedError, OperatorError, OverCorrectionError, ShapeMismatchError,
     UnitMismatchError,
@@ -162,7 +162,7 @@ def test_masks_are_combined() -> None:
 def test_make_entry_format() -> None:
     when = datetime(2026, 12, 9, 14, 2, 11, tzinfo=UTC)
     entry = _header.make_entry("shift", {"xs": 1.5, "ys": [1, 2], "pair": (3,), "name": "a#b"}, now=when)
-    assert entry.endswith("# 4.0.0.dev0 2026-12-09T14:02:11Z")
+    assert entry.endswith(f"# {__version__} 2026-12-09T14:02:11Z")
     assert entry.startswith("shift(xs=1.5, ys=[1, 2], pair=(3,), name='a#b')")
 
 

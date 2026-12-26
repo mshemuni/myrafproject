@@ -902,6 +902,7 @@ class Fits:
           ``dec``: where it was measured, in pixels and on the sky.
         - ``aperture``, ``area``: the radius, and the pixels inside it; ``flux``, ``flux_error``: their sum
           without the sky; ``snr``, ``mag``, ``mag_err``: the same as signal to noise and as a magnitude.
+          An aperture that reaches over the edge of the image has none of these.
         - ``sky``, ``sky_std``, ``nsky``: the sky's level for one pixel, its scatter, and the pixels used.
         - ``fwhm_gauss``, ``fwhm_moment``, ``fwhm_radial``: the star's width, measured in three ways.
         - ``flag``: what went wrong, in words: ``off image``, ``centering failed``, ``low SNR`` (below 3) or

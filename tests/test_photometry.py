@@ -174,7 +174,40 @@ def test_off_image() -> None:
 def test_edge_codes() -> None:
     row = P.photometry(_ccd(_star_image()), 1.0, 40.7, apertures=3.0)[0]
     assert row["sier"] == 202 and row["pier"] == 302
-    assert row["area"].value < np.pi * 9
+
+
+@pytest.mark.parametrize(("x", "y"), [(3.0, 40.0), (116.0, 40.0), (50.0, 3.0), (50.0, 96.0)])
+def test_aperture_over_the_edge_is_not_measured(x: float, y: float) -> None:
+    """As IRAF: the part of the star inside would give a magnitude that is too faint (issue #160)."""
+    table = P.photometry(_ccd(_star_image(x=x, y=y)), x, y, apertures=[2.0, 3.5, 4.0])
+    assert table["pier"].tolist() == [0, 0, 302]  # 3.5 pixels: up to the very edge, which is on the image
+    assert np.isfinite(table["mag"].value).tolist() == [True, True, False]
+    for name in ("flux", "flux_error", "snr", "mag", "mag_err"):
+        assert np.isnan(table[name][2])
+    assert table["area"][2].value == 0
+
+
+def test_aperture_beyond_a_corner_is_off_the_image() -> None:
+    result = P.aperture_sum(np.ones((20, 20)), None, -3.0, -3.0, 3.0)  # its square reaches the image, the circle not
+    assert result.code == 301 and np.isnan(result.total)
+
+
+def test_edge_comes_before_bad_pixels() -> None:
+    mask = np.zeros((100, 120), bool)
+    mask[40, 3] = True
+    row = P.photometry(CCDData(_star_image(x=3.0), unit="adu", mask=mask), 3.0, 40.7, apertures=5.0)[0]
+    assert row["pier"] == 302 and np.isnan(row["mag"].value)
+
+
+def test_nan_pixel_is_a_bad_pixel() -> None:
+    """It is left out like a masked one, and is not taken for the edge of the image (issue #160)."""
+    data, mask = _star_image(), np.zeros((100, 120), bool)
+    mask[40, 50] = True
+    masked = P.photometry(CCDData(data.copy(), unit="adu", mask=mask), 50.3, 40.7)[0]
+    data[40, 50] = np.nan
+    row = P.photometry(_ccd(data), 50.3, 40.7)[0]
+    assert row["pier"] == masked["pier"] == 305
+    assert row["flux"] == masked["flux"] and row["area"] == masked["area"]
 
 
 def test_bad_data_code() -> None:
