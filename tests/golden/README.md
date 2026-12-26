@@ -44,6 +44,7 @@ All images are made up. Parameters not given in a script have IRAF's defaults.
 |---|---|---|
 | `combine/` | `combine`, `zerocombine`, `darkcombine`, `flatcombine` (`noao.imred.ccdred`); `imcombine` (`images.immatch`) for `sum`, which `combine` has not | 7 real and 7 16-bit images of 32 x 24 pixels with outliers, and their masks; `cases.txt` has the options of each run |
 | `ccdproc/` | `ccdproc` (`noao.imred.ccdred`) | an unsigned 16-bit image, and a zero, dark and flat |
+| `flats/` | `flatcombine` with `process=yes`, so that `ccdproc` corrects the flats first (`noao.imred.ccdred`) | five raw flats with a dead column, two rows without light and a pixel that is always 0, corrected with the zero of `ccdproc/`, with `minreplace` 1 and 400; and the same flats brought to a mean of 1, with nothing left to correct |
 | `phot/` | `phot`, `txdump` (`noao.digiphot.apphot`) | 12 stars, among them two at the edge, one off the image, a hole, and two away from the position given; the same with four bad pixels |
 | `arith/` | `imarith` (real), `imstatistics` (`images.imutil`) | two real and two 16-bit images |
 | `times/` | `setjd`, `setairmass` (`noao.astutil`); the sidereal time from `asthedit` | six dates, targets and exposures, one site |
@@ -52,6 +53,7 @@ The images are too small for the sampling of large ones (every j-th row and colu
 compared on flats of 2048 x 2048 pixels in phase 9 (issue #100): the master flat was the same in every pixel.
 
 The same as IRAF: `combine` with every rejection, scaling and method, with masks, and its presets, to the last bit;
+flats with dead pixels, corrected and combined, to the last bit;
 `imarith`, to the last bit; `ccdproc` and `imstat`, to rounding; the first step of the centring; the centroid of the sky's
 histogram; and the flux, magnitude and error that follow from a given sum and sky.
 
@@ -62,6 +64,9 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
   (7.5e-5 in phase 9). MYRaf uses the mean of the master flat.
 - `ccdproc`: if only one of the image and the dark has `DARKTIME`, IRAF compares it with the other's `EXPTIME`; MYRaf then
   uses `EXPTIME` of both.
+- `ccdproc`: IRAF raises the pixels of a flat below `minreplace` while it corrects the flat with something else, and leaves
+  a flat alone that has nothing left to correct. In MYRaf `flat_combine` raises them, but not in flats with a median below
+  10 times `minreplace`. For raw flats and for flats with a mean of 1 the result is the same.
 - `phot`, edge of the aperture: IRAF weighs a pixel by `radius + 0.5 - distance` (within 0 to 1), MYRaf by its exact area.
   The sums differ by up to 3.5% in an aperture of 2 pixels, 0.7% in 3.5 and 0.2% in 6 (stars with a sigma of 1.5 pixels).
 - `phot`, centring: IRAF stops when a step is shorter than a pixel, MYRaf goes on until the star does not move (up to
@@ -80,5 +85,4 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
 - `setjd`: IRAF's HJD has a rounded light time (0.005770 d for one astronomical unit, not 0.0057755 d), up to 0.5 s in all.
 - `setairmass`: IRAF has mean sidereal time and precession only, up to 3e-4 in the airmass.
 
-Not compared: `minreplace` of `ccdproc`, which MYRaf does not have (issue #157); and a division by zero in `imarith`,
-where IRAF writes its parameter `divzero`, 0, and MYRaf infinity.
+Not compared: a division by zero in `imarith`, where IRAF writes its parameter `divzero`, 0, and MYRaf infinity.

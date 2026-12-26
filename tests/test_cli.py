@@ -492,6 +492,20 @@ def test_combine_presets_and_ccdproc(capsys: pytest.CaptureFixture[str], frames:
     assert code == 0
 
 
+def test_combine_flats_with_dead_pixels(capsys: pytest.CaptureFixture[str], frames: Path, tmp_path: Path) -> None:
+    for path in frames.glob("flat*.fits"):
+        with fits.open(path, mode="update") as hdul:
+            hdul[0].data[4, 5] = -3
+    given, out = [str(frames / "flat*.fits"), "--kind", "flat", "--reject", "none"], tmp_path / "flat.fits"
+    assert run(capsys, "combine", *given, "--output", str(out))[0] == 0
+    assert fits.getdata(out, memmap=False)[4, 5] == pytest.approx(1, abs=0.01)
+    assert run(capsys, "combine", *given, "--minreplace", "50", "--output", str(out), "--overwrite")[0] == 0
+    assert fits.getdata(out, memmap=False)[4, 5] == pytest.approx(50, abs=0.5)
+    code, _, err = run(capsys, "combine", str(frames / "bias*.fits"), "--minreplace", "50", "--output",
+                       str(tmp_path / "zero.fits"))
+    assert code == 2 and "--minreplace is for --kind flat only" in err and not (tmp_path / "zero.fits").exists()
+
+
 def test_combine_plain_with_options(capsys: pytest.CaptureFixture[str], frames: Path, tmp_path: Path) -> None:
     out = tmp_path / "median.fits"
     code, _, err = run(capsys, "combine", str(frames / "bias*.fits"), "--method", "median", "--reject", "minmax",

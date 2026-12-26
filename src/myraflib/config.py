@@ -63,7 +63,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
             "darkcombine": {"method": 0, "clipping": 2, "weight": "EXPTIME", "nlow": 0, "nhigh": 1, "nkeep": 1,
                             "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0},
             "flatcombine": {"method": 0, "clipping": 3, "weight": "mode", "nlow": 1, "nhigh": 1, "nkeep": 1,
-                            "lsigma": 3.0, "hsigma": 3.0, "blank": 1.0},
+                            "lsigma": 3.0, "hsigma": 3.0, "blank": 1.0, "minreplace": 1.0},
         },
         "transform": {"align": {"maximum_control_point": 50, "detection_sigma": 5.0, "minimum_area": 50}},
         "ccdproc": {"exposure": "auto", "force": False},

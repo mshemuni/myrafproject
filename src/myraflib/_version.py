@@ -1,4 +1,4 @@
 """The single place where MYRaf's version and release name are set."""
 
-__version__ = "4.0.0.dev7"
+__version__ = "4.0.0.dev8"
 RELEASE_NAME = "Arf"

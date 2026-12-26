@@ -142,6 +142,31 @@ def ccdproc(folder: Path) -> None:
     keep(folder, target, ["zero_only", "dark_only", "dark_exptime", "dark_mixed", "flat_only", "all"])
 
 
+def flats(folder: Path) -> None:
+    """Flats with a dead column, two rows without light and a pixel that is always 0; the zero is ``ccdproc``'s."""
+    target, rng = HERE / "flats", np.random.default_rng(157)
+    zero = np.load(HERE / "ccdproc" / "zero.npy")
+    rows, cols = np.indices(zero.shape)
+    light = 1 - 0.3 * np.hypot(rows - 12, cols - 16) / 20
+    light[:, 7] = light[:2] = 0
+    levels = np.array([9000, 9900, 8300, 11000, 9400])[:, None, None]
+    raw = rng.poisson(levels * light) + np.round(rng.normal(zero, 3, (5, *zero.shape)))
+    raw[:, 15, 20] = 0
+    raw[2, 18, 25] = 60000  # a cosmic ray
+    raw = raw.astype(np.uint16)
+    corrected = raw.astype(np.float64) - zero
+    normalised = (corrected / corrected.mean(axis=(1, 2), keepdims=True)).astype(np.float32)
+    np.save(target / "input_raw.npy", raw)
+    np.save(target / "input_normalised.npy", normalised)
+    write(folder, "zero", zero, IMAGETYP="zero", EXPTIME=0.0)
+    for prefix, images in (("a", raw), ("b", raw), ("n", normalised)):
+        for k, image in enumerate(images, 1):
+            write(folder, f"{prefix}{k}", image, IMAGETYP="flat", EXPTIME=5.0)
+        (folder / f"{prefix}.lis").write_text("".join(f"{prefix}{k}.fits\n" for k in range(1, 6)))
+    iraf(folder, "flats.cl")
+    keep(folder, target, ["minreplace_1", "minreplace_400", "normalised"])
+
+
 def phot(folder: Path) -> None:
     target, rng = HERE / "phot", np.random.default_rng(160)
     height, width = 70, 90
@@ -218,6 +243,6 @@ def times(folder: Path) -> None:
 
 
 if __name__ == "__main__":
-    for part in (combine, ccdproc, phot, arith, times):
+    for part in (combine, ccdproc, flats, phot, arith, times):
         with tempfile.TemporaryDirectory(prefix="iraf-") as made:
             part(Path(made))

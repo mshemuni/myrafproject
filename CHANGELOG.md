@@ -62,6 +62,8 @@ Pixels:
 - `value(x, y)` and `im value` gave the pixel at column `y`, row `x`.
 - `bin([x, y])` and `im bin` used the factor for `x` on the rows, and the one for `y` on the columns.
 - `combine(clipping="minmax")` rejected nothing.
+- Dead pixels of a flat, at or below 0, gave infinite pixels or ones of the wrong sign, without a message. Now flats are
+  combined with a lowest value of 1, as in IRAF, and dividing by a flat with such pixels gives a warning.
 
 Photometry:
 

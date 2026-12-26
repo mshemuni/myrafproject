@@ -181,10 +181,20 @@ class Ui_Combine(object):
 
         self.combineLayout.setWidget(7, QFormLayout.ItemRole.FieldRole, self.blank)
 
+        self.minreplaceLabel = QLabel(Combine)
+        self.minreplaceLabel.setObjectName(u"minreplaceLabel")
+
+        self.combineLayout.setWidget(8, QFormLayout.ItemRole.LabelRole, self.minreplaceLabel)
+
+        self.minreplace = QLineEdit(Combine)
+        self.minreplace.setObjectName(u"minreplace")
+
+        self.combineLayout.setWidget(8, QFormLayout.ItemRole.FieldRole, self.minreplace)
+
         self.note = QLabel(Combine)
         self.note.setObjectName(u"note")
 
-        self.combineLayout.setWidget(8, QFormLayout.ItemRole.FieldRole, self.note)
+        self.combineLayout.setWidget(9, QFormLayout.ItemRole.FieldRole, self.note)
 
 #if QT_CONFIG(shortcut)
         self.kindLabel.setBuddy(self.kind)
@@ -195,6 +205,7 @@ class Ui_Combine(object):
         self.nkeepLabel.setBuddy(self.nkeep)
         self.scaleLabel.setBuddy(self.scale)
         self.blankLabel.setBuddy(self.blank)
+        self.minreplaceLabel.setBuddy(self.minreplace)
 #endif // QT_CONFIG(shortcut)
 
         self.retranslateUi(Combine)
@@ -268,6 +279,11 @@ class Ui_Combine(object):
         self.blank.setToolTip(QCoreApplication.translate("Combine", u"The value of a pixel with nothing left", None))
 #endif // QT_CONFIG(tooltip)
         self.blank.setText(QCoreApplication.translate("Combine", u"0", None))
+        self.minreplaceLabel.setText(QCoreApplication.translate("Combine", u"Lowest value", None))
+#if QT_CONFIG(tooltip)
+        self.minreplace.setToolTip(QCoreApplication.translate("Combine", u"Flats: lower pixels are raised to this first, so that no image is divided by 0 (IRAF's minreplace). Flats with a median below 10 times this are left as they are", None))
+#endif // QT_CONFIG(tooltip)
+        self.minreplace.setText(QCoreApplication.translate("Combine", u"1", None))
         self.note.setText("")
         pass
     # retranslateUi

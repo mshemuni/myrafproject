@@ -8,6 +8,7 @@ or writes it to ``save_to`` (see ``Fits._settle``).
 
 from __future__ import annotations
 
+import copy
 import itertools
 import logging
 import threading
@@ -62,14 +63,16 @@ class Fits:
         self._ccd = ccd
         self._hdu = hdu
         self._label = str(self._path) if self._path is not None else _next_memory_label()
+        self._dead_reported = False  # only of a master flat that a batch uses (see _flat_for_batch)
 
     def __getstate__(self) -> dict[str, Any]:
         """Pickle (to send to a worker) as the path when there is a file, else with the pixels."""
         return {"path": self._path, "hdu": self._hdu, "label": self._label,
-                "ccd": self._ccd if self._path is None else None}
+                "ccd": self._ccd if self._path is None else None, "dead_reported": self._dead_reported}
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         self._path, self._hdu, self._label, self._ccd = state["path"], state["hdu"], state["label"], state["ccd"]
+        self._dead_reported = state["dead_reported"]
 
     # ----- constructors -------------------------------------------------
 
@@ -699,7 +702,9 @@ class Fits:
         """Divide by the master flat, brought to a mean of 1, like IRAF ``ccdproc``.
 
         The result is float32 and has ``FLATCOR`` in its header. An image that has it already is
-        refused unless ``force=True``.
+        refused unless ``force=True``. Where the flat is 0 or below, the result is infinite or has
+        the wrong sign, and a warning says for how many pixels. A master flat made by
+        :meth:`FitsArray.flat_combine` has no such pixels.
 
         Without ``save_to`` this image changes in place, in its file too, and is returned.
         With ``save_to`` (a folder) the result is written there and returned instead, and
@@ -707,9 +712,25 @@ class Fits:
         """
         return self._settle(self._flat_correction(flat=flat, force=force), save_to)
 
+    def _as_flat(self) -> CCDData:
+        """Return this master flat to divide by, with a warning about dead pixels if there was none yet."""
+        ccd = self._loaded()
+        if not self._dead_reported:
+            _calibration.report_dead(ccd, self._label)
+        return ccd
+
+    def _flat_for_batch(self) -> Fits:
+        """Return this master flat for a batch: the warning about dead pixels comes now, not with every image."""
+        was_loaded, ccd = self._is_loaded(), self._as_flat()
+        flat = copy.copy(self)
+        flat._ccd, flat._dead_reported = ccd, True
+        if not was_loaded:
+            self._unload()
+        return flat
+
     def _flat_correction(self, flat: Fits, force: bool = False) -> Fits:
         """Return the result of :meth:`flat_correction` as a new image in memory; this image is unchanged."""
-        result = _calibration.flat_correction(self._loaded(), flat._loaded(), flat.label, force)
+        result = _calibration.flat_correction(self._loaded(), flat._as_flat(), flat.label, force)
         return self._derived(result, "flat_correction", {"flat": flat, "force": force})
 
     def ccdproc(self, zero: Fits | None = None, dark: Fits | None = None, flat: Fits | None = None,
@@ -717,7 +738,8 @@ class Fits:
         """Apply the zero, dark and flat corrections given, in this order, like IRAF ``ccdproc``.
 
         Give at least one of the three masters. ``exposure`` is as for :meth:`dark_correction`; an
-        image that has one of the corrections already is refused unless ``force=True``.
+        image that has one of the corrections already is refused unless ``force=True``. A flat with
+        pixels at or below 0 gives a warning, as for :meth:`flat_correction`.
 
         Without ``save_to`` this image changes in place, in its file too, and is returned.
         With ``save_to`` (a folder) the result is written there and returned instead, and
@@ -736,7 +758,7 @@ class Fits:
         if dark is not None:
             ccd = _calibration.dark_correction(ccd, dark._loaded(), dark.label, exposure, force)
         if flat is not None:
-            ccd = _calibration.flat_correction(ccd, flat._loaded(), flat.label, force)
+            ccd = _calibration.flat_correction(ccd, flat._as_flat(), flat.label, force)
         return self._derived(ccd, "ccdproc", {
             "zero": zero, "dark": dark, "flat": flat, "exposure": exposure, "force": force,
         })

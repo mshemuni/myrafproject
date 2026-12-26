@@ -20,7 +20,8 @@ import numpy.typing as npt
 from astropy.table import MaskedColumn, QTable, vstack
 
 from myraflib import (
-    _astrometry, _calibration, _geometry, _header, _photometry, _plotting, _readers, _timing, _worker, _writing, temp,
+    _astrometry, _calibration, _geometry, _header, _imcombine, _photometry, _plotting, _readers, _timing, _worker,
+    _writing, temp,
 )
 from myraflib.errors import (
     Cancelled, FileFormatError, HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError,
@@ -779,7 +780,7 @@ class FitsArray:
         and returned instead, and these images are unchanged.
         """
         self._check_masters(save_to, flat=flat, force=force)
-        return self._images_of("flat_correction", save_to, flat, force)
+        return self._images_of("flat_correction", save_to, flat._flat_for_batch(), force)
 
     def ccdproc(self, zero: Fits | None = None, dark: Fits | None = None, flat: Fits | None = None,
                 exposure: str | None = "auto", force: bool = False, save_to: str | Path | None = None) -> FitsArray:
@@ -794,6 +795,8 @@ class FitsArray:
         and returned instead, and these images are unchanged.
         """
         self._check_masters(save_to, zero, dark, flat, exposure, force)
+        if flat is not None:
+            flat = flat._flat_for_batch()
         return self._images_of("ccdproc", save_to, zero, dark, flat, exposure, force)
 
     def cosmic_clean(
@@ -863,14 +866,21 @@ class FitsArray:
         """
         return self._combine("dark_combine", save_to, overwrite, self._preset("dark", options))
 
-    def flat_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
+    def flat_combine(self, save_to: str | Path, overwrite: bool = False,
+                     minreplace: float = _calibration.MINREPLACE, **options: Any) -> Fits:
         """Combine flat images into a master flat, like IRAF ``flatcombine``, and return it.
 
         It is the average of each pixel with ``avsigclip`` rejection, after the images are scaled to
         the same mode; ``blank`` is 1. ``options`` are options of :meth:`combine` that change this;
         ``save_to`` and ``overwrite`` are as there.
+
+        First, pixels below ``minreplace`` are raised to it, as in IRAF's ``ccdproc``, so that no image
+        is divided by 0 where the camera has dead pixels. So correct the flats with the zero and the
+        dark before. Flats with a median below 10 times ``minreplace``, for example ones brought to a mean of
+        1, are left as they are, with a warning: normal pixels would be raised too. Give a smaller
+        ``minreplace`` for them, such as 0.001.
         """
-        return self._combine("flat_combine", save_to, overwrite, self._preset("flat", options))
+        return self._combine("flat_combine", save_to, overwrite, self._preset("flat", options), minreplace)
 
     @staticmethod
     def _preset(kind: str, options: dict[str, Any]) -> dict[str, Any]:
@@ -881,16 +891,27 @@ class FitsArray:
             raise TypeError(f"unknown combine option(s): {', '.join(unknown)}")
         return {**defaults, **_calibration.PRESETS[kind], **options}
 
-    def _combine(self, name: str, save_to: str | Path, overwrite: bool, params: dict[str, Any]) -> Fits:
+    def _combine(self, name: str, save_to: str | Path, overwrite: bool, params: dict[str, Any],
+                 minreplace: float | None = None) -> Fits:
+        """Combine the images and write the result; ``minreplace`` is for flats (see :meth:`flat_combine`)."""
         if not self._images:
             raise ValueError("nothing to combine")
         target = Path(save_to)
         Checker.overwrite([target], overwrite)  # before the work, not after it
-        labels, parts, samples = self.labels(), self._parts(), None
-        if len(parts) > 1 and params["scale"] in _calibration.STATISTICS:  # a level is that of a whole image
-            samples = self._each("_sample", desc=name, parallel=True)
-        made = [_calibration.combine(self._each("_lines", lines, desc=name), **params, labels=labels, samples=samples,
-                                     check=lambda: _worker.check_cancel(self.cancel)) for lines in parts]
+        labels, parts, samples, lowest = self.labels(), self._parts(), None, None
+        if len(parts) > 1 and (minreplace is not None or params["scale"] in _calibration.STATISTICS):
+            samples = self._each("_sample", desc=name, parallel=True)  # a level is that of a whole image
+        made = []
+        for lines in parts:
+            ccds = self._each("_lines", lines, desc=name)
+            if minreplace is not None and lowest is None:
+                samples = samples or [_imcombine.sample(ccd.data, ccd.mask) for ccd in ccds]
+                lowest = _calibration.lowest_values(ccds, samples, minreplace, labels)
+            made.append(_calibration.combine(ccds, **params, labels=labels, samples=samples, lowest=lowest,
+                                             check=lambda: _worker.check_cancel(self.cancel)))
+            del ccds  # before the next lines are read
+        if minreplace is not None:
+            params = {**params, "minreplace": minreplace}
         result = self._images[0]._derived(_calibration.joined(made), name, {"images": labels, **params})
         return result.save(target, overwrite)
 

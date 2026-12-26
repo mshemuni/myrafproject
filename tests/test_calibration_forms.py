@@ -191,25 +191,35 @@ def test_combine_options(window: MainWindow, qtbot: Any, files: list[Path], tmp_
     ui.scale.setCurrentText("exposure")
     ui.exposure.setText("EXPTIME")
     ui.blank.setText("-1")
+    ui.minreplace.setText("2.5")
     assert ui.nlow.isEnabled() and not ui.lsigma.isEnabled() and ui.exposure.isEnabled()
-    assert ui.note.text() == "not as IRAF's flatcombine: method, reject, scale, blank, nhigh"
+    assert ui.note.text() == "not as IRAF's flatcombine: method, reject, scale, blank, nhigh, minreplace"
     form.ui.folder.setText(str(tmp_path / "new" / "flat.fits"))
     _run(form, qtbot)
     expected = FitsArray.from_paths(files).flat_combine(
-        tmp_path / "expected.fits", method="median", reject="minmax", nlow=1, nhigh=2, scale="exposure", blank=-1.0)
+        tmp_path / "expected.fits", method="median", reject="minmax", nlow=1, nhigh=2, scale="exposure", blank=-1.0,
+        minreplace=2.5)
     assert _same([tmp_path / "new" / "flat.fits"], [expected])
     stored = config.settings()["operations"]["combine"]
     assert stored["flatcombine"] == {"method": 2, "clipping": 2, "weight": "EXPTIME", "nlow": 1, "nhigh": 2,
-                                     "nkeep": 1, "lsigma": 3.0, "hsigma": 3.0, "blank": -1.0}
+                                     "nkeep": 1, "lsigma": 3.0, "hsigma": 3.0, "blank": -1.0,
+                                     "minreplace": 2.5}
     assert stored["zerocombine"] == DEFAULT_SETTINGS["operations"]["combine"]["zerocombine"]
     ui.kind.setCurrentIndex(1)
+    assert not ui.minreplace.isEnabled() and "minreplace" not in form.options()
     ui.kind.setCurrentIndex(3)
+    assert ui.minreplace.isEnabled() and ui.minreplace.text() == "2.5"
     assert ui.method.currentText() == "median" and ui.exposure.text() == "EXPTIME"  # kept for this kind
     form.ui.defaultsButton.click()
     assert ui.note.text() == "as IRAF's flatcombine" and ui.blank.text() == "1.0"
+    assert ui.minreplace.text() == "1.0"
     ui.lsigma.setText("few")
     _run(form, qtbot)
     assert "Combine: sigma below: 'few' is not a number" in _messages(window)
+    ui.lsigma.setText("3")
+    ui.minreplace.setText("")
+    _run(form, qtbot)
+    assert "Combine: give the lowest value" in _messages(window)
 
 
 def test_the_options_of_a_version_3_file(window: MainWindow) -> None:

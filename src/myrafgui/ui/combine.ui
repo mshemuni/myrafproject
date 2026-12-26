@@ -354,7 +354,27 @@
      </property>
     </widget>
    </item>
+   <item row="8" column="0">
+    <widget class="QLabel" name="minreplaceLabel">
+     <property name="text">
+      <string>Lowest value</string>
+     </property>
+     <property name="buddy">
+      <cstring>minreplace</cstring>
+     </property>
+    </widget>
+   </item>
    <item row="8" column="1">
+    <widget class="QLineEdit" name="minreplace">
+     <property name="toolTip">
+      <string>Flats: lower pixels are raised to this first, so that no image is divided by 0 (IRAF's minreplace). Flats with a median below 10 times this are left as they are</string>
+     </property>
+     <property name="text">
+      <string>1</string>
+     </property>
+    </widget>
+   </item>
+   <item row="9" column="1">
     <widget class="QLabel" name="note">
      <property name="text">
       <string/>

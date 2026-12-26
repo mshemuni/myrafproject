@@ -75,6 +75,9 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--lsigma", type=float, help="lower clipping limit, in sigma")
     parser.add_argument("--hsigma", type=float, help="upper clipping limit, in sigma")
     parser.add_argument("--blank", type=float, help="the value of pixels with nothing left")
+    parser.add_argument("--minreplace", type=float, metavar="VALUE",
+                        help="--kind flat: raise lower pixels to this value first, so that no image is divided by 0 "
+                             "(default: 1); flats with a median below 10 times this are left as they are")
     parser.add_argument("--exposure-key", dest="exposure", metavar="KEY",
                         help="the exposure keyword for --scale exposure (default: EXPTIME)")
     parser.add_argument("--output", required=True, metavar="FILE", help="the combined image")
@@ -107,6 +110,10 @@ def run_ccdproc(args: argparse.Namespace) -> int:
 
 def run_combine(args: argparse.Namespace) -> int:
     options = {name: getattr(args, name) for name in COMBINE_OPTIONS if getattr(args, name) is not None}
+    if args.minreplace is not None:
+        if args.kind != "flat":
+            raise _common.UsageError("--minreplace is for --kind flat only")
+        options["minreplace"] = args.minreplace
     images = _common.load(args)
     output = Path(args.output).expanduser()
     combine = images.combine if args.kind == "plain" else getattr(images, f"{args.kind}_combine")
