@@ -80,7 +80,6 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
 Different and not on purpose; these tests are marked `xfail` and will say so when MYRaf is changed:
 
 - `combine` with `scale="mean"` sums the pixels after sorting them, IRAF in the order of the image: up to 2e-6.
-- `phot`: a star further away than `maxshift` has `cier` 106; IRAF's code is 107 (106 is "did not converge").
 - `phot`: `maxshift` is compared with the distance; IRAF compares x and y one by one.
 - `phot` with `salgorithm="centroid"`: all bins of the histogram count; in IRAF only those above their mean. The level
   differs by up to 0.13 of the sky's sigma.

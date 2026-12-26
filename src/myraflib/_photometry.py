@@ -14,8 +14,8 @@ partial-pixel weights) minus area x sky, and IRAF's error formula::
 (``emission=no``), which MYRaf does not measure.
 
 Problems are reported with IRAF's ``cier``/``sier``/``pier`` codes (see
-:data:`CENTER_CODES`, :data:`SKY_CODES`, :data:`PHOT_CODES`; checked against
-IRAF's apphot documentation in phase 0). ``flag`` holds MYRaf's own tracking
+:data:`CENTER_CODES`, :data:`SKY_CODES`, :data:`PHOT_CODES`; the numbers and
+names are those of IRAF 2.18.1's source). ``flag`` holds MYRaf's own tracking
 states. The result is a ``QTable`` with fixed columns, one row per star and
 aperture.
 """
@@ -59,10 +59,10 @@ SKY_MAX_ITER = 10
 SKY_HISTOGRAM_HALF_WIDTH = 3.0  # khist, in sigma
 SKY_BIN_SIZE = 0.1  # binsize, in sigma
 
-# IRAF apphot error codes.
-CENTER_CODES = {0: "NoError", 101: "OffImage", 102: "EdgeImage", 103: "TooFewPoints", 106: "BadShift"}
-SKY_CODES = {0: "NoError", 201: "NoSkyArea", 202: "EdgeImage", 205: "TooFewPoints"}
-PHOT_CODES = {0: "NoError", 301: "OffImage", 302: "EdgeImage", 303: "NoSkyMode", 304: "NegativeFlux", 305: "BadData"}
+# The error codes of IRAF's apphot that MYRaf gives, with the names that IRAF writes to its files.
+CENTER_CODES = {0: "NoError", 101: "OffImage", 102: "EdgeImage", 103: "LowSnr", 107: "BigShift"}
+SKY_CODES = {0: "NoError", 201: "OffImage", 202: "EdgeImage", 205: "TooFewPts"}
+PHOT_CODES = {0: "NoError", 301: "OffImage", 302: "EdgeImage", 303: "NoSky", 304: "NoFlux", 305: "BadPixels"}
 
 FLAG_OFF_IMAGE = "off image"
 FLAG_NOT_MATCHED = "frame not matched"
@@ -143,7 +143,7 @@ def centre(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float, y: fl
         if moved < 1e-3:
             break
     if np.hypot(cx - x, cy - y) > MAX_SHIFT:
-        return x, y, 106
+        return x, y, 107
     return cx, cy, code
 
 
@@ -414,7 +414,7 @@ def photometry(
         flag = star_flags[index]
         if cier == 101 and not flag:
             flag = FLAG_OFF_IMAGE
-        elif cier in (103, 106) and not flag and calgorithm != "none":
+        elif cier in (103, 107) and not flag and calgorithm != "none":
             flag = FLAG_CENTERING_FAILED
         sky = fit_sky(data, mask, cx, cy, annulus, dannulus, salgorithm)
         largest = max(radii)
