@@ -174,10 +174,15 @@ def test_codes_that_follow_the_documentation() -> None:
     assert np.isnan(_pick(iraf, [HOLE], "mag")) and np.isnan(_pick(myraf, [HOLE], "mag"))
 
 
-@pytest.mark.xfail(strict=True, reason="IRAF gives no magnitude, MYRaf that of the part of the star on the image")
 def test_aperture_over_the_edge_has_no_magnitude() -> None:
-    assert np.isnan(_pick(_iraf("none", "mode"), [*EDGE], "mag", 6.0)).all()
-    assert np.isnan(_pick(_myraf("none", "mode"), [*EDGE], "mag", 6.0)).all()
+    """IRAF writes 0 for the sum and the flux, MYRaf NaN."""
+    iraf, myraf = _iraf("none", "mode"), _myraf("none", "mode")
+    for aperture in APERTURES:
+        for name in ("mag", "merr"):
+            assert np.isnan(_pick(iraf, [*EDGE], name, aperture)).tolist() == [aperture == 6.0] * 2
+        for name in ("flux", "snr", "mag", "mag_err"):
+            assert np.isnan(_pick(myraf, [*EDGE], name, aperture)).tolist() == [aperture == 6.0] * 2
+    assert not _pick(iraf, [*EDGE], "area", 6.0).any() and not _pick(myraf, [*EDGE], "area", 6.0).any()
 
 
 # ----- times ----------------------------------------------------------------------------

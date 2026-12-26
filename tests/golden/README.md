@@ -72,6 +72,8 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
   0.05 of the sky's sigma. IRAF's rules written in numpy give its pixel counts exactly, so there is no other cause.
 - `phot`, codes: IRAF's help and its program disagree on `sier` 201 and 202, and MYRaf follows the help. MYRaf also gives
   `pier` 304 for a flux below 0 and `cier` 101 for a star off the image without centring; IRAF gives 0.
+- `phot`, an aperture that reaches over the edge of the image: neither measures it, but IRAF writes 0 for its flux and
+  MYRaf NaN. If this is the smallest aperture, IRAF gives 301 ("outside") and MYRaf 302 ("partially outside").
 - `setjd`: IRAF's HJD has a rounded light time (0.005770 d for one astronomical unit, not 0.0057755 d), up to 0.5 s in all.
 - `setairmass`: IRAF has mean sidereal time and precession only, up to 3e-4 in the airmass.
 
@@ -80,8 +82,6 @@ Different and not on purpose; these tests are marked `xfail` and will say so whe
 - `combine` with `scale="mean"` sums the pixels after sorting them, IRAF in the order of the image: up to 2e-6.
 - `phot`: a star further away than `maxshift` has `cier` 106; IRAF's code is 107 (106 is "did not converge").
 - `phot`: `maxshift` is compared with the distance; IRAF compares x and y one by one.
-- `phot`: an aperture that reaches over the edge of the image (`pier` 302) gets the magnitude of the part inside; IRAF
-  gives none.
 - `phot` with `salgorithm="centroid"`: all bins of the histogram count; in IRAF only those above their mean. The level
   differs by up to 0.13 of the sky's sigma.
 

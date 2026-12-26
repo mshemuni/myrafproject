@@ -238,25 +238,27 @@ class ApertureSum:
 
 def aperture_sum(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float, y: float,
                  radius: float) -> ApertureSum:
-    """Return the pixel sum and area of a circular aperture (exact partial-pixel weights)."""
+    """Return the pixel sum and area of a circular aperture (exact partial-pixel weights).
+
+    An aperture that reaches over the edge of the image is not measured, as in
+    IRAF: the part inside would make the star fainter than it is. Masked and
+    NaN pixels are left out of the sum and the area.
+    """
     weights = CircularAperture((x, y), radius).to_mask(method="exact")
     cut = weights.cutout(data, fill_value=np.nan)
     if cut is None:
         return ApertureSum(np.nan, 0.0, 301)
-    full_area = float(weights.data.sum())
-    usable = ~np.isnan(cut)
-    code = 302 if np.sum(weights.data[~usable]) > 0 else 0
+    bad = np.isnan(cut)
     if mask is not None:
-        bad = weights.cutout(mask.astype(np.float64), fill_value=0.0) > 0
-        if np.any(bad & (weights.data > 0)):
-            code = 305
-        usable &= ~bad
-    area = float(np.sum(weights.data[usable]))
-    if area == 0:
+        bad |= weights.cutout(mask) > 0
+    usable = ~bad & (weights.data > 0)
+    if not usable.any():
         return ApertureSum(np.nan, 0.0, 301)
-    if area < full_area and code == 0:
-        code = 302
-    return ApertureSum(float(np.sum(weights.data[usable] * cut[usable])), area, code)
+    height, width = data.shape
+    if min(x, y) - radius < -0.5 or x + radius > width - 0.5 or y + radius > height - 0.5:
+        return ApertureSum(np.nan, 0.0, 302)
+    code = 305 if np.any(bad & (weights.data > 0)) else 0
+    return ApertureSum(float(np.sum(weights.data[usable] * cut[usable])), float(np.sum(weights.data[usable])), code)
 
 
 # ----- FWHM -----------------------------------------------------------------------
