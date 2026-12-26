@@ -29,3 +29,61 @@ Known differences from IRAF, so not saved here:
   bounds" or returns garbage; MYRaf keeps folding.
 - `blkavg` on integer images works in integer arithmetic and truncates; `bin`
   returns float32 averages.
+
+## `iraf/`: combining, calibration, photometry, arithmetic, times
+
+The same IRAF 2.18.1, with `noao` (Debian package `iraf-noao` 2.18.1-2). `iraf/make.py` makes the inputs, runs the
+`.cl` scripts beside it and saves everything; a second run gives the same files bit for bit. It needs `irafcl` and
+`mkiraf`, and uses a home folder of its own, so no IRAF setting of yours plays a part:
+
+    python tests/golden/iraf/make.py
+
+All images are made up. Parameters not given in a script have IRAF's defaults.
+
+| Folder | Tasks | Input |
+|---|---|---|
+| `combine/` | `combine`, `zerocombine`, `darkcombine`, `flatcombine` (`noao.imred.ccdred`); `imcombine` (`images.immatch`) for `sum`, which `combine` has not | 7 real and 7 16-bit images of 32 x 24 pixels with outliers, and their masks; `cases.txt` has the options of each run |
+| `ccdproc/` | `ccdproc` (`noao.imred.ccdred`) | an unsigned 16-bit image, and a zero, dark and flat |
+| `phot/` | `phot`, `txdump` (`noao.digiphot.apphot`) | 12 stars, among them two at the edge, one off the image, a hole, and two away from the position given |
+| `arith/` | `imarith` (real), `imstatistics` (`images.imutil`) | two real and two 16-bit images |
+| `times/` | `setjd`, `setairmass` (`noao.astutil`); the sidereal time from `asthedit` | six dates, targets and exposures, one site |
+
+The images are too small for the sampling of large ones (every j-th row and column) in the scaling statistics. That was
+compared on flats of 2048 x 2048 pixels in phase 9 (issue #100): the master flat was the same in every pixel.
+
+The same as IRAF: `combine` with every rejection, scaling and method, with masks, and its presets, to the last bit
+(but see `scale="mean"` below); `imarith`, to the last bit; `ccdproc` and `imstat`, to rounding; the first step of the
+centring; and the flux, magnitude and error that follow from a given sum and sky.
+
+Different on purpose, or because IRAF rounds; the tests have the limits:
+
+- `ccdproc`: IRAF divides by the flat's mean in the header (`CCDMEAN`, seven digits). After `flatcombine` this is not the
+  mean of the master flat but an estimate from the means of the flats, so real images differ by a constant factor
+  (7.5e-5 in phase 9). MYRaf uses the mean of the master flat.
+- `ccdproc`: if only one of the image and the dark has `DARKTIME`, IRAF compares it with the other's `EXPTIME`; MYRaf then
+  uses `EXPTIME` of both.
+- `phot`, edge of the aperture: IRAF weighs a pixel by `radius + 0.5 - distance` (within 0 to 1), MYRaf by its exact area.
+  The sums differ by up to 3.5% in an aperture of 2 pixels, 0.7% in 3.5 and 0.2% in 6 (stars with a sigma of 1.5 pixels).
+- `phot`, centring: IRAF stops when a step is shorter than a pixel, MYRaf goes on until the star does not move (up to
+  0.02 pixels here, 0.18 on the real images of phase 9). Where the star is further away than `maxshift`, IRAF measures at the centre it found, MYRaf at the
+  position given.
+- `phot`, sky: IRAF clips about the level itself, up to 50 times, with a first cut that is as wide on both sides, and its
+  median is the mean of the middle 5%. MYRaf clips about the plain median, up to 10 times. The level differs by up to
+  0.05 of the sky's sigma. IRAF's rules written in numpy give its pixel counts exactly, so there is no other cause.
+- `phot`, codes: IRAF's help and its program disagree on `sier` 201 and 202, and MYRaf follows the help. MYRaf also gives
+  `pier` 304 for a flux below 0 and `cier` 101 for a star off the image without centring; IRAF gives 0.
+- `setjd`: IRAF's HJD has a rounded light time (0.005770 d for one astronomical unit, not 0.0057755 d), up to 0.5 s in all.
+- `setairmass`: IRAF has mean sidereal time and precession only, up to 3e-4 in the airmass.
+
+Different and not on purpose; these tests are marked `xfail` and will say so when MYRaf is changed:
+
+- `combine` with `scale="mean"` sums the pixels after sorting them, IRAF in the order of the image: up to 2e-6.
+- `phot`: a star further away than `maxshift` has `cier` 106; IRAF's code is 107 (106 is "did not converge").
+- `phot`: `maxshift` is compared with the distance; IRAF compares x and y one by one.
+- `phot`: an aperture that reaches over the edge of the image (`pier` 302) gets the magnitude of the part inside; IRAF
+  gives none.
+- `phot` with `salgorithm="centroid"`: all bins of the histogram count; in IRAF only those above their mean. The level
+  differs by up to 0.13 of the sky's sigma.
+
+Not compared: `minreplace` of `ccdproc`, which MYRaf does not have (issue #157); and a division by zero in `imarith`,
+where IRAF writes its parameter `divzero`, 0, and MYRaf infinity.
