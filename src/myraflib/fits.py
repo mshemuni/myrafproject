@@ -750,7 +750,8 @@ class Fits:
     ) -> Fits:
         """Remove cosmic rays with L.A.Cosmic (van Dokkum 2001), as astroscrappy and ccdproc do it.
 
-        The pixels that were hit get a value from their neighbours and are added to the mask.
+        The pixels that were hit get a value from their neighbours, and are measured like all others.
+        Pixels that are masked already stay as they are.
         The options are those of :func:`ccdproc.cosmicray_lacosmic`, where all are described.
         Those that matter most:
 

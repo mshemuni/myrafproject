@@ -48,10 +48,10 @@ def unevenness(image):
     return np.ptp(image.background(box_size=40).background)
 
 assert unevenness(raw[0]) > 50 and unevenness(calibrated["V"][0]) < 5
-for image in clean:
-    mask = image.ccd().mask
-    assert 25 <= mask.sum() <= 150  # 25 cosmic rays of 1 to 3 pixels, and pixels beside them
-    assert not mask[ys.round().astype(int), xs.round().astype(int)].any()  # no star is taken for one
+for old, new in zip(before, clean):
+    changed = np.abs(new.data() - old.data()) > 1
+    assert 25 <= changed.sum() <= 150  # 25 cosmic rays of 1 to 3 pixels, and pixels beside them
+    assert not changed[ys.round().astype(int), xs.round().astype(int)].any()  # no star is taken for one
 """,
     "light-curve": """
 assert len(table) == 240 and set(table["flag"]) == {""} and set(table.meta["tracking"].values()) == {"match"}
