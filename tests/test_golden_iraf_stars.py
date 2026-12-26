@@ -1,7 +1,6 @@
 """Photometry and times compared with saved IRAF outputs (see ``golden/README.md``).
 
-IRAF counts pixels from 1. Tests marked ``xfail`` are differences from IRAF that are not on purpose; they fail here
-once MYRaf is changed.
+IRAF counts pixels from 1.
 """
 
 from pathlib import Path

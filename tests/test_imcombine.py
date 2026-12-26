@@ -136,6 +136,21 @@ def test_sample_steps_until_under_ten_thousand() -> None:
         _imcombine.sample(data, np.ones_like(mask))
 
 
+def test_mean_is_summed_in_the_order_of_the_image() -> None:
+    """In single precision the order matters; IRAF sorts only for the median and the mode (issue #164)."""
+    data = np.random.default_rng(4).normal(1000, 300, (60, 70)).astype(np.float32)
+    data[0, 0] = 1e7
+    values = _imcombine.sample(data)
+    assert np.array_equal(values, data.ravel())
+    total = F32(0)
+    for value in data.ravel():
+        total = F32(total + value)
+    assert _imcombine.statistic(values, "mean") == total / F32(data.size)
+    assert _imcombine.statistic(values, "mean") != _imcombine.statistic(np.sort(values), "mean")
+    for kind in ("median", "mode"):
+        assert _imcombine.statistic(values, kind) == _imcombine.statistic(np.sort(values), kind)
+
+
 def test_mode_matches_literal_port() -> None:
     rng = np.random.default_rng(1)
     for size in (5, 12, 100, 3000):

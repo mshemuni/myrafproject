@@ -51,9 +51,9 @@ All images are made up. Parameters not given in a script have IRAF's defaults.
 The images are too small for the sampling of large ones (every j-th row and column) in the scaling statistics. That was
 compared on flats of 2048 x 2048 pixels in phase 9 (issue #100): the master flat was the same in every pixel.
 
-The same as IRAF: `combine` with every rejection, scaling and method, with masks, and its presets, to the last bit
-(but see `scale="mean"` below); `imarith`, to the last bit; `ccdproc` and `imstat`, to rounding; the first step of the
-centring; and the flux, magnitude and error that follow from a given sum and sky.
+The same as IRAF: `combine` with every rejection, scaling and method, with masks, and its presets, to the last bit;
+`imarith`, to the last bit; `ccdproc` and `imstat`, to rounding; the first step of the centring; the centroid of the sky's
+histogram; and the flux, magnitude and error that follow from a given sum and sky.
 
 Different on purpose, or because IRAF rounds; the tests have the limits:
 
@@ -77,10 +77,6 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
   MYRaf NaN. If this is the smallest aperture, IRAF gives 301 ("outside") and MYRaf 302 ("partially outside").
 - `setjd`: IRAF's HJD has a rounded light time (0.005770 d for one astronomical unit, not 0.0057755 d), up to 0.5 s in all.
 - `setairmass`: IRAF has mean sidereal time and precession only, up to 3e-4 in the airmass.
-
-Different and not on purpose; these tests are marked `xfail` and will say so when MYRaf is changed:
-
-- `combine` with `scale="mean"` sums the pixels after sorting them, IRAF in the order of the image: up to 2e-6.
 
 Not compared: `minreplace` of `ccdproc`, which MYRaf does not have (issue #157); and a division by zero in `imarith`,
 where IRAF writes its parameter `divzero`, 0, and MYRaf infinity.

@@ -18,8 +18,7 @@ arithmetic and order:
 
 Masked pixels (``CCDData.mask``) are left out, as IRAF's bad pixel masks.
 Compared with IRAF 2.18.1 with every rejection, scaling and method
-(``tests/golden``): the same to the last bit, except ``scale="mean"`` of real
-images, which rounds differently (2e-6).
+(``tests/golden``): the same to the last bit.
 
 Ported from IRAF (noao/imred/ccdred/src: icscale.x, icstat.gx, icmm.gx,
 icaclip.gx, icgdata.gx, icaverage.gx, icmedian.gx;
@@ -57,7 +56,10 @@ _ONE = F32(1.0)
 
 
 def sample(data: npt.ArrayLike, mask: npt.ArrayLike | None = None) -> Array:
-    """Return the sorted float32 pixels IRAF ``ic_stat`` measures: every j-th row and column, under 10,000."""
+    """Return the float32 pixels IRAF ``ic_stat`` measures: every j-th row and column, under 10,000.
+
+    They are in the order of the image, in which IRAF sums them for the mean.
+    """
     image = np.asarray(data)
     rows, cols = image.shape
     step = 1
@@ -69,7 +71,7 @@ def sample(data: npt.ArrayLike, mask: npt.ArrayLike | None = None) -> Array:
         values = values[~np.asarray(mask, dtype=bool)[::step, ::step]]
     if values.size == 0:
         raise ValueError("the image has no unmasked pixels to measure")
-    return np.sort(values.ravel())
+    return values.ravel()
 
 
 def _fp_equal(a: np.float32, b: np.float32) -> bool:
@@ -137,9 +139,9 @@ def is_short(images: list[npt.ArrayLike]) -> bool:
 def statistic(values: Array, kind: str, integer: bool = False) -> np.float32:
     """Return IRAF's ``mode``, ``median`` or ``mean`` of an image from its :func:`sample` (``integer``: int16 code)."""
     if kind == "mode":
-        return mode(values, integer=integer)
+        return mode(np.sort(values), integer=integer)
     if kind == "median":
-        return F32(values[max(0, len(values) // 2 - 1)])  # Mem[data + n/2 - 1]
+        return F32(np.sort(values)[max(0, len(values) // 2 - 1)])  # Mem[data + n/2 - 1]
     if kind == "mean":
         return F32(np.cumsum(values, dtype=np.float32)[-1] / F32(len(values)))  # asumr / n
     raise ValueError(f"unknown statistic {kind!r}")

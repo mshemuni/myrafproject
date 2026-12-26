@@ -1,7 +1,4 @@
-"""Combining, calibration, arithmetic and statistics compared with saved IRAF outputs (see ``golden/README.md``).
-
-Tests marked ``xfail`` are differences from IRAF that are not on purpose; they fail here once MYRaf is changed.
-"""
+"""Combining, calibration, arithmetic and statistics compared with saved IRAF outputs (see ``golden/README.md``)."""
 
 import csv
 from pathlib import Path
@@ -21,8 +18,6 @@ EXPOSURES = (10.0, 12.0, 9.0, 15.0, 8.0, 10.5, 14.0)
 DARKTIMES = (10.2, 12.2, 9.3, 15.1, 8.2, 10.9, 14.3)
 
 OPERATORS = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}
-MEAN_ORDER = pytest.mark.xfail(strict=True, reason="the mean of the pixels is summed after sorting, IRAF sums them in "
-                                                   "the order of the image: up to 2e-6 off")
 
 
 def _golden(name: str) -> npt.NDArray[Any]:
@@ -45,8 +40,7 @@ def _stack(images: str, masked: bool = False) -> FitsArray:
 
 def _cases() -> list[Any]:
     rows = [line.split() for line in (GOLDEN / "combine" / "cases.txt").read_text().splitlines()]
-    return [pytest.param(row, id=row[0], marks=[MEAN_ORDER] if row[0].startswith("real") and row[3] == "mean" else [])
-            for row in rows]
+    return [pytest.param(row, id=row[0]) for row in rows]
 
 
 @pytest.mark.parametrize("case", _cases())
