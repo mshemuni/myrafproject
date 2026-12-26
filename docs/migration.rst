@@ -31,7 +31,9 @@ What to know first
 - Results keep their decimals, as float32. MYRaf 3 saved them as whole numbers.
 - The window opens with ``myraf gui``. The command ``im`` is now ``myraf`` (:ref:`migration-commands`).
 - Your settings and observatories are kept: MYRaf 4 reads the same files. An option of the window that you saved with
-  MYRaf 3 keeps that value; :guilabel:`Defaults` in its form sets the new one.
+  MYRaf 3 keeps that value; :guilabel:`Defaults` in its form sets the new one. Two settings of ``extract`` have clearer
+  names, those of its options: ``maximum_area`` is ``n_pixels``, and ``sigma`` is ``threshold``. The old names still work,
+  and the file keeps them.
 
 Files and copies
 ----------------
@@ -158,8 +160,6 @@ What is said above holds for a ``FitsArray``, too. These are only for many image
      - ``FitsArray.from_paths(paths)``: a file that does not exist is an error, and no longer left out
    * - ``FitsArray.sample(5)``
      - ``FitsArray([Fits.sample(), Fits.sample()])``
-   * - ``images.append(image)``
-     - ``images = images.append(image)``: it returns a new ``FitsArray``, and leaves ``images`` as it is
    * - ``del images[0]``
      - ``images = images[1:]``
    * - ``images.add([1, 2])``, ``images.shift([1, 2], [3, 4])``, and other lists with a value for each image
