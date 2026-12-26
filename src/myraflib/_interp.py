@@ -10,7 +10,9 @@ Positions follow IRAF: 1-based, ``x`` the column and ``y`` the row of the
 block given to :func:`fit`. ``drizzle`` takes the four corners of each output
 pixel instead of one position. All arithmetic is float32 (IRAF ``real``),
 operation by operation in IRAF's order, so results can agree with IRAF's to
-the last bit. Not yet checked against IRAF output (phase 0).
+the last bit. ``shift`` and ``rotate`` were compared with IRAF 2.18.1, with
+``boundary="reflect"`` and every interpolant (``tests/golden``), except ``sinc``
+and ``lsinc`` in ``shift``, where this IRAF's ``imshift`` gives wrong pixels.
 
 :func:`imshift` calls them the way IRAF ``imshift`` does (blocks of lines,
 margins, boundary extension, grid evaluation); :func:`geotran` the way IRAF

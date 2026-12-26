@@ -17,7 +17,9 @@ arithmetic and order:
   no values get ``blank``.
 
 Masked pixels (``CCDData.mask``) are left out, as IRAF's bad pixel masks.
-Not yet checked against IRAF output (phase 0).
+Compared with IRAF 2.18.1 with every rejection, scaling and method
+(``tests/golden``): the same to the last bit, except ``scale="mean"`` of real
+images, which rounds differently (2e-6).
 
 Ported from IRAF (noao/imred/ccdred/src: icscale.x, icstat.gx, icmm.gx,
 icaclip.gx, icgdata.gx, icaverage.gx, icmedian.gx;
