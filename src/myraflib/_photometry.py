@@ -184,17 +184,26 @@ class Sky:
     code: int
 
 
-def _histogram_centroid(values: FloatArray, median: float, std: float) -> float:
-    """IRAF's ``centroid`` sky: intensity-weighted centre of the sky histogram within +-khist sigma."""
-    if std <= 0:
+def _histogram_centroid(values: FloatArray, std: float) -> float:
+    """IRAF's ``centroid`` sky (``apcentroid.x``): the centre of the histogram's bins above their mean.
+
+    The histogram reaches ``khist`` sigma to both sides of the median, or to the
+    nearer end of the values. Each bin counts by its height above the mean.
+    """
+    middle = (len(values) - 1) // 2  # of an even number IRAF takes the lower one of the two
+    median = float(np.partition(values, middle)[middle])
+    cut = min(median - values.min(), values.max() - median, SKY_HISTOGRAM_HALF_WIDTH * std)
+    if cut <= 0:
         return median
-    width = SKY_BIN_SIZE * std
-    low, high = median - SKY_HISTOGRAM_HALF_WIDTH * std, median + SKY_HISTOGRAM_HALF_WIDTH * std
-    counts, edges = np.histogram(values, bins=max(1, int(round((high - low) / width))), range=(low, high))
-    if counts.sum() == 0:
+    bins = 2 * round(SKY_HISTOGRAM_HALF_WIDTH / SKY_BIN_SIZE) + 1
+    low, step = median - cut, 2 * cut / (bins - 1)
+    inside = values[np.abs(values - median) <= cut]
+    counts = np.bincount(np.minimum(((inside - low) / step).astype(int), bins - 1), minlength=bins)
+    weights = np.clip(counts - counts.mean(), 0, None)
+    if weights.sum() == 0:
         return median
-    centres = (edges[:-1] + edges[1:]) / 2
-    return float(np.sum(centres * counts) / counts.sum())
+    level = low + np.sum((np.arange(bins) + 0.5) * weights) / weights.sum() * step
+    return float(np.clip(level, values.min(), values.max()))
 
 
 def fit_sky(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float, y: float, inner: float,
@@ -223,7 +232,7 @@ def fit_sky(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float, y: f
     elif algorithm == "median":
         value = median
     elif algorithm == "centroid":
-        value = _histogram_centroid(kept, median, std)
+        value = _histogram_centroid(kept, std)
     else:  # IRAF mode
         value = mean if mean < median else 3 * median - 2 * mean
     return Sky(value, std, int(kept.size), code)

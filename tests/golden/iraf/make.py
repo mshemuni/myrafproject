@@ -168,6 +168,9 @@ def phot(folder: Path) -> None:
                 star, found = line.split()[:8], line.split()[8:]
                 for k in range(3):  # txdump gives the three apertures of each quantity one after the other
                     table.writerow([calgorithm, salgorithm, *star, *found[k::3]])
+    rows = [line.split() for line in (folder / "first.txt").read_text().splitlines()]
+    (target / "centroid_sky.csv").write_text(
+        "\n".join(",".join(row) for row in [["id", "msky", "stdev", "nsky", "sier"], *rows]) + "\n")
 
 
 def arith(folder: Path) -> None:
