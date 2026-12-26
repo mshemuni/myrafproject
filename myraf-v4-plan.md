@@ -577,6 +577,15 @@ src/myrafgui/
      - It is kept only when the check star scatters less and the stars' own light is not cut; whether the variable comes closer to the paper does not decide it. The results without and with it are both reported.
    - Limits: pixels, tables and times of the package, the CLI and the GUI exactly the same. MYRaf and IRAF: calibrated pixels equal to within rounding; magnitudes of bright stars within 0.001 mag; light curves that differ by much less than the scatter of the check star; eclipse times of the two programs that differ by much less than the error of the fit, and agree with the paper within 2σ of the combined errors. What is outside a limit is explained, not only counted as a failure. Each fault found in MYRaf gets its own issue.
    - `phot` and `ccdproc` of IRAF need the package `iraf-noao` (2.18.1-2, Debian).
+   - Results (v0.0.141), measured with IRAF 2.18.1 on 26 December 2026, before the fixes of issues #160–#164, #167 and #169 and again after them (4.0.0.dev7), with the same numbers:
+     - The package, the CLI and the GUI give identical pixels (80 images), photometry (7992 rows) and times (333 frames).
+     - Calibration: master zero and master flat are IRAF's in every pixel. The 70 calibrated frames differ by one constant factor, 7.5e-5 (0.08 mmag): IRAF estimates the mean of the master flat, MYRaf measures it. The rest is rounding.
+     - Magnitudes (aperture of 6 pixels): all within 0.00097 mag at the same positions, median 0.00024. When each centres the stars itself, 99.7% are within 0.001 and the largest difference is 0.00125. The causes are IRAF's linear approximation at the edge of the aperture, its end of centring at a step below 1 pixel, and its rejection of sky pixels around the mode. Small apertures differ more: 6.7% beyond 0.001 mag with 5 pixels.
+     - Light curves differ by 0.27 mmag (scatter), the check star scatters by 5.8. The eclipse times differ by 0.08 s and 0.01 s, with errors of the fit of 1.8 s and 0.9 s.
+     - The variable, found without its position, is 0.31″ from the published one. Eclipse 23458 of NSVS 14256825 is at BJD 2456863.365349 ± 0.000021, 1.5 s (0.5σ) before the time of Nasiroglu et al. (2017, AJ 153, 137); its beginning is hardly covered, so its shape was taken from the next one. That one, 23459, is not in the paper and is at 2456863.475686 ± 0.000010.
+     - HU Aqr comes out of its eclipse 8 to 15 s after the time expected from Goździewski et al. (2015, MNRAS 448, 1118). The frames, one every 39 s, do not fix it better.
+     - No second pass. The check star scatters by 5.8 mmag where 3.6 are expected, but IRAF and plain numpy give the same, so it is in the data. It has few outliers, and none of the eight measured stars was lost, so nothing points to cosmic rays or moving stars. Scintillation explains a part (about 2 mmag per star), the rest is not explained.
+     - Found in MYRaf: pixels of the flat at or below 0 give infinite or sign-reversed values without a message, where IRAF replaces them (issue #157, open).
 
 ## Verification
 - `tox` passes: pytest with coverage enforced (CI fails below it): at least 90% for `myraflib` and `myrafcli`, at least 70% for `myrafgui`, flake8 and mypy, including the protocol conformance check, and the docs build without a warning.
@@ -675,10 +684,11 @@ Decide these before writing code. Each one names the place in this plan it affec
 81. ~~**Phase 7 in steps**~~ Decided in v0.0.97: six steps, one commit each (7a–7f), as listed under Phases → 7.
 
 ## Version
-The document is at **v0.0.140**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.141**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.141 | 2026-12-26 | The results of phase 9 (issue #100): the package, the CLI and the GUI are identical, and MYRaf, IRAF and the published eclipse time agree. What is outside a limit is explained. No second pass. |
 | v0.0.140 | 2026-12-26 | An aperture with a masked or NaN pixel has no magnitude, as in IRAF (issue #169). It had that of the other pixels, which is too faint. |
 | v0.0.139 | 2026-12-26 | `cosmic_clean` leaves the mask as it was (issue #167): the repaired pixels are ordinary pixels, as in IRAF. They were masked, so everything that measures left them out, and the stars that were hit were 0.1 mag too faint. |
 | v0.0.138 | 2026-12-26 | IRAF outputs of `combine`, `ccdproc`, `phot`, `imarith`, `imstat` and the times are in the reference set (issue #158), and the five differences they showed that were not on purpose are gone (issues #160–#164): an aperture over the edge of the image is not measured, a star beyond `maxshift` has `cier` 107, `maxshift` holds for x and y one by one, the `centroid` sky weighs the histogram as IRAF does, and `scale="mean"` rounds as IRAF. Every bug fix and enhancement raises the package's version. |
