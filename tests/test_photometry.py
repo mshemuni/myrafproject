@@ -139,7 +139,7 @@ def test_centroid_finds_the_star() -> None:
 
 def test_centroid_codes() -> None:
     data = _star_image()
-    assert P.centre(data, None, 50.3 + 3, 40.7, "centroid", 5.0)[2] == 106  # too far: kept where given
+    assert P.centre(data, None, 50.3 + 3, 40.7, "centroid", 5.0)[2] == 107  # too far: kept where given
     assert P.centre(np.full((50, 50), 7.0), None, 20, 20, "centroid", 5.0)[2] == 103  # flat: nothing to centre on
     assert P.centre(_star_image(x=1.0), None, 0.6, 40.7, "centroid", 5.0)[2] == 102  # box cut by the edge
     assert P.centre(data, None, -5, 40, "centroid", 5.0) == (-5, 40, 101)

@@ -80,7 +80,6 @@ def test_star_too_far_from_the_position() -> None:
     assert set(myraf["flag"][myraf["id"] == FAR]) == {P.FLAG_CENTERING_FAILED}
 
 
-@pytest.mark.xfail(strict=True, reason="MYRaf gives 106, in IRAF 'did not converge'; a shift beyond maxshift is 107")
 def test_code_of_a_star_too_far() -> None:
     assert _pick(_myraf("centroid", "mode"), [FAR], "cier") == _pick(_iraf("centroid", "mode"), [FAR], "cier") == 107
 
