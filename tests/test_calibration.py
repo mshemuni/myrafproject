@@ -124,6 +124,50 @@ def test_flat_normalised_by_mean(science: Fits) -> None:
         copy(out).flat_correction(flat)
 
 
+def _dead_flat(**keys: Any) -> Fits:
+    data = np.full((4, 6), 1000.0)
+    data[0, :3] = 0, -10, 0.5
+    return _image(data, **keys)
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_flat_with_dead_pixels_gives_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    flat = _dead_flat()
+    out = _image(500).flat_correction(flat)
+    assert np.isinf(out.data()[0, 0]) and out.data()[0, 1] < 0 < out.data()[0, 2]
+    assert f"the flat {flat.label} is 0 or below in 2 of 24 pixels" in caplog.text
+    _image(500).ccdproc(flat=flat)
+    assert len(caplog.records) == 2
+
+
+def test_no_warning_about_masked_pixels_of_a_flat(caplog: pytest.LogCaptureFixture) -> None:
+    ccd = _dead_flat().ccd()
+    ccd.mask = ccd.data <= 0
+    out = _image(500).flat_correction(Fits(ccd=ccd))
+    _image(500).flat_correction(_image(1000))
+    assert not caplog.records and out.ccd().mask.sum() == 2
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("in_file", [True, False])
+def test_a_batch_warns_once_about_dead_pixels(tmp_path: Path, caplog: pytest.LogCaptureFixture,
+                                              capfd: pytest.CaptureFixture[str], in_file: bool, workers: int) -> None:
+    flat = _dead_flat()
+    if in_file:
+        flat = Fits.from_path(str(flat.save(tmp_path / "flat.fits").path))
+    images = FitsArray([_image(value).save(tmp_path / f"{value}.fits") for value in (100, 200, 300)], workers=workers)
+    made = [images.flat_correction(flat, save_to=tmp_path / "a"), images.ccdproc(flat=flat, save_to=tmp_path / "b"),
+            images.flat_correction(flat)]
+    assert [record.getMessage().split(" pixels")[0] for record in caplog.records] == [
+        f"the flat {flat.label} is 0 or below in 2 of 24"] * 3
+    assert "0 or below" not in capfd.readouterr().err  # nor do the workers say it
+    assert flat._is_loaded() is not in_file
+    for batch in made:
+        assert [image.data()[3, 5] * 1000 for image in batch] == pytest.approx(
+            [value * flat.data().mean() for value in (100, 200, 300)])
+        assert flat.label in batch[0].pure_header()["FLATCOR"]
+
+
 # ----- ccdproc ------------------------------------------------------------------
 
 
@@ -464,6 +508,72 @@ def test_combine_in_parts_finds_a_damaged_file(tmp_path: Path, monkeypatch: pyte
             FitsArray.from_paths(files).combine(tmp_path / "out.fits")
         file.write_bytes(whole)
         assert not (tmp_path / "out.fits").exists()
+
+
+@pytest.mark.parametrize("dtype", [np.int16, np.uint16, np.float32])
+@pytest.mark.parametrize("scale", ["mode", "none"])
+def test_flat_combine_raises_low_pixels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dtype: type,
+                                        scale: str) -> None:
+    """It is as if the pixels had been raised in the files, also when only some lines are read at a time."""
+    rng, paths, raised = np.random.default_rng(4), [], []
+    for index in range(4):
+        data = rng.normal(900 + 60 * index, 25, (30, 20)).astype(dtype)
+        data[:9] = rng.integers(0, 4, (9, 20)) - (dtype is not np.uint16)
+        if dtype is np.uint16:
+            data[20, index] = 40000  # else it is saved as int16, which IRAF combines in another way
+        paths.append(Fits.from_data_header(data).save(tmp_path / f"{index}.fits").path)
+        raised.append(Fits.from_data_header(np.maximum(data, dtype(2))).save(tmp_path / f"r{index}.fits"))
+    assert Fits.from_path(str(paths[0])).data().dtype == raised[0].data().dtype == dtype
+    expected = FitsArray(raised).combine(tmp_path / "raised.fits", **{**_calibration.PRESETS["flat"], "scale": scale})
+    images = FitsArray.from_paths(paths, workers=1)
+    whole = images.flat_combine(tmp_path / "whole.fits", minreplace=1.5 if dtype is not np.float32 else 2, scale=scale)
+    np.testing.assert_array_equal(whole.data(), expected.data())
+    assert "minreplace=" in whole.history()[-1]
+    monkeypatch.setattr(temp, "budget_bytes", lambda: 3000)
+    monkeypatch.setattr(_calibration, "WORK", 200)
+    assert len(images._parts()) > 2
+    parts = images.flat_combine(tmp_path / "parts.fits", minreplace=2, scale=scale)
+    np.testing.assert_array_equal(parts.data(), expected.data())
+
+
+def test_flats_with_a_low_level_are_left_as_they_are(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                     caplog: pytest.LogCaptureFixture) -> None:
+    data = np.random.default_rng(5).normal(1, 0.02, (30, 20)).astype(np.float32)
+    data[:, 3] = 0
+    images = FitsArray([Fits.from_data_header(data * level).save(tmp_path / f"n{index}.fits")
+                        for index, level in enumerate((1, 1, 5000))])
+    images.combine(tmp_path / "plain.fits")
+    assert not caplog.records
+    monkeypatch.setattr(temp, "budget_bytes", lambda: 3000)
+    monkeypatch.setattr(_calibration, "WORK", 200)
+    assert len(images._parts()) > 2
+    out = images.flat_combine(tmp_path / "flat.fits", reject="none", scale="none")
+    assert [record.getMessage()[:42] for record in caplog.records] == ["minreplace=1 is not used for 2 of 3 flats,"]
+    assert images[0].label in caplog.text
+    np.testing.assert_allclose(out.data()[:, 3], 1 / 3)  # raised in the third only
+    np.testing.assert_allclose(out.data()[:, 5], data[:, 5] * 5002 / 3, rtol=1e-6)
+    caplog.clear()
+    low = images.flat_combine(tmp_path / "low.fits", reject="none", scale="none", minreplace=0.001)
+    assert not caplog.records and low.data()[0, 3] == pytest.approx(0.001)
+
+
+def test_lowest_values(caplog: pytest.LogCaptureFixture) -> None:
+    ccds = [CCDData(np.full((4, 4), 90, dtype), unit="adu") for dtype in (np.int16, np.uint8, np.float32)]
+    samples = [_imcombine.sample(ccd.data) for ccd in ccds]
+    labels = ["a", "b", "c"]
+    assert _calibration.lowest_values(ccds, samples, 1.0, labels) == [1, 1, 1.0]
+    assert _calibration.lowest_values(ccds, samples, 0.2, labels) == [1, 1, 0.2]
+    assert _calibration.lowest_values(ccds, samples, -1e9, labels) == [-32768, 0, -1e9]  # leaves all as they are
+    assert _calibration.lowest_values(ccds, [samples[0][:0]] * 3, 1.0, labels) == [1, 1, 1.0]  # masked everywhere
+    assert not caplog.records
+    assert _calibration.lowest_values(ccds, samples, np.inf, labels) == [None] * 3 and len(caplog.records) == 1
+    with pytest.raises(ValueError, match="minreplace must be a number"):
+        _calibration.lowest_values(ccds, samples, np.nan, labels)
+
+
+def test_only_flats_have_a_lowest_value(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="unknown combine option"):
+        FitsArray([_image(1), _image(2)]).zero_combine(tmp_path / "zero.fits", minreplace=1.0)
 
 
 def test_combine_can_be_cancelled_during_the_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

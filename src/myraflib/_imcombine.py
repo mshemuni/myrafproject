@@ -58,7 +58,8 @@ _ONE = F32(1.0)
 def sample(data: npt.ArrayLike, mask: npt.ArrayLike | None = None) -> Array:
     """Return the float32 pixels IRAF ``ic_stat`` measures: every j-th row and column, under 10,000.
 
-    They are in the order of the image, in which IRAF sums them for the mean.
+    They are in the order of the image, in which IRAF sums them for the mean. Of an image that is
+    masked everywhere there are none, and :func:`statistic` refuses that.
     """
     image = np.asarray(data)
     rows, cols = image.shape
@@ -69,8 +70,6 @@ def sample(data: npt.ArrayLike, mask: npt.ArrayLike | None = None) -> Array:
     values = image[::step, ::step].astype(np.float32)
     if mask is not None:
         values = values[~np.asarray(mask, dtype=bool)[::step, ::step]]
-    if values.size == 0:
-        raise ValueError("the image has no unmasked pixels to measure")
     return values.ravel()
 
 
@@ -138,6 +137,8 @@ def is_short(images: list[npt.ArrayLike]) -> bool:
 
 def statistic(values: Array, kind: str, integer: bool = False) -> np.float32:
     """Return IRAF's ``mode``, ``median`` or ``mean`` of an image from its :func:`sample` (``integer``: int16 code)."""
+    if len(values) == 0:
+        raise ValueError("the image has no unmasked pixels to measure")
     if kind == "mode":
         return mode(np.sort(values), integer=integer)
     if kind == "median":
@@ -301,11 +302,12 @@ def avsigclip(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool, sig
         n2 = n1.copy()
         run = active & (n1 >= floor) & (sigma > 0)
         spread = sigma[None, :] * _sigma_scale(med, ids, scales, doscale1)
-        r_low = ((med[None, :] - d) / spread).astype(np.float32)
+        with np.errstate(divide="ignore", invalid="ignore"):  # a sigma of 0, as where all are minreplace: not in run
+            r_low = ((med[None, :] - d) / spread).astype(np.float32)
+            r_high = ((d - med[None, :]) / spread).astype(np.float32)
         window = (rows >= nl[None, :]) & (rows <= n2[None, :])
         first, found = _first_true(window & (r_low <= lo))
         new_nl = np.where(run, np.where(found, first + 1, n2 + 1), nl)
-        r_high = ((d - med[None, :]) / spread).astype(np.float32)
         window = (rows >= new_nl[None, :]) & (rows <= nh[None, :])
         keep_high = window & (r_high <= hi)
         last = nvals - 1 - np.argmax(keep_high[::-1], axis=0)

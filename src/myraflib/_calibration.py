@@ -7,12 +7,14 @@ images calibrated by IRAF are recognised too. Darks are scaled by exposure:
 their mean first. Results are float32 with the science image's header and WCS.
 
 Combining follows IRAF ``imcombine`` and its ``zerocombine``/``darkcombine``/
-``flatcombine`` presets.
+``flatcombine`` presets. Flats are combined after their dead pixels were raised to
+a lowest value, IRAF's ``minreplace``, so that nothing is divided by 0.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Mapping, Sequence
 from numbers import Real
 from pathlib import Path
@@ -50,6 +52,8 @@ PRESETS: dict[str, dict[str, Any]] = {
     "flat": {"method": "average", "reject": "avsigclip", "nlow": 1, "nhigh": 1, "nkeep": 1, "scale": "mode",
              "blank": 1.0},
 }
+MINREPLACE = 1.0  # IRAF's ccdproc: the lowest value of a pixel of a flat
+NORMAL_LEVEL = 10  # times minreplace; a flat with a lower median is left as it is: normal pixels would be raised
 
 
 # ----- corrections ---------------------------------------------------------------
@@ -143,11 +147,26 @@ def dark_correction(ccd: CCDData, dark: CCDData, dark_name: str, exposure: str |
 
 
 def flat_correction(ccd: CCDData, flat: CCDData, flat_name: str, force: bool = False) -> CCDData:
-    """Return ``ccd / (flat / mean(flat))``."""
+    """Return ``ccd / (flat / mean(flat))``.
+
+    Pixels where the flat is 0 or below are divided too, as in IRAF; :func:`report_dead` tells of them.
+    """
     Checker.not_corrected(ccd.meta, FLAT_KEY, "flat", force)
     Checker.shape(ccd.shape, flat.shape, "flat")
-    result = ccdproc.flat_correct(_as_float(ccd), _as_float(flat))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        result = ccdproc.flat_correct(_as_float(ccd), _as_float(flat))
     return _finish(result, ccd, FLAT_KEY, f"Flat field image is {flat_name}")
+
+
+def report_dead(flat: CCDData, flat_name: str) -> None:
+    """Log a warning when unmasked pixels of a master flat are 0 or below."""
+    dead = flat.data <= 0
+    if flat.mask is not None:
+        dead &= ~np.asarray(flat.mask, bool)
+    count = np.count_nonzero(dead)
+    if count:
+        logger.warning("the flat %s is 0 or below in %d of %d pixels: images divided by it are infinite, undefined or "
+                       "of the wrong sign there", flat_name, count, dead.size)
 
 
 # ----- cosmic rays ---------------------------------------------------------------
@@ -228,6 +247,41 @@ def scale_factors(ccds: Sequence[CCDData], scale: str, exposure: str = "EXPTIME"
     return _imcombine.normalise(levels)[0]
 
 
+def lowest_values(ccds: Sequence[CCDData], samples: Sequence[np.ndarray], minreplace: float,
+                  labels: Sequence[str]) -> list[float | None]:
+    """Return what the lower pixels of each flat are raised to: ``minreplace``, or ``None`` to leave the flat as it is.
+
+    IRAF's ``ccdproc`` raises them while it corrects a flat. One that was brought to a mean of 1 has nothing left
+    to correct, so IRAF leaves it alone. Here such a flat is known by its median (see ``NORMAL_LEVEL``), and a
+    warning says so. Whole numbers stay whole, as IRAF combines 16-bit images in its own way. ``samples`` are the
+    pixels the median is taken from, of the whole images.
+    """
+    if math.isnan(minreplace):
+        raise ValueError("minreplace must be a number")
+    lowest: list[float | None] = []
+    low = []
+    for ccd, values, label in zip(ccds, samples, labels, strict=True):
+        level = float(_imcombine.statistic(values, "median")) if len(values) else math.nan
+        if level < NORMAL_LEVEL * minreplace:
+            low.append((label, level))
+            lowest.append(None)
+        elif np.issubdtype(ccd.data.dtype, np.integer):
+            limits = np.iinfo(ccd.data.dtype)
+            lowest.append(int(np.clip(np.ceil(minreplace), limits.min, limits.max)))
+        else:
+            lowest.append(minreplace)
+    if low:
+        logger.warning("minreplace=%g is not used for %d of %d flats, as it would raise normal pixels too: their "
+                       "median is below %g (%s: %.4g). Give a smaller one to raise their dead pixels",
+                       minreplace, len(low), len(ccds), NORMAL_LEVEL * minreplace, *low[0])
+    return lowest
+
+
+def _raised(values: np.ndarray, lowest: float | None) -> np.ndarray:
+    """Return ``values``, of the same type, with the lower ones raised to ``lowest``."""
+    return values if lowest is None else np.maximum(values, values.dtype.type(lowest))
+
+
 def _output_header(ccds: Sequence[CCDData], scales: np.ndarray) -> fits.Header:
     """The first image's header with IRAF's ``NCOMBINE``, ``EXPTIME`` and ``DARKTIME`` (mean exposures)."""
     first = ccds[0]
@@ -294,6 +348,7 @@ def combine(
     exposure: str = "EXPTIME",
     labels: Sequence[str] | None = None,
     samples: Sequence[np.ndarray] | None = None,
+    lowest: Sequence[float | None] | None = None,
     check: Callable[[], object] = lambda: None,
 ) -> CCDData:
     """Return the images in ``ccds`` combined pixel by pixel, as IRAF ``combine``.
@@ -308,6 +363,8 @@ def combine(
       (the ``exposure`` keyword); see :func:`scale_factors`.
     - ``labels``: what to call the images in an error; else ``image 1``, ``image 2``, ...
     - ``samples``: needed to scale when ``ccds`` are only some lines of the images; see :func:`scale_factors`.
+    - ``lowest``: for each image what its lower pixels are raised to first, before the scales are measured; see
+      :func:`lowest_values`.
     - ``check``: called again and again during the work; it may raise an error to stop it.
 
     Masked pixels are left out; pixels with no values get ``blank`` and are
@@ -330,6 +387,11 @@ def combine(
 
     if nkeep < 0:  # IRAF: a negative nkeep is the number that may be rejected
         nkeep = max(0, len(ccds) + nkeep)
+    if lowest is None:
+        lowest = [None] * len(ccds)
+    elif scale in STATISTICS:
+        samples = samples or [_imcombine.sample(ccd.data, ccd.mask) for ccd in ccds]
+        samples = [_raised(values, low) for values, low in zip(samples, lowest, strict=True)]
     scales = scale_factors(ccds, scale, exposure, samples)
     height, width = first.shape
     data, empty = np.empty(first.shape, np.float32), np.empty(first.shape, bool)
@@ -338,6 +400,8 @@ def combine(
         check()
         lines = slice(start, start + step)
         block = [_storage.lines_of(ccd, lines) for ccd in ccds]
+        for part, low in zip(block, lowest, strict=True):
+            part.data = _raised(part.data, low)
         if reject == "sigclip":
             data[lines], empty[lines] = _sigclipped(block, scales, method, lsigma, hsigma)
         else:

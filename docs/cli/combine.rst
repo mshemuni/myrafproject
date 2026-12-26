@@ -56,4 +56,16 @@ What the kinds start with:
      - values far from the others (avsigclip)
      - the mode
 
+Where the camera has dead pixels, a flat is 0 or below, and an image divided by it would be infinite there. So
+``--kind flat`` first raises every pixel below 1 to 1, like ``minreplace`` of IRAF's ``ccdproc``. Correct the flats with the
+zero and the dark before. ``--minreplace`` sets another value:
+
+.. code-block:: console
+
+   $ myraf combine "flat*.fits" --kind flat --minreplace 100 --output master-flat.fits
+   wrote master-flat.fits
+
+Flats that you brought to a mean of 1 are left as they are, with a warning, as normal pixels are below 1 too. For them give a
+small value, such as ``--minreplace 0.001``.
+
 :doc:`ccdproc` shows a whole calibration. In the window: :menuselection:`Calibrate --> Combine`.

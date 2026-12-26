@@ -37,6 +37,9 @@ Combine
   *avsigclip* and *sigclip* leave out what is too many sigma away.
 - *Scale by* first brings the images to one level, for example by their exposure. For flats that is important, as the sky or
   the lamp is not always equally bright.
+- *Lowest value* is for flats: lower pixels are raised to it first, so that no image is divided by 0 where the camera has dead
+  pixels. If you brought the flats to a mean of 1, give a small value, such as 0.001. With 1 they are left as they are, and a
+  line in the log says so.
 - *Save as* is the file to make. If you give only a name, it goes next to the images. MYRaf asks before it replaces a file.
 
 On the command line: :doc:`/cli/combine`.
@@ -52,6 +55,8 @@ Each field lists the files you have imported, and :guilabel:`Browse…` takes an
 - *Scale dark by* multiplies the dark, so that it fits the exposure of the image. With *auto* that is ``DARKTIME``, or
   ``EXPTIME`` if an image has none. *None* takes the dark as it is.
 - MYRaf notes in the header which corrections were made, and refuses to make one twice. *Correct again* allows it.
+- If the flat has pixels at or below 0, the images are infinite or have the wrong sign there, and the log says for how many
+  pixels. Flats combined with *Lowest value* have none.
 
 All images are checked first, so a wrong size is found before any of them is changed.
 

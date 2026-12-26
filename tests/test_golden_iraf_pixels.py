@@ -105,6 +105,26 @@ def test_dark_of_which_only_one_image_has_a_darktime() -> None:
     np.testing.assert_allclose(out.data(), science - dark * 60 / 90, rtol=RTOL)
 
 
+def _flats(name: str) -> FitsArray:
+    return FitsArray([Fits.from_data_header(pixels, fits.Header({"EXPTIME": 5.0})) for pixels in _golden(name)])
+
+
+@pytest.mark.parametrize("minreplace", [1, 400])
+def test_dead_pixels_of_flats(minreplace: int, tmp_path: Path) -> None:
+    """Flats with dead pixels, corrected with the zero and combined, are IRAF's to the last bit."""
+    out = _flats("flats/input_raw").zero_correction(_image("ccdproc/zero")).flat_combine(
+        tmp_path / "out.fits", minreplace=minreplace)
+    np.testing.assert_array_equal(out.data(), _golden(f"flats/minreplace_{minreplace}"))
+    assert out.data().min() > 0
+
+
+def test_flats_with_a_mean_of_1(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """IRAF has nothing to correct in them, so it does not raise pixels; MYRaf knows them by their median."""
+    out = _flats("flats/input_normalised").flat_combine(tmp_path / "out.fits")
+    np.testing.assert_array_equal(out.data(), _golden("flats/normalised"))
+    assert "minreplace=1 is not used for 5 of 5 flats" in caplog.text
+
+
 @pytest.mark.parametrize("name", OPERATORS)
 def test_imarith(name: str) -> None:
     """With ``pixtype`` and ``calctype`` real, which MYRaf always uses."""

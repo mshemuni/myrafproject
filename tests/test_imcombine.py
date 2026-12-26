@@ -132,8 +132,10 @@ def test_sample_steps_until_under_ten_thousand() -> None:
     data = np.arange(12.0).reshape(3, 4)
     mask = data > 5
     assert _imcombine.sample(data, mask).tolist() == [0, 1, 2, 3, 4, 5]
-    with pytest.raises(ValueError):
-        _imcombine.sample(data, np.ones_like(mask))
+    nothing = _imcombine.sample(data, np.ones_like(mask))
+    for kind in ("mode", "median", "mean"):
+        with pytest.raises(ValueError, match="no unmasked pixels"):
+            _imcombine.statistic(nothing, kind)
 
 
 def test_mean_is_summed_in_the_order_of_the_image() -> None:

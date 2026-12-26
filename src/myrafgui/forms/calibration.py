@@ -25,7 +25,7 @@ from myrafgui.ui.ui_ccdproc import Ui_CCDProc
 from myrafgui.ui.ui_combine import Ui_Combine
 from myrafgui.ui.ui_cosmic_clean import Ui_CosmicClean
 from myrafgui.widgets import align_labels
-from myraflib._calibration import PRESETS, SCALINGS, read_kernel
+from myraflib._calibration import MINREPLACE, PRESETS, SCALINGS, read_kernel
 from myraflib.config import config
 from myraflib.fits import Fits
 
@@ -92,7 +92,7 @@ class CombineForm(BaseForm):
             box.currentIndexChanged.connect(self._update_fields)
         for spin in (self.form.nlow, self.form.nhigh, self.form.nkeep):
             spin.valueChanged.connect(self._update_fields)
-        for line in (self.form.lsigma, self.form.hsigma, self.form.exposure, self.form.blank):
+        for line in (self.form.lsigma, self.form.hsigma, self.form.exposure, self.form.blank, self.form.minreplace):
             line.textChanged.connect(self._update_fields)
 
     @property
@@ -104,8 +104,9 @@ class CombineForm(BaseForm):
 
     def fields(self) -> Mapping[str, QtWidgets.QWidget]:
         """Return the fields of the kind chosen whose setting is what they hold; the lists have v3's numbers."""
+        names = ("nlow", "nhigh", "nkeep", "lsigma", "hsigma", "blank")
         return {f"operations.combine.{SETTINGS[self.kind]}.{name}": getattr(self.form, name)
-                for name in ("nlow", "nhigh", "nkeep", "lsigma", "hsigma", "blank")}
+                for name in (*names, "minreplace") if name in names or self.kind == "flat"}
 
     def load_settings(self, read: Callable[[str], Any] | None = None) -> None:
         """Fill the fields with the options of the kind chosen."""
@@ -140,6 +141,7 @@ class CombineForm(BaseForm):
             widget.setEnabled(reject in ("avsigclip", "sigclip"))
         self.form.nkeep.setEnabled(reject == "avsigclip")
         self.form.exposure.setEnabled(scaling == "exposure")
+        self.form.minreplace.setEnabled(self.kind == "flat")
         task = SETTINGS[self.kind]
         try:
             changed = self._changed()
@@ -163,12 +165,14 @@ class CombineForm(BaseForm):
             options["exposure"] = self.form.exposure.text().strip()
             if not options["exposure"]:
                 raise ValueError("give the keyword of the exposure time")
+        if self.kind == "flat":
+            options["minreplace"] = read_number(self.form.minreplace.text().strip(), "lowest value")
         return options
 
     def _changed(self) -> list[str]:
         """Return the options in use that are not IRAF's for the kind chosen."""
         own = {"nlow": 1, "nhigh": 1, "nkeep": 1, "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0, "exposure": "EXPTIME",
-               **PRESETS[self.kind]}
+               "minreplace": MINREPLACE, **PRESETS[self.kind]}
         return [name for name, value in self.options().items() if value != own[name]]
 
     # ----- running ------------------------------------------------------------
