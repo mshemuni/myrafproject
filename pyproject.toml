@@ -90,6 +90,9 @@ myrafgui = ["py.typed", "assets/*", "ui/*.ui"]
 testpaths = ["tests"]
 addopts = "-ra -m 'not speed'"
 markers = ["speed: timing checks, run only on request (pytest -m speed)"]
+# A test that hangs ends the run after 5 minutes, and the log says what every thread was doing.
+faulthandler_timeout = 300
+faulthandler_exit_on_timeout = true
 
 [tool.coverage.run]
 source = ["myraflib", "myrafcli", "myrafgui"]
