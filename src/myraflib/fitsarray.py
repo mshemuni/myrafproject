@@ -12,10 +12,11 @@ import glob
 from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, overload
+from typing import Any, Literal, Unpack, overload
 
 import numpy as np
 import numpy.typing as npt
+from astropy import units as u
 from astropy.table import QTable
 
 from myraflib import (
@@ -26,12 +27,15 @@ from myraflib._batch import Batch, stack
 from myraflib._operation import Operators, makes_file, makes_images
 from myraflib._output import Name, Output, file_stem, picture_names, single_names
 from myraflib.choices import (
-    COMBINE_PRESETS, FILE_KINDS, FITS_KINDS, MINREPLACE, MOVIE_KINDS, STATISTICS, TIMING_KEYS,
+    COMBINE_PRESETS, FILE_KINDS, FITS_KINDS, MINREPLACE, MOVIE_KINDS, STATISTICS, TIMING_KEYS, AirmassType,
+    AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, CombineMethod, CombineOptions, FileKind, FsMode,
+    Interpolant, Operator, PsfModel, Rejection, Scaling, SkyAlgorithm,
 )
 from myraflib.errors import (
     Advice, ArgumentError, HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError,
 )
 from myraflib.fits import Fits
+from myraflib.inputs import Angles, Location, Moment, Pixels, Positions, SkyPositions, Target
 from myraflib.protocol import CancelEvent, Progress
 from myraflib.utils import Checker
 
@@ -132,7 +136,7 @@ class FitsArray(Batch, Operators):
                                 "from_images", progress, workers, cancel, save_to, overwrite)
 
     @classmethod
-    def from_video(cls, path: str | Path, start_time: Any = None, progress: bool | Progress = False,
+    def from_video(cls, path: str | Path, start_time: Moment | None = None, progress: bool | Progress = False,
                    workers: int | None = None, cancel: CancelEvent | None = None,
                    save_to: str | Path | None = None, overwrite: bool = False) -> FitsArray:
         """Return one grey image for each frame of a video, with the time of the frame in its header.
@@ -162,7 +166,7 @@ class FitsArray(Batch, Operators):
 
     @classmethod
     def from_cube(cls, path: str | Path, hdu: int | str | None = None, step: float | None = None,
-                  start_time: Any = None, progress: bool | Progress = False, workers: int | None = None,
+                  start_time: Moment | None = None, progress: bool | Progress = False, workers: int | None = None,
                   cancel: CancelEvent | None = None, save_to: str | Path | None = None,
                   overwrite: bool = False) -> FitsArray:
         """Return one image for each plane of a FITS cube: the first 3-D image, or the extension ``hdu``.
@@ -414,11 +418,11 @@ class FitsArray(Batch, Operators):
              fps: float = _convert.FPS) -> Path: ...
 
     @overload
-    def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None, *, save_as: str,
+    def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None, *, save_as: FileKind,
              limits: tuple[float, float] | None = None, fps: float = _convert.FPS) -> FitsArray | Path: ...
 
     def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None,
-             save_as: str | None = None, limits: tuple[float, float] | None = None,
+             save_as: FileKind | None = None, limits: tuple[float, float] | None = None,
              fps: float = _convert.FPS) -> FitsArray | Path:
         """Write every image into the folder ``path`` and return a ``FitsArray`` of the new files.
 
@@ -463,7 +467,7 @@ class FitsArray(Batch, Operators):
         return self._new(saved)
 
     @_log.one_batch
-    def _convert(self, path: str | Path, kind: str, overwrite: bool, dtype: npt.DTypeLike | None,
+    def _convert(self, path: str | Path, kind: FileKind, overwrite: bool, dtype: npt.DTypeLike | None,
                  limits: tuple[float, float] | None, fps: float) -> FitsArray | Path:
         """Write the images as another kind of file (see :meth:`save`)."""
         Checker.choice("save_as", kind, tuple(FILE_KINDS))
@@ -523,7 +527,8 @@ class FitsArray(Batch, Operators):
         return self._copies_of("hedit", save_to, keys, values, comments, delete, value_is_key)
 
     @makes_images
-    def imarith(self, other: Any, operator: str, reverse: bool = False, save_to: str | Path | None = None) -> FitsArray:
+    def imarith(self, other: float | npt.ArrayLike | Fits | FitsArray, operator: Operator, reverse: bool = False,
+                save_to: str | Path | None = None) -> FitsArray:
         """Calculate ``image <operator> other`` for every image (see :meth:`Fits.imarith`).
 
         ``other`` is a number, an array or a ``Fits``, used for every image; or a ``FitsArray`` of the
@@ -542,7 +547,7 @@ class FitsArray(Batch, Operators):
             other = self._unchanged(other, save_to)
         return self._images_of("imarith", save_to, other, operator, reverse)
 
-    def _operator(self, other: Any, operator: str, reverse: bool = False) -> FitsArray:
+    def _operator(self, other: Any, operator: Operator, reverse: bool = False) -> FitsArray:
         """Return ``image <operator> other`` for every image as new images (operators never work in place)."""
         if isinstance(other, FitsArray):
             return self._copies_of("imarith", None, operator=operator, reverse=reverse,
@@ -563,26 +568,27 @@ class FitsArray(Batch, Operators):
         return self._images_of("crop", save_to, x, y, width, height)
 
     @makes_images
-    def bin(self, factor: int | tuple[int, int], method: str = "average",
+    def bin(self, factor: int | tuple[int, int], method: BinMethod = "average",
             save_to: str | Path | None = None) -> FitsArray:
         """Make one pixel of every ``factor`` x ``factor`` pixels in every image (see :meth:`Fits.bin`)."""
         return self._images_of("bin", save_to, factor, method)
 
     @makes_images
-    def shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: str = "linear", boundary: str = "nearest",
-              constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> FitsArray:
+    def shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: Interpolant = "linear",
+              boundary: Boundary = "nearest", constant: float = 0.0, match_iraf: bool = False,
+              save_to: str | Path | None = None) -> FitsArray:
         """Move every image by the same ``x_shift`` columns and ``y_shift`` rows (see :meth:`Fits.shift`)."""
         return self._images_of("shift", save_to, x_shift, y_shift, interpolant, boundary, constant, match_iraf)
 
     @makes_images
-    def rotate(self, angle: float, interpolant: str = "linear", boundary: str = "nearest",
+    def rotate(self, angle: float, interpolant: Interpolant = "linear", boundary: Boundary = "nearest",
                constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> FitsArray:
         """Turn every image ``angle`` degrees counter-clockwise about its centre (see :meth:`Fits.rotate`)."""
         return self._images_of("rotate", save_to, angle, interpolant, boundary, constant, match_iraf)
 
     @makes_images
-    def align(self, reference: int | Fits = 0, method: str = "stars", interpolant: str = "linear",
-              boundary: str = "nearest", constant: float = 0.0, match_iraf: bool = False,
+    def align(self, reference: int | Fits = 0, method: AlignMethod = "stars", interpolant: Interpolant = "linear",
+              boundary: Boundary = "nearest", constant: float = 0.0, match_iraf: bool = False,
               save_to: str | Path | None = None) -> FitsArray:
         """Put every image on the pixels of ``reference``, so that every star is at the same place on all.
 
@@ -668,7 +674,7 @@ class FitsArray(Batch, Operators):
     def cosmic_clean(
         self, sigclip: float = 4.5, sigfrac: float = 0.3, objlim: float = 5.0, gain: float = 1.0,
         readnoise: float = 6.5, satlevel: float = 65535.0, niter: int = 4,
-        sepmed: bool = True, cleantype: str = "meanmask", fsmode: str = "median", psfmodel: str = "gauss",
+        sepmed: bool = True, cleantype: CleanType = "meanmask", fsmode: FsMode = "median", psfmodel: PsfModel = "gauss",
         psffwhm: float = 2.5, psfsize: int = 7, psfk: npt.ArrayLike | None = None, psfbeta: float = 4.765,
         gain_apply: bool = True,
         save_to: str | Path | None = None,
@@ -681,9 +687,9 @@ class FitsArray(Batch, Operators):
         )
 
     @makes_file
-    def combine(self, save_to: str | Path, method: str = "average", reject: str = "none", scale: str = "none",
-                nlow: int = 1, nhigh: int = 1, nkeep: int = 1, lsigma: float = 3.0, hsigma: float = 3.0,
-                blank: float = 0.0, exposure: str = "EXPTIME", overwrite: bool = False) -> Fits:
+    def combine(self, save_to: str | Path, method: CombineMethod = "average", reject: Rejection = "none",
+                scale: Scaling = "none", nlow: int = 1, nhigh: int = 1, nkeep: int = 1, lsigma: float = 3.0,
+                hsigma: float = 3.0, blank: float = 0.0, exposure: str = "EXPTIME", overwrite: bool = False) -> Fits:
         """Combine the images pixel by pixel into one, like IRAF ``imcombine``, and return it.
 
         It is written to the file ``save_to``; one that is there already is refused unless
@@ -712,7 +718,7 @@ class FitsArray(Batch, Operators):
         })
 
     @makes_file
-    def zero_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
+    def zero_combine(self, save_to: str | Path, overwrite: bool = False, **options: Unpack[CombineOptions]) -> Fits:
         """Combine zero (bias) images into a master zero, like IRAF ``zerocombine``, and return it.
 
         It is the average of each pixel without its highest value. ``options`` are options of
@@ -721,7 +727,7 @@ class FitsArray(Batch, Operators):
         return self._combine("zero_combine", save_to, overwrite, self._preset("zero", options))
 
     @makes_file
-    def dark_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
+    def dark_combine(self, save_to: str | Path, overwrite: bool = False, **options: Unpack[CombineOptions]) -> Fits:
         """Combine dark images into a master dark, like IRAF ``darkcombine``, and return it.
 
         It is the average of each pixel without its highest value, after the images are scaled to
@@ -732,7 +738,7 @@ class FitsArray(Batch, Operators):
 
     @makes_file
     def flat_combine(self, save_to: str | Path, overwrite: bool = False,
-                     minreplace: float = MINREPLACE, **options: Any) -> Fits:
+                     minreplace: float = MINREPLACE, **options: Unpack[CombineOptions]) -> Fits:
         """Combine flat images into a master flat, like IRAF ``flatcombine``, and return it.
 
         It is the average of each pixel with ``avsigclip`` rejection, after the images are scaled to
@@ -748,7 +754,7 @@ class FitsArray(Batch, Operators):
         return self._combine("flat_combine", save_to, overwrite, self._preset("flat", options), minreplace)
 
     @staticmethod
-    def _preset(kind: str, options: dict[str, Any]) -> dict[str, Any]:
+    def _preset(kind: str, options: CombineOptions) -> dict[str, Any]:
         """Return the options of the preset ``kind``, changed by ``options``."""
         preset = COMBINE_PRESETS[kind]
         unknown = sorted(set(options) - set(preset))
@@ -839,10 +845,10 @@ class FitsArray(Batch, Operators):
 
     @_log.one_batch
     def photometry(
-        self, xs: Any = None, ys: npt.ArrayLike | None = None, apertures: float | Sequence[float] = 3.0,
+        self, xs: Positions | None = None, ys: npt.ArrayLike | None = None, apertures: float | Sequence[float] = 3.0,
         annulus: float = 10.0, dannulus: float = 10.0, zmag: float = 25.0, itime: float | str | None = None,
-        epadu: float | str = 1.0, readnoise: float = 0.0, calgorithm: str | None = None, cbox: float = 5.0,
-        salgorithm: str = "mode", headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
+        epadu: float | str = 1.0, readnoise: float = 0.0, calgorithm: CenterAlgorithm | None = None, cbox: float = 5.0,
+        salgorithm: SkyAlgorithm = "mode", headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
         track: bool = False, reference: int | Fits = 0,
     ) -> QTable:
         """Measure the brightness of stars in every image; return one table (see :meth:`Fits.photometry`).
@@ -877,7 +883,7 @@ class FitsArray(Batch, Operators):
             return stack(tables)
         return self._tracked(xs, ys, reference, calgorithm or "centroid", options)
 
-    def _tracked(self, xs: Any, ys: Any, reference: int | Fits, calgorithm: str,
+    def _tracked(self, xs: Any, ys: Any, reference: int | Fits, calgorithm: CenterAlgorithm,
                  options: dict[str, Any]) -> QTable:
         """Return the tracked photometry (see :meth:`photometry`)."""
         if isinstance(reference, Fits):
@@ -916,11 +922,12 @@ class FitsArray(Batch, Operators):
 
     # ----- astrometry ---------------------------------------------------
 
-    def pixels_to_skys(self, xs: Any, ys: npt.ArrayLike | None = None) -> QTable:
+    def pixels_to_skys(self, xs: Pixels, ys: npt.ArrayLike | None = None) -> QTable:
         """Return where the same pixels of every image are on the sky (see :meth:`Fits.pixels_to_skys`)."""
         return self._table_of("pixels_to_skys", xs, ys)
 
-    def skys_to_pixels(self, skys: Any = None, ra: Any = None, dec: Any = None) -> QTable:
+    def skys_to_pixels(self, skys: SkyPositions | None = None, ra: Angles | None = None,
+                       dec: Angles | None = None) -> QTable:
         """Return the pixels of the same sky positions on every image (see :meth:`Fits.skys_to_pixels`)."""
         return self._table_of("skys_to_pixels", skys, ra, dec)
 
@@ -936,7 +943,7 @@ class FitsArray(Batch, Operators):
 
     # ----- display ------------------------------------------------------
 
-    def show(self, scale: bool = True, sources: Any = None, output: str | Path | None = None,
+    def show(self, scale: bool = True, sources: Positions | None = None, output: str | Path | None = None,
              interval: int = 200) -> Path | None:
         """Play the images one after another, or draw them to the GIF ``output`` and return its path.
 
@@ -959,7 +966,7 @@ class FitsArray(Batch, Operators):
     # ----- timing -------------------------------------------------------
 
     @makes_images
-    def shift_time(self, amount: Any, unit: str | None = None, key: str = "DATE-OBS",
+    def shift_time(self, amount: float | u.Quantity, unit: str | None = None, key: str = "DATE-OBS",
                    output_key: str = TIMING_KEYS["time"], save_to: str | Path | None = None) -> FitsArray:
         """Write the header's time, moved by ``amount``, to the header of every image (see :meth:`Fits.shift_time`).
 
@@ -968,16 +975,16 @@ class FitsArray(Batch, Operators):
         self._each("_shifted_time", amount, unit, key, desc="shift_time", parallel=True)
         return self._images_of("shift_time", save_to, amount, unit, key, output_key)
 
-    def timing(self, target: Any = None, location: Any = None, time: str = "mid",
+    def timing(self, target: Target | None = None, location: Location | None = None, time: str = "mid",
                exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
-               airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE) -> list[_timing.Timing]:
+               airmass: AirmassType = "effective", scale: float | None = _timing.IRAF_SCALE) -> list[_timing.Timing]:
         """Return the JD, HJD, BJD, airmass and altitude of every image, as a list (see :meth:`Fits.timing`)."""
         return self._each("timing", target, location, time, exposure, west_longitude, airmass, scale, parallel=True)
 
     @makes_images
-    def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
+    def set_timing(self, target: Target | None = None, location: Location | None = None, time: str = "mid",
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
-                   airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE,
+                   airmass: AirmassType = "effective", scale: float | None = _timing.IRAF_SCALE,
                    iraf_keys: bool = False, values: Sequence[_timing.Timing] | None = None,
                    save_to: str | Path | None = None) -> FitsArray:
         """Write the JD, HJD, BJD and airmass to the header of every image (see :meth:`Fits.set_timing`).

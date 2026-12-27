@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from PySide6 import QtWidgets
 
@@ -17,7 +17,7 @@ from myrafgui import style
 from myrafgui.forms.base import BaseForm, Operation, name_entries, read_number
 from myrafgui.ui.ui_convert import Ui_Convert
 from myrafgui.widgets import FITS_FILES
-from myraflib.choices import FILE_KINDS, MOVIE_KINDS
+from myraflib.choices import FILE_KINDS, MOVIE_KINDS, FileKind
 from myraflib.files import single_names
 from myraflib.fitsarray import FitsArray
 
@@ -47,9 +47,9 @@ class ConvertForm(BaseForm):
         self._show_kind()
 
     @property
-    def kind(self) -> str:
+    def kind(self) -> FileKind:
         """The kind of file chosen, as ``save_as`` has it."""
-        return str(self.form.kind.currentData())
+        return cast(FileKind, self.form.kind.currentData())
 
     def fields(self) -> Mapping[str, QtWidgets.QWidget]:
         return {"operations.convert.kind": self.form.kind, "operations.convert.fps": self.form.fps}

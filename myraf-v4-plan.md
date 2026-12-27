@@ -815,12 +815,18 @@ Decide these before writing code. Each one names the place in this plan it affec
     - `epadu` gets no warning. No magnitude depends on it, only the errors, and `GAIN` is only a setting in the files of many cameras (question 103).
     - For a batch there is one warning, with the number of images (question 101).
     - In the window the field *Exposure time* is empty at first and shows the 1 in grey. The window's log is a file that nobody has open, so the Photometry form shows the library's warnings as messages when the table opens.
+105. ~~**Types that say what an option can be**~~ Decided in v0.0.166 ([#204](https://github.com/mshemuni/myrafproject/issues/204)): each list of choices in `choices.py` has a `Literal` type, and the list is made from it, so the values stand in one place. The signatures of `Fits`, `FitsArray` and `ImageOps` have these types instead of `str`. An editor offers the values, and a type checker finds `bin(2, method="mean")` before it runs. The checks at run time stay, with the same errors.
+    - The new module `myraflib.inputs` has the types of positions, places and times that were `Any`: `Pixels`, `Positions`, `SkyPositions`, `Angles`, `Target`, `Location` and `Moment`. Each says which forms are taken. They are not in `choices`, which must not import astropy.
+    - `zero_combine`, `dark_combine` and `flat_combine` keep `**options`, but typed: `Unpack[CombineOptions]`, a `TypedDict` with the options of `combine`. This is not a class for options as in question 92. One still writes keyword arguments, nobody makes an object of it, and a wrong name or value is found. Their defaults stay in `COMBINE_PRESETS`, and a test compares the names and types with those of `combine`.
+    - The values of a header (`hedit`) stay `Any`: they can be nearly anything.
+    - astropy has no types for type checkers, so where a `SkyCoord` is taken they accept any object. There the types are for people, LLMs and the docs.
 
 ## Version
-The document is at **v0.0.165**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.166**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.166 | 2026-12-27 | The signatures say what an option can be: a `Literal` type for each list of choices, `myraflib.inputs` for positions, places and times, and a `TypedDict` for the options of the three combine presets (question 105, issue #204). |
 | v0.0.165 | 2026-12-27 | Photometry says when the header has an exposure that it was not given; `itime` is `None` by default, which counts as 1 second (question 104, issue #203). |
 | v0.0.164 | 2026-12-27 | `info` says what an image is: from the header, and on request the sky and the width of the stars, as IRAF's `psfmeasure` measures it (question 103, issue #202). |
 | v0.0.163 | 2026-12-27 | Tests measure that MYRaf costs an LLM less than astropy, and limit what the commands print (question 102, issue #208). |

@@ -20,7 +20,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, Self
 
 import numpy.typing as npt
+from astropy import units as u
 from astropy.table import QTable
+
+from myraflib.choices import (
+    AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, FsMode, Interpolant, Operator, PsfModel,
+    SkyAlgorithm,
+)
+from myraflib.inputs import Angles, Location, Pixels, Positions, SkyPositions, Target
 
 if TYPE_CHECKING:
     from myraflib.fits import Fits
@@ -55,23 +62,26 @@ class ImageOps(Protocol):
     def hedit(self, keys: str | Sequence[str], values: Any = ..., comments: str | Sequence[str] | None = ...,
               delete: bool = ..., value_is_key: bool = ..., save_to: str | Path | None = ...) -> Self: ...
 
-    def imarith(self, other: Any, operator: str, reverse: bool = ..., save_to: str | Path | None = ...) -> Self: ...
+    def imarith(self, other: float | npt.ArrayLike | Fits, operator: Operator, reverse: bool = ...,
+                save_to: str | Path | None = ...) -> Self: ...
 
     # ----- geometry -----------------------------------------------------
 
     def crop(self, x: int, y: int, width: int, height: int, save_to: str | Path | None = ...) -> Self: ...
 
-    def bin(self, factor: int | tuple[int, int], method: str = ...,
+    def bin(self, factor: int | tuple[int, int], method: BinMethod = ...,
             save_to: str | Path | None = ...) -> Self: ...
 
-    def shift(self, x_shift: float = ..., y_shift: float = ..., interpolant: str = ..., boundary: str = ...,
-              constant: float = ..., match_iraf: bool = ..., save_to: str | Path | None = ...) -> Self: ...
+    def shift(self, x_shift: float = ..., y_shift: float = ..., interpolant: Interpolant = ...,
+              boundary: Boundary = ..., constant: float = ..., match_iraf: bool = ...,
+              save_to: str | Path | None = ...) -> Self: ...
 
-    def rotate(self, angle: float, interpolant: str = ..., boundary: str = ...,
+    def rotate(self, angle: float, interpolant: Interpolant = ..., boundary: Boundary = ...,
                constant: float = ..., match_iraf: bool = ..., save_to: str | Path | None = ...) -> Self: ...
 
-    def align(self, reference: Fits, method: str = ..., interpolant: str = ..., boundary: str = ...,
-              constant: float = ..., match_iraf: bool = ..., save_to: str | Path | None = ...) -> Self: ...
+    def align(self, reference: Fits, method: AlignMethod = ..., interpolant: Interpolant = ...,
+              boundary: Boundary = ..., constant: float = ..., match_iraf: bool = ...,
+              save_to: str | Path | None = ...) -> Self: ...
 
     # ----- calibration --------------------------------------------------
 
@@ -88,7 +98,7 @@ class ImageOps(Protocol):
     def cosmic_clean(
         self, sigclip: float = ..., sigfrac: float = ..., objlim: float = ..., gain: float = ...,
         readnoise: float = ..., satlevel: float = ..., niter: int = ...,
-        sepmed: bool = ..., cleantype: str = ..., fsmode: str = ..., psfmodel: str = ...,
+        sepmed: bool = ..., cleantype: CleanType = ..., fsmode: FsMode = ..., psfmodel: PsfModel = ...,
         psffwhm: float = ..., psfsize: int = ..., psfk: npt.ArrayLike | None = ..., psfbeta: float = ...,
         gain_apply: bool = ..., save_to: str | Path | None = ...,
     ) -> Self: ...
@@ -110,17 +120,18 @@ class ImageOps(Protocol):
                 roundness: tuple[float, float] = ..., exclude_border: bool = ...) -> QTable: ...
 
     def photometry(
-        self, xs: Any, ys: npt.ArrayLike | None = ..., apertures: float | Sequence[float] = ..., annulus: float = ...,
-        dannulus: float = ..., zmag: float = ..., itime: float | str | None = ..., epadu: float | str = ...,
-        readnoise: float = ..., calgorithm: str = ..., cbox: float = ..., salgorithm: str = ...,
-        headers: Sequence[str] | None = ..., fwhm_gauss: bool = ...,
+        self, xs: Positions, ys: npt.ArrayLike | None = ..., apertures: float | Sequence[float] = ...,
+        annulus: float = ..., dannulus: float = ..., zmag: float = ..., itime: float | str | None = ...,
+        epadu: float | str = ..., readnoise: float = ..., calgorithm: CenterAlgorithm = ..., cbox: float = ...,
+        salgorithm: SkyAlgorithm = ..., headers: Sequence[str] | None = ..., fwhm_gauss: bool = ...,
     ) -> QTable: ...
 
     # ----- astrometry ---------------------------------------------------
 
-    def pixels_to_skys(self, xs: Any, ys: npt.ArrayLike | None = ...) -> QTable: ...
+    def pixels_to_skys(self, xs: Pixels, ys: npt.ArrayLike | None = ...) -> QTable: ...
 
-    def skys_to_pixels(self, skys: Any = ..., ra: Any = ..., dec: Any = ...) -> QTable: ...
+    def skys_to_pixels(self, skys: SkyPositions | None = ..., ra: Angles | None = ...,
+                       dec: Angles | None = ...) -> QTable: ...
 
     def map_to_sky(self, server: str | None = ...) -> QTable: ...
 
@@ -129,22 +140,23 @@ class ImageOps(Protocol):
 
     # ----- display ------------------------------------------------------
 
-    def show(self, scale: bool = ..., sources: Any = ..., output: str | Path | None = ...) -> Path | None: ...
+    def show(self, scale: bool = ..., sources: Positions | None = ...,
+             output: str | Path | None = ...) -> Path | None: ...
 
     def coordinate_picker(self, scale: bool = ...) -> QTable: ...
 
     # ----- timing -------------------------------------------------------
 
-    def shift_time(self, amount: Any, unit: str | None = ..., key: str = ...,
+    def shift_time(self, amount: float | u.Quantity, unit: str | None = ..., key: str = ...,
                    output_key: str = ..., save_to: str | Path | None = ...) -> Self: ...
 
-    def timing(self, target: Any = ..., location: Any = ..., time: str = ...,
+    def timing(self, target: Target | None = ..., location: Location | None = ..., time: str = ...,
                exposure: float | str | None = ..., west_longitude: bool = ...,
-               airmass: str = ..., scale: float | None = ...) -> Any: ...
+               airmass: AirmassType = ..., scale: float | None = ...) -> Any: ...
 
-    def set_timing(self, target: Any = ..., location: Any = ..., time: str = ...,
+    def set_timing(self, target: Target | None = ..., location: Location | None = ..., time: str = ...,
                    exposure: float | str | None = ..., west_longitude: bool = ...,
-                   airmass: str = ..., scale: float | None = ...,
+                   airmass: AirmassType = ..., scale: float | None = ...,
                    iraf_keys: bool = ..., values: Any = ..., save_to: str | Path | None = ...) -> Self: ...
 
 

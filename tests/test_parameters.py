@@ -7,7 +7,7 @@ import pkgutil
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args, get_origin, get_type_hints
 
 import numpy as np
 import pytest
@@ -15,7 +15,7 @@ import pytest
 import myrafcli
 import myraflib
 from myrafcli import _common
-from myraflib import Fits, FitsArray, _operation, _timing
+from myraflib import Fits, FitsArray, _operation, _timing, choices, inputs
 from myraflib._batch import Batch
 from myraflib._image import StoredImage
 from myraflib._operation import Operators, makes_image, makes_images
@@ -180,6 +180,82 @@ def test_a_command_has_an_option_for_every_argument(command: str) -> None:
     if command == "convert":
         given -= {"path"}
     assert set(methods(command)) - has - given == NOT_OFFERED.get(command, set())
+
+
+# ----- the types ---------------------------------------------------------------------------------------
+
+
+TYPES = {name: kind for name, kind in vars(choices).items() if get_origin(kind) is Literal}
+LISTS = {"Operator": "OPERATORS", "Interpolant": "INTERPOLANTS", "Boundary": "BOUNDARIES", "BinMethod": "BIN_METHODS",
+         "AlignMethod": "ALIGN_METHODS", "CombineMethod": "COMBINE_METHODS", "Rejection": "REJECTIONS",
+         "Scaling": "SCALINGS", "CleanType": "CLEAN_TYPES", "FsMode": "FS_MODES", "PsfModel": "PSF_MODELS",
+         "CenterAlgorithm": "CENTER_ALGORITHMS", "SkyAlgorithm": "SKY_ALGORITHMS", "AirmassType": "AIRMASS_TYPES",
+         "FileKind": "FILE_KINDS", "TableFormat": "TABLE_FORMATS"}
+"""The list that each type of ``choices`` names the values of."""
+
+ANYTHING = {("hedit", "values")}
+"""Arguments that can be nearly anything."""
+
+
+def hints(kind: type, name: str) -> dict[str, Any]:
+    """Return the types of the arguments of a method; the protocol names ``Fits`` for type checkers only."""
+    found = get_type_hints(getattr(kind, name), localns={"Fits": Fits, "FitsArray": FitsArray})
+    return {key: each for key, each in found.items() if key != "return"}
+
+
+def values(kind: Any) -> set[str]:
+    """Return the values that a type names, also when ``None`` may be given instead."""
+    return {value for each in (kind, *get_args(kind)) if get_origin(each) is Literal for value in get_args(each)}
+
+
+def test_every_list_has_a_type_with_its_values() -> None:
+    assert set(TYPES) == set(LISTS)
+    for kind, name in LISTS.items():
+        assert get_args(TYPES[kind]) == tuple(getattr(choices, name)), name
+
+
+def test_every_option_of_a_command_with_choices_has_them_in_the_signature() -> None:
+    compared = set()
+    for command in COMMANDS:
+        for option in options(command):
+            for name in _common.COMMANDS[command]:
+                method = getattr(FitsArray, name, None) or getattr(Fits, name)
+                key = argument(option, defaults(method) | dict.fromkeys(inspect.signature(method).parameters))
+                found = hints(FitsArray if hasattr(FitsArray, name) else Fits, name)
+                if option.choices is None or isinstance(option, argparse._SubParsersAction) or key not in found:
+                    continue
+                offered = set(option.choices) - ({"add", "sub", "mul", "div", "pow"} if key == "operator" else set())
+                assert values(found[key]) == offered, (command, key)
+                compared.add(key)
+    assert compared >= {"operator", "method", "interpolant", "boundary", "reject", "scale", "cleantype", "fsmode",
+                        "psfmodel", "calgorithm", "salgorithm", "airmass", "save_as"}
+
+
+@pytest.mark.parametrize("name", METHODS)
+def test_the_classes_and_the_protocol_have_the_same_types(name: str) -> None:
+    one, many, shared = (hints(kind, name) for kind in (Fits, FitsArray, ImageOps))
+    for key in one:
+        assert (one[key] is Any) == ((name, key) in ANYTHING), "say in myraflib.inputs which forms are taken"
+        if key not in ("other", "reference") and (name, key) not in MANY_DIFFER and shared[key] is not Any:
+            assert one[key] == many[key] == shared[key], key
+        if values(one[key]):
+            assert values(one[key]) == values(many[key]) == values(shared[key]), key
+
+
+def test_the_options_of_the_presets_are_those_of_combine() -> None:
+    combine = hints(FitsArray, "combine")
+    assert get_type_hints(choices.CombineOptions) == {name: combine[name] for name in choices.COMBINE_OPTIONS}
+    for kind in ("zero", "dark", "flat"):
+        taken = get_type_hints(getattr(FitsArray, f"{kind}_combine"))["options"]
+        assert get_args(taken) == (choices.CombineOptions,)
+
+
+def test_the_types_of_positions_are_used() -> None:
+    kinds = {name for name, kind in vars(inputs).items() if type(kind).__name__ == "TypeAliasType"}
+    signatures = " ".join(str(inspect.signature(getattr(kind, name)))
+                          for kind in (Fits, FitsArray) for name in public(kind)
+                          if callable(getattr(kind, name)))
+    assert kinds and all(re.search(rf"\b{name}\b", signatures) for name in kinds)
 
 
 # ----- save_to -----------------------------------------------------------------------------------------

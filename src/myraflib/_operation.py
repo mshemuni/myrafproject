@@ -23,6 +23,7 @@ from functools import wraps
 from typing import Any, Self, cast
 
 from myraflib import _log
+from myraflib.choices import Operator
 
 IMAGE = """\
 Without ``save_to`` this image changes in place, in its file too, and is returned.
@@ -122,7 +123,7 @@ class Operators:
     # numpy leaves ``array * image`` to these classes, instead of making an array of images.
     __array_ufunc__ = None
 
-    def _operator(self, other: Any, operator: str, reverse: bool = False) -> Any:
+    def _operator(self, other: Any, operator: Operator, reverse: bool = False) -> Any:
         """Return ``self <operator> other``, or with ``reverse`` ``other <operator> self``."""
         raise NotImplementedError
 

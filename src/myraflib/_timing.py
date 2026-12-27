@@ -30,6 +30,7 @@ from astropy.time import Time
 from myraflib import _astrometry, _header, _log
 from myraflib.choices import AIRMASS_TYPES
 from myraflib.errors import CoordinateError, HeaderKeyError
+from myraflib.inputs import Location, Target
 from myraflib.utils import Checker
 
 logger = _log.logger(__name__)
@@ -153,7 +154,7 @@ def shift_time(moment: Time, amount: float | u.Quantity, unit: str | None = None
 # ----- target and place -------------------------------------------------------------
 
 
-def resolve_target(target: Any, header: fits.Header | None = None) -> SkyCoord:
+def resolve_target(target: Target | None, header: fits.Header | None = None) -> SkyCoord:
     """Return the target's position.
 
     ``target``: a ``SkyCoord``; a header keyword holding a name or position;
@@ -217,7 +218,8 @@ def _location(lat: Any, lon: Any, height: Any, west: bool = False) -> EarthLocat
                                        Latitude(lat, unit=u.deg), float(height) * u.m)
 
 
-def resolve_location(location: Any, header: fits.Header | None = None, west_longitude: bool = False) -> EarthLocation:
+def resolve_location(location: Location | None, header: fits.Header | None = None,
+                     west_longitude: bool = False) -> EarthLocation:
     """Return the observatory's place.
 
     ``location``: an ``EarthLocation``; ``(lat, lon, height_m)`` in degrees;

@@ -7,41 +7,60 @@ here, and so does the library itself when it checks what it was given:
 >>> choices.BIN_METHODS
 ('average', 'sum')
 
+Each list has a type with the same values, which stands in the signatures of the methods. So an editor
+offers the values, and a type checker finds a wrong one.
+
 It imports neither numpy nor astropy until :func:`simbad_servers` is called, so it costs no time.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal, TypedDict, get_args
 
 # ----- arithmetic ------------------------------------------------------------------
 
+#: One of :data:`OPERATORS`.
+Operator = Literal["+", "-", "*", "/", "**"]
 #: The operators between images, or an image and a number; also those of ``myraf arith``.
-OPERATORS = ("+", "-", "*", "/", "**")
+OPERATORS: tuple[Operator, ...] = get_args(Operator)
 
 # ----- geometry --------------------------------------------------------------------
 
+#: One of :data:`INTERPOLANTS`.
+Interpolant = Literal["nearest", "linear", "poly3", "poly5", "spline3", "sinc", "lsinc", "drizzle"]
 #: How ``shift``, ``rotate`` and ``align`` find a value between pixels (``interpolant``), named as in IRAF.
-INTERPOLANTS = ("nearest", "linear", "poly3", "poly5", "spline3", "sinc", "lsinc", "drizzle")
+INTERPOLANTS: tuple[Interpolant, ...] = get_args(Interpolant)
 #: Those of :data:`INTERPOLANTS` that do not need ``match_iraf=True``.
-FAST_INTERPOLANTS = ("nearest", "linear", "spline3")
+FAST_INTERPOLANTS: tuple[Interpolant, ...] = ("nearest", "linear", "spline3")
+#: One of :data:`BOUNDARIES`.
+Boundary = Literal["nearest", "constant", "reflect", "wrap"]
 #: What ``shift``, ``rotate`` and ``align`` take for the pixels outside the image (``boundary``), named as in IRAF.
-BOUNDARIES = ("nearest", "constant", "reflect", "wrap")
+BOUNDARIES: tuple[Boundary, ...] = get_args(Boundary)
+#: One of :data:`BIN_METHODS`.
+BinMethod = Literal["average", "sum"]
 #: The methods of ``bin``.
-BIN_METHODS = ("average", "sum")
+BIN_METHODS: tuple[BinMethod, ...] = get_args(BinMethod)
+#: One of :data:`ALIGN_METHODS`.
+AlignMethod = Literal["stars", "wcs"]
 #: The methods of ``align``.
-ALIGN_METHODS = ("stars", "wcs")
+ALIGN_METHODS: tuple[AlignMethod, ...] = get_args(AlignMethod)
 
 # ----- calibration -----------------------------------------------------------------
 
+#: One of :data:`COMBINE_METHODS`.
+CombineMethod = Literal["average", "median", "sum"]
 #: How ``combine`` puts the values of a pixel together (``method``).
-COMBINE_METHODS = ("average", "median", "sum")
+COMBINE_METHODS: tuple[CombineMethod, ...] = get_args(CombineMethod)
+#: One of :data:`REJECTIONS`.
+Rejection = Literal["none", "minmax", "avsigclip", "sigclip"]
 #: How ``combine`` leaves out values (``reject``).
-REJECTIONS = ("none", "minmax", "avsigclip", "sigclip")
+REJECTIONS: tuple[Rejection, ...] = get_args(Rejection)
 #: The levels that ``combine`` measures on the pixels, to scale images with them.
-STATISTICS = ("mode", "median", "mean")
+STATISTICS: tuple[Scaling, ...] = ("mode", "median", "mean")
+#: One of :data:`SCALINGS`.
+Scaling = Literal["none", "mode", "median", "mean", "exposure"]
 #: What ``combine`` can scale the images with (``scale``).
-SCALINGS = ("none", *STATISTICS, "exposure")
+SCALINGS: tuple[Scaling, ...] = get_args(Scaling)
 
 # Every option of combine with IRAF's default (imcombine), then with those of zerocombine, darkcombine and flatcombine;
 # checked against IRAF's parameter files in phase 0. The rest reads them from here. Where they must be written out,
@@ -60,27 +79,56 @@ COMBINE_PRESETS: dict[str, dict[str, Any]] = {
     "dark": {**COMBINE_OPTIONS, "reject": "minmax", "nlow": 0, "nhigh": 1, "scale": "exposure"},
     "flat": {**COMBINE_OPTIONS, "reject": "avsigclip", "scale": "mode", "blank": 1.0},
 }
+
+
+class CombineOptions(TypedDict, total=False):
+    """The options that ``zero_combine``, ``dark_combine`` and ``flat_combine`` take: those of ``combine``."""
+
+    method: CombineMethod
+    reject: Rejection
+    scale: Scaling
+    nlow: int
+    nhigh: int
+    nkeep: int
+    lsigma: float
+    hsigma: float
+    blank: float
+    exposure: str
+
+
 #: ``flat_combine`` raises the pixels of a flat below this to it (``minreplace``), as IRAF's ``ccdproc``.
 MINREPLACE = 1.0
+#: One of :data:`CLEAN_TYPES`.
+CleanType = Literal["median", "medmask", "meanmask", "idw"]
 #: How ``cosmic_clean`` fills the pixels it found (``cleantype``).
-CLEAN_TYPES = ("median", "medmask", "meanmask", "idw")
+CLEAN_TYPES: tuple[CleanType, ...] = get_args(CleanType)
+#: One of :data:`FS_MODES`.
+FsMode = Literal["median", "convolve"]
 #: How ``cosmic_clean`` makes its image of the stars (``fsmode``).
-FS_MODES = ("median", "convolve")
+FS_MODES: tuple[FsMode, ...] = get_args(FsMode)
+#: One of :data:`PSF_MODELS`.
+PsfModel = Literal["gauss", "gaussx", "gaussy", "moffat"]
 #: The star shapes that ``cosmic_clean`` knows (``psfmodel``).
-PSF_MODELS = ("gauss", "gaussx", "gaussy", "moffat")
+PSF_MODELS: tuple[PsfModel, ...] = get_args(PsfModel)
 
 # ----- photometry, astrometry and times ----------------------------------------------
 
+#: One of :data:`CENTER_ALGORITHMS`.
+CenterAlgorithm = Literal["none", "centroid"]
 #: How ``photometry`` finds the centre of a star (``calgorithm``).
-CENTER_ALGORITHMS = ("none", "centroid")
+CENTER_ALGORITHMS: tuple[CenterAlgorithm, ...] = get_args(CenterAlgorithm)
+#: One of :data:`SKY_ALGORITHMS`.
+SkyAlgorithm = Literal["mode", "median", "mean", "centroid"]
 #: How ``photometry`` finds the sky around a star (``salgorithm``).
-SKY_ALGORITHMS = ("mode", "median", "mean", "centroid")
+SKY_ALGORITHMS: tuple[SkyAlgorithm, ...] = get_args(SkyAlgorithm)
 #: What ``photometry`` measures with.
 BACKENDS = ("photutils",)
 #: ``solve_field`` sends the positions of the stars, but the image when it finds fewer of them than this.
 MIN_SOURCES = 10
+#: One of :data:`AIRMASS_TYPES`.
+AirmassType = Literal["effective", "beginning", "middle", "end"]
 #: Which airmass of an exposure ``timing`` gives (``airmass``).
-AIRMASS_TYPES = ("effective", "beginning", "middle", "end")
+AIRMASS_TYPES: tuple[AirmassType, ...] = get_args(AirmassType)
 #: The header keywords that ``shift_time`` (``time``) and ``set_timing`` write.
 TIMING_KEYS = {"time": "MY-DATE", "jd": "MY-JD", "hjd": "MY-HJD", "bjd": "MY-BJD", "airmass": "MY-ARMSS"}
 #: Those that ``set_timing`` writes with ``iraf_keys=True``: of IRAF's ``setjd`` and ``setairmass``, which have no BJD.
@@ -103,17 +151,22 @@ def simbad_servers() -> list[str]:
 FITS_ENDINGS = (".fits", ".fit", ".fts")
 #: The endings of packed files, after one of :data:`FITS_ENDINGS` or alone.
 PACKED_ENDINGS = (".gz", ".bz2", ".fz")
+#: One of :data:`FILE_KINDS`.
+FileKind = Literal["single", "multi", "cube", "mp4", "gif", "adv"]
 #: The kinds of files that ``save`` can write (``save_as``), with the usual ending of each.
-FILE_KINDS = {"single": ".fits", "multi": ".fits", "cube": ".fits", "mp4": ".mp4", "gif": ".gif", "adv": ".adv"}
+FILE_KINDS: dict[FileKind, str] = {
+    "single": ".fits", "multi": ".fits", "cube": ".fits", "mp4": ".mp4", "gif": ".gif", "adv": ".adv"}
 #: Those of :data:`FILE_KINDS` that are FITS files.
-FITS_KINDS = ("single", "multi", "cube")
+FITS_KINDS: tuple[FileKind, ...] = ("single", "multi", "cube")
 #: Those of :data:`FILE_KINDS` that are videos, with grey levels (``limits``) and a speed (``fps``).
-MOVIE_KINDS = ("mp4", "gif")
+MOVIE_KINDS: tuple[FileKind, ...] = ("mp4", "gif")
 
 # ----- result tables ---------------------------------------------------------------
 
+#: One of :data:`TABLE_FORMATS`.
+TableFormat = Literal["table", "csv", "json", "compact"]
 #: The formats in which :func:`myraflib.tables.table_text` gives a table, and ``--format`` of the commands.
-TABLE_FORMATS = ("table", "csv", "json", "compact")
+TABLE_FORMATS: tuple[TableFormat, ...] = get_args(TableFormat)
 #: The kinds of files that :func:`myraflib.tables.write_table` writes, by their ending, as astropy calls them.
 TABLE_FILES = {".ecsv": "ascii.ecsv", ".csv": "ascii.csv", ".fits": "fits", ".vot": "votable"}
 #: The columns that ``info`` has with ``stars=True`` only, as the pixels are read for them.

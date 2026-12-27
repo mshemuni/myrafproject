@@ -44,6 +44,7 @@ from myrafgui.jobs import Job, JobFunction
 from myrafgui.ui.ui_base_form import Ui_BaseForm
 from myrafgui.widgets import FITS_FILES
 from myraflib.config import config
+from myraflib.choices import FileKind
 from myraflib.files import output_file, replace_files
 from myraflib.fitsarray import FitsArray
 from myraflib.protocol import CancelEvent, Progress
@@ -188,7 +189,7 @@ class BaseForm(ToolWindow):
 
     makes_images: ClassVar[bool] = False
     one_file: bool = False  # Run writes one file, whose name is in "Save as"
-    file_kind: str = "multi"  # what that file is, as ``save_as`` of ``FitsArray.save`` has it
+    file_kind: FileKind = "multi"  # what that file is, as ``save_as`` of ``FitsArray.save`` has it
     file_filter: str = FITS_FILES  # the files that Browse… shows then
     shared: ClassVar[Sequence[str]] = ()  # the keys of settings that other windows show too
 
