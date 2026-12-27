@@ -14,13 +14,13 @@ from typing import Any
 
 import numpy as np
 import pytest
-from astropy.io import fits
 from astropy.table import QTable
 
 import myraflib
 from myraflib import Fits, FitsArray
 from myraflib.errors import OverCorrectionError, OverwriteError
 from myrafcli import main
+from tokens.measure import STARS, make_night
 
 ROOT = Path(__file__).parents[1]
 LIMIT = 3500  # characters, about 1000 tokens: more would cost an LLM what MYRaf's shorter scripts save (issue #208)
@@ -28,8 +28,6 @@ GUIDE = myraflib.guide()
 RECIPES = {part.partition("\n")[0]: "\n".join(re.findall(r"^    (.+)$", part, re.MULTILINE))
            for part in GUIDE.split("\n## ")[1:] if "\n    " in part}
 SHELL = RECIPES.pop("In the shell")
-STARS = [(30, 30, 9e4), (75, 28, 5e4), (118, 36, 7e4), (36, 74, 3e4), (80, 82, 2e5), (120, 78, 4e4), (28, 120, 6e4),
-         (70, 122, 2.5e4), (117, 115, 1.2e5)]  # x, y, electrons in the first image
 
 
 def test_the_guide_is_short() -> None:
@@ -77,27 +75,7 @@ def test_the_guide_names_enough() -> None:
 def night(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The folder ``night`` with raw images: 3 zeros, 3 darks, 3 flats, and 4 of a field that moves."""
     monkeypatch.chdir(tmp_path)
-    random, size = np.random.default_rng(3), 150
-    rows, columns = np.mgrid[:size, :size]
-    response = 1 - 0.25 * ((columns - 75) ** 2 + (rows - 75) ** 2) / 75 ** 2 / 2
-
-    def expose(name: str, kind: str, exposure: float, light: Any, minute: int = 0) -> None:
-        data = random.poisson(light * response + 0.1 * exposure) + 1000 + random.normal(0, 4, (size, size))
-        header = fits.Header({"IMAGETYP": kind, "EXPTIME": exposure, "FILTER": "V", "GAIN": 1.0,
-                              "DATE-OBS": f"2026-07-15T21:{minute:02}:00"})
-        fits.writeto(tmp_path / "night" / name, data.clip(0, 65535).astype(np.uint16), header)
-
-    (tmp_path / "night").mkdir()
-    for number in range(3):
-        expose(f"zero-{number}.fits", "zero", 0.0, 0.0)
-        expose(f"dark-{number}.fits", "dark", 120.0, 0.0)
-        expose(f"flat-{number}.fits", "flat", 5.0, 20000.0)
-    for number in range(4):
-        light = np.full((size, size), 300.0)
-        for x, y, electrons in STARS:
-            distance = (columns - x - 0.7 * number) ** 2 + (rows - y + 0.4 * number) ** 2
-            light += electrons / (8 * np.pi) * np.exp(-distance / 8)
-        expose(f"object-{number}.fits", "object", 120.0, light, 3 * number)
+    make_night(tmp_path / "night", objects=4)
     return tmp_path / "night"
 
 
@@ -133,7 +111,7 @@ def test_the_shell_recipe_of_the_guide(night: Path, capsys: pytest.CaptureFixtur
     raw = night.with_name("raw")
     raw.mkdir()
     for number, name in enumerate("abcd"):
-        (night / f"object-{number}.fits").rename(raw / f"{name}.fits")
+        (night / f"object-{number:02}.fits").rename(raw / f"{name}.fits")
     images = FitsArray.from_pattern("night/*.fits").group_by("IMAGETYP")
     images["zero",].zero_combine("master/zero.fits")
     images["flat",].flat_combine("master/flat.fits")

@@ -628,6 +628,7 @@ src/myrafgui/
      - An argument of MYRaf 3 that is gone, `output` or `override`, is still a `TypeError`, but one that says what to use now.
      - `AGENTS.md` at the root is for another reader: an LLM that works on MYRaf's own code.
      - `tests/test_guide.py`: the size, every method and argument that the guide names, and its recipes, which run on a simulated night in both ways.
+     - `tests/test_tokens.py` (#208): what an LLM writes and reads for three tasks, with MYRaf and with astropy, and the limits for what each command prints (question 102). The simulated night of both tests is made in `tests/tokens/measure.py`.
 9. **Comparison with IRAF and published results** (issue #100), on real data, before 4.0.0a1. Do the package, the CLI and the GUI give the same calibration, photometry and light curve, are these the same as IRAF's, and do they agree with the literature? The outputs of IRAF saved so far (phase 0) are for the geometry only; this does not replace the rest of that set.
    - Data, local and not in the repository: HU Aqr, 26 July 2014 (70 raw frames of 25 s, with 5 bias, 5 dark of 2 s and 8 flat images), for the calibration; NSVS 14256825, 24 July 2014 (333 frames, nearly all of 5 s, over about 3 h 15 min, calibrated already as it seems), for the light curve. The files are only read.
    - MYRaf is run three ways, with the package, the CLI and the GUI (since v0.0.132), each from the original files to its own results, with the same options written out in full and with clean settings, as the forms remember what was used last. The GUI is used as a user does: files imported, forms filled in and run, tables exported.
@@ -789,12 +790,22 @@ Decide these before writing code. Each one names the place in this plan it affec
     - With the level `DEBUG` nothing is put together: every image has its own line, at once, with its name and the number of the worker.
     - An operation on one image says what it said before.
     - All modules of `myraflib` get their logger from `myraflib/_log.py`, which does this.
+102. ~~**Whether MYRaf costs an LLM less than astropy**~~ Decided in v0.0.163 ([#208](https://github.com/mshemuni/myrafproject/issues/208)): it is measured in the tests, or it gets lost with the next change. Three tasks are done twice on the same simulated night, once with MYRaf as its guide says and once with astropy, photutils and ccdproc: calibrating the night, the five brightest stars of an image, and a light curve with BJD. The scripts are in `tests/tokens`, and each runs as a program of its own, as an LLM would run it.
+    - What is counted is characters, which need no network, no key and no tokenizer. A character that is written counts as 5 that are read, because LLMs cost about 5 times as much for what they write.
+    - The count is strict with MYRaf: it has the guide and all warnings in it. For astropy only the scripts and their results count, and not the warnings of the packages, which change with their versions.
+    - The three tasks in one session may cost at most 65% of what they cost with astropy. Measured on 2026-12-27: 10740 against 18109, which is 59%.
+    - What makes it cheaper is that less is written: 1353 characters against 3521. In plain characters, with nothing counted 5 times, MYRaf needs more for these three tasks, 5328 against 4025, because 3318 of them are the guide. An LLM reads the guide once, so the longer the session, the less it counts.
+    - The comparison is only fair when both do the same, so the tests compare the results too: the corrected images, the stars and the light curve.
+    - Every command that prints a table prints at most 1600 characters in the format `compact`, for one real image and for more images than it shows. (The issue said 1500; the 20 rows of `hcalc timing`, with three Julian dates each, need 1550.) `group` had no limit of rows, against question 99; it has now. Every command that writes files says so in at most 200, however many files there are. A test knows all commands, so a new one has to be added. Left out are the whole header of one image and the settings (question 99), and what needs the internet.
+    - The limits for what an image is (500 characters, #202) and for the tools of the MCP server (6000 characters, #207) come with these.
+    - Characters say nothing about thinking and about scripts that fail. So before a release an LLM does the three tasks both ways, by hand, and the tokens it used are written down in `tests/tokens/README.md`, which says how.
 
 ## Version
-The document is at **v0.0.162**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.163**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.163 | 2026-12-27 | Tests measure that MYRaf costs an LLM less than astropy, and limit what the commands print (question 102, issue #208). |
 | v0.0.162 | 2026-12-27 | The same warning is said once for a batch, with the number of images and the first of them; the warnings of workers reach the main process, and so the window's log (question 101, issue #210). |
 | v0.0.161 | 2026-12-27 | `--columns`, `--sort` and `--limit` choose what is printed of a table, in every format; the columns of all result tables are in `choices.TABLE_COLUMNS` (question 100, issue #201). |
 | v0.0.160 | 2026-12-27 | A fourth format for tables, `compact`, made in the library like the others; `MYRAF_FORMAT` and the setting `format` choose one for all commands, and `--save` writes the whole table to a file (question 99, issue #209). |

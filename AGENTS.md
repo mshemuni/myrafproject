@@ -20,6 +20,7 @@ MYRaf 4 reduces astronomical images. `src/myraflib` is the library and does all 
 - A module of `myraflib` gets its logger from `_log.logger(__name__)`, so that a batch says the same warning once.
 - Docstrings and pages are for users, in simple English. Their examples run as tests.
 - A fix or an improvement raises the version in `src/myraflib/_version.py`, and what users notice goes into `CHANGELOG.md`.
+- An LLM must spend less with MYRaf than with astropy: `tests/test_tokens.py` limits the guide, the warnings and what commands print. `python tests/tokens/measure.py` shows the count.
 - Never commit `data/`. Tests use no network and no settings of the user.
 
 ## Checks

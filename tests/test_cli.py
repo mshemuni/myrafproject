@@ -1136,6 +1136,14 @@ def test_compact_groups(capsys: pytest.CaptureFixture[str], two_files: list[Path
     assert code == 0 and out.splitlines() == [
         f"# folder={two_files[0].parent}", "# rows: 2", "# EXPTIME=30.0", "FILTER,count,images",
         "V,4,a.fits ... c2.fits", "R,1,b.fits"]
+    for number in range(25):
+        path = two_files[0].parent / f"d{number:02}.fits"
+        path.write_bytes(two_files[0].read_bytes())
+        fits.setval(path, "NUMBER", value=number)
+    files = str(two_files[0].parent / "d*.fits")
+    lines = run(capsys, "group", files, "-k", "number", "-f", "compact")[1].splitlines()
+    assert lines[1] == "# rows: 20 of 25, the first; --format csv prints all"
+    assert lines[4:6] == ["0,d00.fits", "1,d01.fits"] and len(lines) == 24
 
 
 def test_compact_prints_a_whole_header_and_all_settings(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
