@@ -1128,7 +1128,9 @@ def test_positions_from_a_compact_table(capsys: pytest.CaptureFixture[str], star
     assert run(capsys, "phot", str(star_file), "-p", str(whole))[2] == ""
 
 
-def test_compact_groups(capsys: pytest.CaptureFixture[str], two_files: list[Path]) -> None:
+def test_compact_groups(capsys: pytest.CaptureFixture[str], two_files: list[Path], monkeypatch: pytest.MonkeyPatch,
+                        tmp_path_factory: pytest.TempPathFactory) -> None:
+    monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))  # tox has the files of the tests below the current folder
     for number in range(3):
         (two_files[0].parent / f"c{number}.fits").write_bytes(two_files[0].read_bytes())
     files = str(two_files[0].parent / "*.fits")
