@@ -29,12 +29,16 @@ def _quiet_wcs_warnings() -> None:
 
 
 @pytest.fixture(autouse=True)
-def config_folder(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Keep every test away from the user's real settings: config uses a fresh empty folder."""
+def config_folder(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """Keep every test away from the user's real settings: config uses a fresh empty folder.
+
+    It does not use the ``monkeypatch`` of the test, whose ``undo()`` would bring the real folder back.
+    """
     folder = tmp_path_factory.mktemp("config") / "MYRaf"
-    monkeypatch.setattr("myraflib.config._default_folder", lambda: folder)
-    monkeypatch.delenv("MYRAF_FORMAT", raising=False)
-    return folder
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("myraflib.config._default_folder", lambda: folder)
+        patch.delenv("MYRAF_FORMAT", raising=False)
+        yield folder
 
 
 @pytest.fixture
@@ -44,20 +48,28 @@ def cannot_store(config_folder: Path) -> None:
 
 
 @pytest.fixture(autouse=True)
-def system_temp(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+def system_temp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     """Give every test its own system temp folder, and no MYRaf session yet.
 
     The CLI and the GUI delete MYRaf's leftovers when they start, so tests that
     share a temp folder with another run could delete each other's files.
+    ``monkeypatch.undo()`` in a test does not end it, as with ``config_folder``.
     """
     from myraflib import temp
 
     folder = tmp_path_factory.mktemp("system_temp")
-    monkeypatch.setattr(tempfile, "tempdir", str(folder))
-    monkeypatch.setenv("TMPDIR", str(folder))  # for the processes a test starts
-    monkeypatch.setattr(temp, "_session", None)
-    monkeypatch.setattr(temp, "_leftovers_checked", False)
-    return folder
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tempfile, "tempdir", str(folder))
+        patch.setenv("TMPDIR", str(folder))  # for the processes a test starts
+        patch.setattr(temp, "_session", None)
+        patch.setattr(temp, "_leftovers_checked", False)
+        yield folder
+
+
+@pytest.fixture
+def monkeypatch(config_folder: Path, system_temp: Path, monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Pytest's own, made after these two, so that what a test has changed is taken back before them."""
+    return monkeypatch
 
 
 @pytest.fixture(autouse=True)

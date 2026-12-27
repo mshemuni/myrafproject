@@ -3,10 +3,12 @@
 import json
 import logging
 import math
+import os
 import platform
 import re
 import stat
 import sys
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -24,6 +26,7 @@ from myraflib.utils import Fixer
 
 
 WORKER_COUNT = Config.worker_count  # the real one: conftest replaces it for the tests
+real_folder = config_module._default_folder  # also replaced
 LA_PALMA = EarthLocation.from_geodetic(-17.8792 * u.deg, 28.7583 * u.deg, 2327 * u.m)
 SITES = ["Roque de los Muchachos", "lapalma", "TUG"]
 
@@ -51,10 +54,17 @@ def test_singleton() -> None:
     [("Linux", ".config/MYRaf"), ("Darwin", "Library/Application Support/MYRaf"),
      ("Windows", "AppData/Local/MYRaf"), ("Plan9", "MYRaf")],
 )
-def test_v3_folders(system: str, tail: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.undo()  # the real _default_folder, not the test one
+def test_v3_folders(system: str, tail: str) -> None:
     with mock.patch.object(platform, "system", return_value=system):
-        assert config_module._default_folder() == Path.home() / tail
+        assert real_folder() == Path.home() / tail
+
+
+def test_no_test_gets_the_real_folders_back(monkeypatch: pytest.MonkeyPatch, config_folder: Path,
+                                            system_temp: Path) -> None:
+    """One did with ``undo()``, and stored the layout of its window in the user's settings (issue #215)."""
+    monkeypatch.undo()
+    assert config.folder == config_folder != real_folder()
+    assert tempfile.gettempdir() == os.environ["TMPDIR"] == str(system_temp)
 
 
 # ----- settings ---------------------------------------------------------------------
