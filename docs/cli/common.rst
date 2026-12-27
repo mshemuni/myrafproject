@@ -70,13 +70,60 @@ Commands that measure print a table. ``--format`` (``-f``) chooses how:
 
 - ``table``, for reading;
 - ``csv``, for a spreadsheet or for another command;
-- ``json``, for a program: the rows are in ``rows``.
+- ``json``, for a program: the rows are in ``rows``;
+- ``compact``, for a quick look, and for an LLM, which pays for every character.
 
 Only the table goes to the output; notes, errors and the progress bar do not. So ``>`` writes a clean file:
 
 .. code-block:: console
 
    $ myraf daofind night1.fits --fwhm 5 --threshold 10 --format csv > stars.csv
+
+``--save`` writes the whole table to a file as well, in any format: ``.ecsv``, which keeps the units, ``.csv``, ``.fits`` or
+``.vot``. A file that is there is replaced only with ``--overwrite``.
+
+.. code-block:: console
+
+   $ myraf stat "night*.fits" --format compact --save night.ecsv
+   wrote 4 row(s) to night.ecsv
+   # rows: 4
+   image,npix,mean,stddev,min,max
+   night1.fits,30000,7838.99,949.014,5582,22907
+   night2.fits,30000,8457.38,1436.95,3759,22907
+   night3.fits,30000,9173.5,1505.92,3759,22466
+   night4.fits,7500,10481.5,1867.49,5261.25,21906.8
+
+A compact table says once, in the lines with ``#``, what is the same in every row. It has the columns that one needs first,
+the digits that mean something, and 20 rows at most: the brightest stars if they are all on one image, else the first rows. So
+take a table from ``--save`` for more work, and the compact one to read:
+
+.. code-block:: console
+
+   $ myraf daofind night1.fits --fwhm 5 --threshold 10 --format compact --save stars.ecsv
+   wrote 11 row(s) to stars.ecsv
+   # rows: 11; columns: 5 of 12; all in stars.ecsv
+   # image=night1.fits
+   # pixels count from 0
+   id,x_centroid,y_centroid,flux
+   1,88.16,10.91,124182
+   2,105.19,14.64,130424
+   3,136.95,34.78,105495
+   4,145.35,54.53,77393.6
+   5,86.01,57.47,360893
+   6,198.05,69.99,70208
+   7,163.95,72.09,264749
+   8,30.71,83.07,135359
+   9,197.5,105.02,65704.5
+   10,7.94,116,258654
+   11,186.53,123.93,77653.3
+
+To have a format without writing it each time, set ``MYRAF_FORMAT`` in the shell, or the setting ``format`` for all your
+terminals. ``--format`` goes before both, and ``MYRAF_FORMAT`` before the setting:
+
+.. code-block:: bash
+
+   export MYRAF_FORMAT=compact
+   myraf config set format compact
 
 Positions
 ---------

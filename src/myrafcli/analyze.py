@@ -25,7 +25,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--output-dir", "-o", metavar="DIR", help="with --restore, the folder for the frames")
     parser.add_argument("--overwrite", action="store_true", help="replace files that already exist there")
     _common.add_run(parser)
-    _common.add_format(parser)
+    _common.add_format(parser, save=False)
 
 
 def run_analyze(args: argparse.Namespace) -> int:

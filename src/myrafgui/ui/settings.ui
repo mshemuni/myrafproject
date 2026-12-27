@@ -116,7 +116,30 @@
        </property>
       </widget>
      </item>
+     <item row="4" column="0">
+      <widget class="QLabel" name="formatLabel">
+       <property name="text">
+        <string>Terminal</string>
+       </property>
+       <property name="buddy">
+        <cstring>format</cstring>
+       </property>
+      </widget>
+     </item>
      <item row="4" column="1">
+      <widget class="QComboBox" name="format">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>How the commands of myraf print a table in a terminal, unless --format or MYRAF_FORMAT says it</string>
+       </property>
+      </widget>
+     </item>
+     <item row="5" column="1">
       <widget class="QCheckBox" name="confirm">
        <property name="text">
         <string>Ask before the files themselves are changed</string>
@@ -126,7 +149,7 @@
        </property>
       </widget>
      </item>
-     <item row="5" column="0" colspan="2">
+     <item row="6" column="0" colspan="2">
       <widget class="QLabel" name="batchHeading">
        <property name="font">
         <font>
@@ -138,7 +161,7 @@
        </property>
       </widget>
      </item>
-     <item row="6" column="0">
+     <item row="7" column="0">
       <widget class="QLabel" name="workersLabel">
        <property name="text">
         <string>Workers</string>
@@ -148,7 +171,7 @@
        </property>
       </widget>
      </item>
-     <item row="6" column="1">
+     <item row="7" column="1">
       <widget class="QSpinBox" name="workers">
        <property name="sizePolicy">
         <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
@@ -176,7 +199,7 @@
        </property>
       </widget>
      </item>
-     <item row="7" column="0">
+     <item row="8" column="0">
       <widget class="QLabel" name="memoryLabel">
        <property name="text">
         <string>Memory</string>
@@ -186,7 +209,7 @@
        </property>
       </widget>
      </item>
-     <item row="7" column="1">
+     <item row="8" column="1">
       <layout class="QHBoxLayout" name="memoryLayout">
        <item>
         <widget class="QSpinBox" name="memory">
@@ -225,7 +248,7 @@
        </item>
       </layout>
      </item>
-     <item row="8" column="0" colspan="2">
+     <item row="9" column="0" colspan="2">
       <widget class="QLabel" name="resamplingHeading">
        <property name="font">
         <font>
@@ -237,10 +260,10 @@
        </property>
       </widget>
      </item>
-     <item row="9" column="0" colspan="2">
+     <item row="10" column="0" colspan="2">
       <layout class="QVBoxLayout" name="resamplingRow"/>
      </item>
-     <item row="10" column="0" colspan="2">
+     <item row="11" column="0" colspan="2">
       <widget class="QLabel" name="tempHeading">
        <property name="font">
         <font>
@@ -252,7 +275,7 @@
        </property>
       </widget>
      </item>
-     <item row="11" column="0">
+     <item row="12" column="0">
       <widget class="QLabel" name="folderLabel">
        <property name="text">
         <string>Folder</string>
@@ -262,7 +285,7 @@
        </property>
       </widget>
      </item>
-     <item row="11" column="1">
+     <item row="12" column="1">
       <layout class="QHBoxLayout" name="folderLayout">
        <item>
         <widget class="QLineEdit" name="folder">
@@ -283,7 +306,7 @@
        </item>
       </layout>
      </item>
-     <item row="12" column="1">
+     <item row="13" column="1">
       <widget class="QCheckBox" name="autoClean">
        <property name="text">
         <string>Delete leftovers when MYRaf starts</string>
@@ -293,7 +316,7 @@
        </property>
       </widget>
      </item>
-     <item row="13" column="0">
+     <item row="14" column="0">
       <widget class="QLabel" name="noticeLabel">
        <property name="text">
         <string>Disk notice</string>
@@ -303,7 +326,7 @@
        </property>
       </widget>
      </item>
-     <item row="13" column="1">
+     <item row="14" column="1">
       <layout class="QHBoxLayout" name="noticeLayout">
        <item>
         <widget class="QLabel" name="noticeBefore">
@@ -378,7 +401,7 @@
        </item>
       </layout>
      </item>
-     <item row="14" column="0" colspan="2">
+     <item row="15" column="0" colspan="2">
       <widget class="QLabel" name="onlineHeading">
        <property name="font">
         <font>
@@ -390,7 +413,7 @@
        </property>
       </widget>
      </item>
-     <item row="15" column="0">
+     <item row="16" column="0">
       <widget class="QLabel" name="apiKeyLabel">
        <property name="text">
         <string>astrometry.net key</string>
@@ -400,7 +423,7 @@
        </property>
       </widget>
      </item>
-     <item row="15" column="1">
+     <item row="16" column="1">
       <layout class="QHBoxLayout" name="apiKeyLayout">
        <item>
         <widget class="QLineEdit" name="apiKey">
@@ -430,7 +453,7 @@
        </item>
       </layout>
      </item>
-     <item row="16" column="0">
+     <item row="17" column="0">
       <widget class="QLabel" name="serverLabel">
        <property name="text">
         <string>Simbad server</string>
@@ -440,7 +463,7 @@
        </property>
       </widget>
      </item>
-     <item row="16" column="1">
+     <item row="17" column="1">
       <widget class="QComboBox" name="server">
        <property name="sizePolicy">
         <sizepolicy hsizetype="Expanding" vsizetype="Fixed">

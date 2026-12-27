@@ -109,3 +109,10 @@ FILE_KINDS = {"single": ".fits", "multi": ".fits", "cube": ".fits", "mp4": ".mp4
 FITS_KINDS = ("single", "multi", "cube")
 #: Those of :data:`FILE_KINDS` that are videos, with grey levels (``limits``) and a speed (``fps``).
 MOVIE_KINDS = ("mp4", "gif")
+
+# ----- result tables ---------------------------------------------------------------
+
+#: The formats in which :func:`myraflib.tables.table_text` gives a table, and ``--format`` of the commands.
+TABLE_FORMATS = ("table", "csv", "json", "compact")
+#: The kinds of files that :func:`myraflib.tables.write_table` writes, by their ending, as astropy calls them.
+TABLE_FILES = {".ecsv": "ascii.ecsv", ".csv": "ascii.csv", ".fits": "fits", ".vot": "votable"}

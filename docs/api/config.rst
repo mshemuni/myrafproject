@@ -20,6 +20,9 @@ Settings
    * - ``workers``
      - ``0``
      - How many processes share a batch; 0 is half as many as the computer has CPUs.
+   * - ``format``
+     - ``table``
+     - How commands print a table: ``table``, ``csv``, ``json`` or ``compact`` (see :doc:`/cli/common`).
    * - ``memory.fraction``
      - ``0.5``
      - The share of the free memory that a batch may fill. Beyond it, images go to :doc:`temporary files <temp>`.

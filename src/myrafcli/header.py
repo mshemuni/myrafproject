@@ -48,7 +48,7 @@ def register(subparsers: Any) -> None:
     _common.add_files(parser)
     attach(parser.add_argument("--keys", "-k", nargs="+", action="extend", required=True, metavar="KEY",
                                help="the keywords to group by (-k A B or -k A -k B)"), header_keys)
-    _common.add_format(parser)
+    _common.add_format(parser, save=False)
 
     parser = _common.add_command(subparsers, "history", run_history, "Print the operations recorded in headers.",
                                  covers=("history",))
@@ -107,13 +107,15 @@ def register(subparsers: Any) -> None:
 
 
 def run_header(args: argparse.Namespace) -> int:
+    if args.cards and args.save:
+        raise _common.UsageError("--cards prints no table: it takes no --save")
     images = _common.load(args)
     if args.cards:
         for label, card_header in zip(images.labels(), images.pure_header(), strict=True):
             print(f"# {label}")
             print(card_header.tostring(sep="\n", endcard=False, padding=False).rstrip())
         return 0
-    return _common.print_table(args, images.header())
+    return _common.print_table(args, images.header(), whole=len(images) == 1)
 
 
 def run_hedit(args: argparse.Namespace) -> int:
@@ -160,7 +162,7 @@ def run_hcalc(args: argparse.Namespace) -> int:
     scale = None if args.sec_z else args.scale
     options = {"target": args.target, "location": location, "time": args.time, "exposure": exposure,
                "west_longitude": args.west_longitude, "airmass": args.airmass, "scale": scale}
-    if args.dry_run and (args.output_dir or args.overwrite or args.iraf_keys):
+    if args.dry_run and (args.output_dir or (args.overwrite and not args.save) or args.iraf_keys):
         raise _common.UsageError("--dry-run changes no file: it takes no --output-dir, --overwrite or --iraf-keys")
     from myraflib.tables import timing_table
 

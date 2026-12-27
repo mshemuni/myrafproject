@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import logging
 import re
-import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -34,7 +33,7 @@ from myrafgui import style
 from myrafgui.marks import TableMarks, mark_columns
 from myrafgui.ui.ui_results import Ui_Results
 from myrafgui.widgets import ask_where
-from myraflib.tables import origin_note, plain_table
+from myraflib.tables import origin_note, plain_table, write_table
 
 if TYPE_CHECKING:
     from myrafgui.forms.photometry import PhotometryForm
@@ -45,11 +44,11 @@ logger = logging.getLogger(__name__)
 
 FILE_COLUMNS = ("image", "file")  # shown by file name, the folder in the tooltip
 CONDITION = re.compile(r'([A-Za-z_][\w-]*)\s*(<=|>=|!=|==|=|<|>)\s*("[^"]*"|[^\s"]*)')
-FORMATS = {  # by extension: what the dialog says, astropy's format name
-    ".ecsv": ("ECSV, keeps units, times and sky positions", "ascii.ecsv"),
-    ".csv": ("CSV", "ascii.csv"),
-    ".fits": ("FITS table", "fits"),
-    ".vot": ("VOTable", "votable"),
+FORMATS = {  # what the dialog says of the kinds of files in TABLE_FILES
+    ".ecsv": "ECSV, keeps units, times and sky positions",
+    ".csv": "CSV",
+    ".fits": "FITS table",
+    ".vot": "VOTable",
 }
 
 Index = QtCore.QModelIndex | QtCore.QPersistentModelIndex
@@ -242,23 +241,13 @@ class TableModel(QtCore.QAbstractTableModel):
         columns (sky positions as degrees, times as text). A CSV with pixel
         positions says where they count from, as the CLI's does.
         """
-        _, name = FORMATS[path.suffix.lower()]
-        table = (self.table if name == "ascii.ecsv" else self.plain)[self.rows]
-        if name == "ascii.csv":
-            note = origin_note(table)
-            with path.open("w", encoding="utf-8", newline="") as stream:
-                stream.write(f"# {note}\n" if note else "")
-                table.write(stream, format=name)
-            return
-        with warnings.catch_warnings():  # FITS keywords are short: astropy warns for each longer one
-            warnings.simplefilter("ignore")
-            table.write(path, format=name, overwrite=True)
+        write_table((self.table if path.suffix.lower() == ".ecsv" else self.plain)[self.rows], path, overwrite=True)
 
 
 def export_table(window: MainWindow, parent: QtWidgets.QWidget, model: TableModel, title: str,
                  heading: str = "Export") -> Path | None:
     """Ask for a file and write ``model``'s rows to it; return the file, or ``None`` when nothing was written."""
-    path = ask_where(window, parent, heading, title, {extension: text for extension, (text, _) in FORMATS.items()})
+    path = ask_where(window, parent, heading, title, FORMATS)
     if path is None:
         return None
     try:

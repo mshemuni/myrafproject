@@ -49,7 +49,7 @@ src/myraflib/
   positions.py       public door to the functions for positions: coordinates as text, in tables, pixels <-> sky, the star next to a pixel (issue #138)
   files.py           public door to the functions for files: their names, what a video, a cube or an ADV file holds, replacing files safely (issue #138)
   utils.py           two classes of static methods: Checker (operator, shape, choice, length and clipping checks; raises on failure) and Fixer (returns a fixed value, e.g. to_list)
-  tables.py          result tables for programs that show, print or read them: plain columns, JSON values, the columns with pixel positions, times (issues #137, #138)
+  tables.py          result tables for programs that show, print or read them: every format of a table as text (`table_text`, `compact`), writing one to a file, plain columns, JSON values, the columns with pixel positions, times (issues #137, #138, #209)
   _header.py         Header -> QTable, hedit, hselect, group_by keys, MYRaf history cards (write, join, parse)
   _arith.py          + - * / ** with a number or another image
   _geometry.py       shift, rotate, crop, bin, align: method="stars" (clean sources + _matching, an affine map) or "wcs" (every pixel looked up through RA/Dec); both resample with the same code as shift/rotate (no reproject)
@@ -327,7 +327,8 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
   - `file`: a path or pattern
   - `--output-dir`: replaces the positional `output`
   - `--overwrite`
-  - `--format json|csv|table`, defaulting to `table`
+  - `--format table|csv|json|compact`, defaulting to `table`, or to what `MYRAF_FORMAT` or the setting `format` says (v0.0.160)
+  - `--save FILE`: write the whole table to a file as well (v0.0.160)
   - `--quiet` to hide the progress bar
 - Boolean options use `argparse.BooleanOptionalAction`, so `--sepmed/--no-sepmed` both work. This fixes the options that couldn't be turned off.
 - New commands cover the photometry workflow and close the parity gaps: `ccdproc`, `combine`, `background`, `extract`, `daofind`, `phot`, `solve`, `hcalc`, `group`, `from-image`, `from-video`, `config`, `observatory` and `completion`. All of them are in v4.0.
@@ -503,7 +504,7 @@ src/myrafgui/
   - The astrometry.net API key keeps its current place in the settings, editable in the Settings window and the Astrometry form.
   - The store lives in `myraflib/config.py` (the same folders as v3's `database_dir()`, created with `parents=True`), so `myraf config` and the GUI read and write the same files. `myraf config show` says `(set)` in place of the API key, because its output is what one shows to others; `config get api_key` prints it (v0.0.136). A share (`memory.fraction`, `temp.low_free`, `temp.min_share`) must be a finite number.
   - A file that cannot be read, after a slip made in it by hand, counts as empty. The next change keeps it as `settings.json.broken` (or `observatories.json.broken`) instead of replacing it.
-- **Settings window** (Tools → Settings, Ctrl+,; issue #54): the settings that belong to no form: theme, play speed, log level, "Ask before a form changes the files themselves", workers, memory, the folder for temporary files, deleting leftovers, the two shares of the disk notice, the astrometry.net key (hidden; "Show" shows it) and the Simbad server. How Align, Shift and Rotate resample is here too (v0.0.145), as three forms share it. The options of a single form stay in that form.
+- **Settings window** (Tools → Settings, Ctrl+,; issue #54): the settings that belong to no form: theme, play speed, log level, how the commands print tables (v0.0.160), "Ask before a form changes the files themselves", workers, memory, the folder for temporary files, deleting leftovers, the two shares of the disk notice, the astrometry.net key (hidden; "Show" shows it) and the Simbad server. How Align, Shift and Rotate resample is here too (v0.0.145), as three forms share it. The options of a single form stay in that form.
   - Each is stored as soon as it is changed. The theme and the log level apply at once, the others when they are next used. The mouse wheel changes only the field in use.
   - Windows that show the same setting tell each other when it changes (`MainWindow.settings_changed`): the key and the server in the Astrometry and WCS forms, the resampling options in Align, Shift and Rotate, the box in Analyze storage. When MYRaf comes to the front, the file is read again, so a change made with `myraf config` shows too.
   - A value set with `myraf config` that a field does not offer is shown and kept. A folder is refused when it does not exist or cannot be written to.
@@ -766,12 +767,21 @@ Decide these before writing code. Each one names the place in this plan it affec
 97. ~~**Where the docs of v4 are until the release**~~ Decided in v0.0.158 ([#193](https://github.com/mshemuni/myrafproject/issues/193)): in the project `myraf` on Read the Docs, as a version of its own, `v4-redesign`. That project builds `myrafproject/myrafproject`, so the branch `v4-redesign` is there as well since 2026-12-27; work goes on in the fork. `latest` and `stable` stay MYRaf 3 until 4.0.0 is released.
 
 98. ~~**How an LLM learns MYRaf**~~ Decided in v0.0.159 ([#206](https://github.com/mshemuni/myrafproject/issues/206)): from a guide of at most 3500 characters in the package. It is read with the command `myraf guide` or from the file (`myraflib.guide()`), without the internet. The errors for `output=` and `override=` of MYRaf 3 name what took their place, in all methods with `save_to` that had them; this helps people with old scripts, too. The repository gets an `AGENTS.md` for LLMs that work on the code.
+99. ~~**A compact format for tables**~~ Decided in v0.0.160 ([#209](https://github.com/mshemuni/myrafproject/issues/209)): `compact`, the fourth format beside `table`, `csv` and `json`, for everybody and not only for LLMs. It is CSV that leaves out what repeats: `#` lines say once how many rows there are, the folder, the columns that are the same in every row, the options that change a magnitude, and the units. It shows the columns one needs first, at most 20 rows, and digits that mean something (0.01 pixel, 0.0001 mag, 5 decimals of a JD or a degree, else 6 digits; header values stay as they are).
+    - All formats are made in the library: `myraflib.choices.TABLE_FORMATS` names them and `myraflib.tables.table_text` makes them, so a new one is there for `--format`, for scripts and for later front ends at once. The command line only prints.
+    - Where the format comes from, in this order: `--format`, the environment variable `MYRAF_FORMAT`, the setting `format`, else `table`. All of them take any of the four.
+    - Stars of one image: the 20 brightest. Several images and all other tables: the first 20 rows. A line says which. The header of one image and the settings are always whole, as their length does not grow with the data.
+    - The Settings window has the setting, too, as it has every setting that belongs to no form. Nothing in the window itself uses it.
+    - `--save FILE` writes the whole table with all digits (`.ecsv`, `.csv`, `.fits` or `.vot`), in every format. As everywhere, a file that is there is replaced only with `--overwrite`. The window writes its tables with the same function.
+    - A compact table with rows left out is a bad list of positions: `--positions` says so when it reads one.
+    - The options to choose columns, order and number of rows are issue #201; `compact()` in the library has them already.
 
 ## Version
-The document is at **v0.0.159**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.160**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.160 | 2026-12-27 | A fourth format for tables, `compact`, made in the library like the others; `MYRAF_FORMAT` and the setting `format` choose one for all commands, and `--save` writes the whole table to a file (question 99, issue #209). |
 | v0.0.159 | 2026-12-27 | A guide for LLMs in the package, read with `myraf guide` or `myraflib.guide()`, with a limit of 3500 characters (question 98, issue #206); `llms.txt` from the docs build, errors that name what took the place of `output` and `override`, and `AGENTS.md`. |
 | v0.0.158 | 2026-12-27 | Until the release, the docs of v4 are a version of their own on Read the Docs, `v4-redesign`, beside those of MYRaf 3 (issue #193). The branch is in `myrafproject/myrafproject` too, which Read the Docs builds. |
 | v0.0.157 | 2026-12-27 | A job of the window that has ended frees what it was given, and the Group by dialog the headers it showed (issue #191). |

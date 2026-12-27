@@ -1,5 +1,6 @@
 """Result tables made simple, to show, print or read them."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -10,8 +11,11 @@ from astropy.table import QTable
 from astropy.time import Time
 
 from myraflib import Fits
+from myraflib.choices import TABLE_FILES, TABLE_FORMATS
+from myraflib.errors import OverwriteError
 from myraflib.tables import (
-    json_value, moved_positions, origin_note, plain_table, position_columns, read_table, timing_table,
+    compact, json_value, moved_positions, origin_note, plain_table, position_columns, read_table, short_names,
+    table_text, timing_table, write_table,
 )
 
 
@@ -109,3 +113,154 @@ def test_timing_table_has_the_keywords_that_set_timing_writes() -> None:
     for table in (own, iraf):
         assert list(table[0])[1:] == [values.jd, values.hjd, values.bjd, values.airmass, values.altitude]
     assert own["image"].tolist() == ["a", "b"]
+
+
+# ----- a table as text ----------------------------------------------------------------
+
+
+def lines(text: str) -> list[str]:
+    assert not text.endswith("\n") and "\r" not in text
+    return text.splitlines()
+
+
+@pytest.fixture
+def stars() -> QTable:
+    """Like the photometry of 30 stars on one image, the brightest last; one has no magnitude."""
+    count = 30
+    table = QTable({
+        "file": [str(Path.cwd() / "night" / "a.fits")] * count, "id": np.arange(1, count + 1),
+        "x_centroid": (np.arange(count) + 0.123456) * u.pix, "y_centroid": np.full(count, 7.0) * u.pix,
+        "aperture": np.full(count, 5.0) * u.pix, "flux": np.arange(count) * 1000.123456 * u.adu,
+        "cier": np.zeros(count, dtype=int), "flag": ["low SNR"] + [""] * (count - 1),
+        "mag": (20 - np.arange(count) / 10 + 0.000004) * u.mag, "mag_err": np.full(count, 0.00002) * u.mag,
+    })
+    table["mag"][3] = np.nan * u.mag
+    table.meta.update(itime=1.0, epadu="GAIN", zmag=25.0, annulus=10.0)
+    return table
+
+
+def test_compact_shows_the_brightest_stars_of_one_image(stars: QTable) -> None:
+    said = lines(compact(stars, rest="all in a.ecsv"))
+    assert said[:4] == [
+        "# rows: 20 of 30, the brightest; columns: 8 of 10; all in a.ecsv",
+        f"# file={Path('night') / 'a.fits'}, y_centroid=7, aperture=5, mag_err=2e-05, itime=1, epadu=GAIN, zmag=25",
+        "# pixels count from 0; aperture in pix",
+        "id,x_centroid,mag,flag",
+    ]
+    assert said[4] == "30,29.12,17.1," and len(said) == 24
+    assert [int(line.split(",")[0]) for line in said[4:]] == list(range(30, 10, -1))
+
+
+def test_compact_shows_all_of_a_short_table_in_its_order(stars: QTable) -> None:
+    said = lines(compact(stars[:5], rest="more"))
+    assert said[0] == "# rows: 5; columns: 8 of 10; more"
+    assert said[4:] == ["1,0.12,20,low SNR", "2,1.12,19.9,", "3,2.12,19.8,", "4,3.12,,", "5,4.12,19.6,"]
+    assert lines(compact(stars[["id", "flag"]][:2], rest="more")) == ["# rows: 2", "id,flag", "1,low SNR", "2,"]
+
+
+def test_compact_of_several_images_shows_the_first_rows(stars: QTable) -> None:
+    stars["file"] = [str(Path.cwd() / "night" / f"{number // 2}.fits") for number in range(30)]
+    said = lines(compact(stars, limit=3))
+    assert said[0] == "# rows: 3 of 30, the first; columns: 8 of 10"
+    assert said[1].startswith("# folder=night, y_centroid=7,")
+    assert said[3:] == ["file,id,x_centroid,mag,flag", "0.fits,1,0.12,20,low SNR", "0.fits,2,1.12,19.9,",
+                        "1.fits,3,2.12,19.8,"]
+
+
+def test_compact_with_columns_and_an_order(stars: QTable) -> None:
+    said = lines(compact(stars, columns=["id", "flux"], sort="-flux", limit=2))
+    assert said == ["# rows: 2 of 30, largest flux first; columns: 2 of 10", "# itime=1, epadu=GAIN, zmag=25",
+                    "# flux in adu", "id,flux", "30,29003.6", "29,28003.5"]
+    said = lines(compact(stars, columns=["id"], sort="mag", limit=None))
+    assert said[0] == "# rows: 30; columns: 1 of 10" and said[-1] == "4"  # it has no magnitude
+    for options in ({"columns": ["nope"]}, {"sort": "-nope"}):
+        with pytest.raises(ValueError, match="column='nope' is not valid"):
+            compact(stars, **options)  # type: ignore[arg-type]
+
+
+def test_compact_counts_pixels_from_1_when_asked(stars: QTable) -> None:
+    said = lines(compact(stars, columns=["x_centroid", "y_centroid"], limit=1, origin=1))
+    assert said[1].startswith("# y_centroid=8") and said[2:] == ["# pixels count from 1", "x_centroid", "30.12"]
+    assert stars["x_centroid"][0].value == 0.123456
+
+
+@pytest.mark.parametrize("name, unit, value, text", [
+    ("fwhm", u.pix, 4.3034111, "4.3"), ("x", None, 400.00000000001194, "400"), ("y", None, -0.0001, "0"),
+    ("mag", None, -13.375099941, "-13.3751"), ("mag_err", u.mag, 0.0000312, "3e-05"), ("mag_err", u.mag, 0.0, "0"),
+    ("ra", u.deg, 85.38145745282237, "85.38146"), ("MY-BJD", None, 2461376.3321803585, "2461376.33218"),
+    ("flux", u.adu, 1275802.9739, "1275803"), ("mean", None, 1305.4911, "1305.49"),
+    ("rms", None, 0.0123456789, "0.0123457"),
+    ("rate", None, 1.23456789e-9, "1.23457e-09"), ("count", None, 100000.0, "100000"), ("level", None, np.inf, "inf"),
+])
+def test_compact_digits(name: str, unit: u.UnitBase | None, value: float, text: str) -> None:
+    column = [value, 1.0] if unit is None else [value, 1.0] * unit
+    assert lines(compact(QTable({name: column})))[-2] == text
+
+
+def test_compact_leaves_header_values_as_they_are() -> None:
+    table = QTable({"image": ["a.fits", "b.fits"]})
+    table["value"] = np.array([2456789.123456789, 1.0], dtype=object)
+    assert lines(compact(table))[-2:] == ["a.fits,2456789.123456789", "b.fits,1.0"]
+
+
+def test_compact_of_an_empty_table_and_of_one_row() -> None:
+    assert compact(QTable(names=["image", "history"], dtype=[str, str])) == "# rows: 0\nimage,history"
+    assert compact(QTable({"image": ["memory"], "mean": [2.5]})) == "# rows: 1\nimage,mean\nmemory,2.5"
+
+
+def test_a_compact_table_can_be_read(stars: QTable, tmp_path: Path) -> None:
+    """Astropy tries many formats, and one of them takes a comment that begins with a number for its own."""
+    path = tmp_path / "stars.csv"
+    path.write_text(compact(stars), encoding="utf-8")
+    table = read_table(path)
+    assert table.colnames == ["id", "x_centroid", "mag", "flag"] and len(table) == 20
+
+
+def test_short_names() -> None:
+    here = Path.cwd()
+    assert short_names([str(here / "n" / "a.fits"), str(here / "n" / "b.fits[2]")]) == ("n", ["a.fits", "b.fits[2]"])
+    assert short_names([str(here / "n" / "a.fits")] * 2) == ("", [str(Path("n") / "a.fits")] * 2)
+    deeper = str(Path("n") / "a.fits")
+    assert short_names([str(here / "a.fits"), str(here / deeper)]) == ("", ["a.fits", deeper])
+    outside = here.parent / "elsewhere"
+    assert short_names([str(outside / "a.fits"), str(outside / "b.fits")]) == (str(outside), ["a.fits", "b.fits"])
+    for names in ([], ["memory_1", "memory_2"], [str(here / "a.fits"), "memory"]):
+        assert short_names(names) == ("", names)
+
+
+def test_every_format(stars: QTable) -> None:
+    assert set(TABLE_FORMATS) == {"table", "csv", "json", "compact"}
+    note = "# pixel positions count from 1 (IRAF/DS9)"
+    assert lines(table_text(stars, origin=1))[0] == note
+    said = lines(table_text(stars, "csv", origin=1))
+    assert said[0] == note and said[2].split(",")[2] == "1.123456" and len(said) == 32
+    values = json.loads(table_text(stars, "json", origin=1))
+    assert values["pixel_origin"] == 1 and values["rows"][0]["x_centroid"] == 1.123456
+    short = {"origin": 1, "limit": 2, "rest": "more"}
+    assert table_text(stars, "compact", **short) == compact(stars, **short)  # type: ignore[arg-type]
+    assert table_text(QTable(names=["image"], dtype=[str])) == "(no rows)"
+    with pytest.raises(ValueError, match="format='xml' is not valid; use one of 'table', 'csv', 'json', 'compact'"):
+        table_text(stars, "xml")
+
+
+@pytest.mark.parametrize("ending", TABLE_FILES)
+def test_write_table(ending: str, stars: QTable, tmp_path: Path) -> None:
+    path = tmp_path / f"stars{ending}"
+    assert write_table(stars, path, origin=1) == path
+    table = read_table(path)
+    assert table.colnames == stars.colnames and len(table) == 30
+    assert np.allclose(u.Quantity(table["x_centroid"]).value, stars["x_centroid"].value + 1, atol=1e-12)
+    said = {name.lower(): value for name, value in table.meta.items()}
+    assert ending == ".vot" or said.get("pixel_origin") == 1 or "count from 1" in said["comments"][0]
+    assert "pixel_origin" not in stars.meta
+    with pytest.raises(OverwriteError):
+        write_table(stars[:2], path)
+    assert len(read_table(path)) == 30
+    write_table(stars[:2], path, overwrite=True)
+    assert len(read_table(path)) == 2 and [each.name for each in tmp_path.iterdir()] == [path.name]
+
+
+def test_a_table_is_not_written_to_other_kinds_of_files(stars: QTable, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match=r"a table can be written to \.ecsv, \.csv, \.fits, \.vot"):
+        write_table(stars, tmp_path / "stars.txt")
+    assert not list(tmp_path.iterdir())

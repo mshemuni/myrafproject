@@ -61,6 +61,7 @@ Settings
 there is nothing to press.
 
 - *Theme* changes the colours.
+- *Terminal* is how the commands of ``myraf`` print a table: see :doc:`/cli/common`. The window does not use it.
 - *Ask before the files themselves are changed* is worth keeping on: it holds for every tool, and for Hedit too.
 - *Workers* is how many files are worked on at the same time. *Memory* is how much of the free memory a result may use
   before it goes to temporary files, and *Folder* is where these are. :ref:`Combine <tool-combine>` reads as much of its files

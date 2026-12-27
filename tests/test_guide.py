@@ -9,14 +9,13 @@ import importlib.util
 import inspect
 import re
 import shlex
-from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 from astropy.io import fits
-from astropy.table import Table
+from astropy.table import QTable
 
 import myraflib
 from myraflib import Fits, FitsArray
@@ -57,7 +56,7 @@ def calls() -> list[ast.Call]:
 
 @pytest.mark.parametrize("call", calls(), ids=ast.unparse)
 def test_what_the_guide_names_exists(call: ast.Call) -> None:
-    if ast.unparse(call.func) in ("help", "Table.read"):
+    if ast.unparse(call.func) in ("help", "QTable.read", "compact"):
         return
     owner, _, name = ast.unparse(call.func).rpartition(".")
     for kind in {"Fits": [Fits], "FitsArray": [FitsArray], "images": [FitsArray]}.get(owner, [Fits, FitsArray]):
@@ -110,7 +109,8 @@ def test_the_recipes_of_the_guide(night: Path, capsys: pytest.CaptureFixture[str
     assert {path: path.read_bytes() for path in night.iterdir()} == before  # the raw images are as they were
 
     shown = capsys.readouterr().out.splitlines()
-    assert "x_centroid" in shown[0] and len([line for line in shown if re.match(r" *\d", line)]) == 5
+    assert shown[0].startswith("# rows: 5 of 9, the brightest;") and len(shown) == 9
+    assert [float(value) for value in shown[4].split(",")[1:3]] == pytest.approx((80, 82), abs=0.1)
     corrected = names["images"][0].data()
     assert abs(np.median(corrected[:20]) - np.median(corrected[65:85])) < 5  # as bright at the edge as in the middle
 
@@ -129,7 +129,7 @@ def test_the_recipes_of_the_guide(night: Path, capsys: pytest.CaptureFixture[str
         names["images"].bin(2, save_to="timed")
 
 
-def test_the_shell_recipe_of_the_guide(night: Path) -> None:
+def test_the_shell_recipe_of_the_guide(night: Path, capsys: pytest.CaptureFixture[str]) -> None:
     raw = night.with_name("raw")
     raw.mkdir()
     for number, name in enumerate("abcd"):
@@ -138,14 +138,12 @@ def test_the_shell_recipe_of_the_guide(night: Path) -> None:
     images["zero",].zero_combine("master/zero.fits")
     images["flat",].flat_combine("master/flat.fits")
     for line in SHELL.splitlines():
-        command, _, target = line.partition(" > ")
-        words = shlex.split(command)
-        assert words[0] == "myraf"
-        with open(target or "shown.txt", "w", encoding="utf-8") as file, redirect_stdout(file):
-            assert main(words[1:]) == 0, line
-    reading = re.search(r"`(Table\.read\(.+?\))`", GUIDE)
+        words = shlex.split(line)
+        assert words[0] == "myraf" and main(words[1:]) == 0, line
+        assert len(capsys.readouterr().out) < 1500  # what an LLM reads
+    reading = re.search(r"`(QTable\.read\(.+?\))`", GUIDE)
     assert reading is not None
-    assert len(eval(reading[1], {"Table": Table})) == 4 * len(STARS)  # as the guide says it is read
+    assert len(eval(reading[1], {"QTable": QTable})) == 4 * len(STARS)  # as the guide says it is read
 
 
 # ----- the arguments of MYRaf 3 -----------------------------------------------------------------------

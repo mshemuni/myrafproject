@@ -81,21 +81,33 @@ class Ui_Settings(object):
 
         self.fieldsLayout.setWidget(3, QFormLayout.ItemRole.FieldRole, self.level)
 
+        self.formatLabel = QLabel(Settings)
+        self.formatLabel.setObjectName(u"formatLabel")
+
+        self.fieldsLayout.setWidget(4, QFormLayout.ItemRole.LabelRole, self.formatLabel)
+
+        self.format = QComboBox(Settings)
+        self.format.setObjectName(u"format")
+        sizePolicy.setHeightForWidth(self.format.sizePolicy().hasHeightForWidth())
+        self.format.setSizePolicy(sizePolicy)
+
+        self.fieldsLayout.setWidget(4, QFormLayout.ItemRole.FieldRole, self.format)
+
         self.confirm = QCheckBox(Settings)
         self.confirm.setObjectName(u"confirm")
 
-        self.fieldsLayout.setWidget(4, QFormLayout.ItemRole.FieldRole, self.confirm)
+        self.fieldsLayout.setWidget(5, QFormLayout.ItemRole.FieldRole, self.confirm)
 
         self.batchHeading = QLabel(Settings)
         self.batchHeading.setObjectName(u"batchHeading")
         self.batchHeading.setFont(font)
 
-        self.fieldsLayout.setWidget(5, QFormLayout.ItemRole.SpanningRole, self.batchHeading)
+        self.fieldsLayout.setWidget(6, QFormLayout.ItemRole.SpanningRole, self.batchHeading)
 
         self.workersLabel = QLabel(Settings)
         self.workersLabel.setObjectName(u"workersLabel")
 
-        self.fieldsLayout.setWidget(6, QFormLayout.ItemRole.LabelRole, self.workersLabel)
+        self.fieldsLayout.setWidget(7, QFormLayout.ItemRole.LabelRole, self.workersLabel)
 
         self.workers = QSpinBox(Settings)
         self.workers.setObjectName(u"workers")
@@ -107,12 +119,12 @@ class Ui_Settings(object):
         self.workers.setSingleStep(1)
         self.workers.setValue(0)
 
-        self.fieldsLayout.setWidget(6, QFormLayout.ItemRole.FieldRole, self.workers)
+        self.fieldsLayout.setWidget(7, QFormLayout.ItemRole.FieldRole, self.workers)
 
         self.memoryLabel = QLabel(Settings)
         self.memoryLabel.setObjectName(u"memoryLabel")
 
-        self.fieldsLayout.setWidget(7, QFormLayout.ItemRole.LabelRole, self.memoryLabel)
+        self.fieldsLayout.setWidget(8, QFormLayout.ItemRole.LabelRole, self.memoryLabel)
 
         self.memoryLayout = QHBoxLayout()
         self.memoryLayout.setObjectName(u"memoryLayout")
@@ -137,29 +149,29 @@ class Ui_Settings(object):
         self.memoryLayout.addWidget(self.memoryNote)
 
 
-        self.fieldsLayout.setLayout(7, QFormLayout.ItemRole.FieldRole, self.memoryLayout)
+        self.fieldsLayout.setLayout(8, QFormLayout.ItemRole.FieldRole, self.memoryLayout)
 
         self.resamplingHeading = QLabel(Settings)
         self.resamplingHeading.setObjectName(u"resamplingHeading")
         self.resamplingHeading.setFont(font)
 
-        self.fieldsLayout.setWidget(8, QFormLayout.ItemRole.SpanningRole, self.resamplingHeading)
+        self.fieldsLayout.setWidget(9, QFormLayout.ItemRole.SpanningRole, self.resamplingHeading)
 
         self.resamplingRow = QVBoxLayout()
         self.resamplingRow.setObjectName(u"resamplingRow")
 
-        self.fieldsLayout.setLayout(9, QFormLayout.ItemRole.SpanningRole, self.resamplingRow)
+        self.fieldsLayout.setLayout(10, QFormLayout.ItemRole.SpanningRole, self.resamplingRow)
 
         self.tempHeading = QLabel(Settings)
         self.tempHeading.setObjectName(u"tempHeading")
         self.tempHeading.setFont(font)
 
-        self.fieldsLayout.setWidget(10, QFormLayout.ItemRole.SpanningRole, self.tempHeading)
+        self.fieldsLayout.setWidget(11, QFormLayout.ItemRole.SpanningRole, self.tempHeading)
 
         self.folderLabel = QLabel(Settings)
         self.folderLabel.setObjectName(u"folderLabel")
 
-        self.fieldsLayout.setWidget(11, QFormLayout.ItemRole.LabelRole, self.folderLabel)
+        self.fieldsLayout.setWidget(12, QFormLayout.ItemRole.LabelRole, self.folderLabel)
 
         self.folderLayout = QHBoxLayout()
         self.folderLayout.setObjectName(u"folderLayout")
@@ -174,17 +186,17 @@ class Ui_Settings(object):
         self.folderLayout.addWidget(self.browseButton)
 
 
-        self.fieldsLayout.setLayout(11, QFormLayout.ItemRole.FieldRole, self.folderLayout)
+        self.fieldsLayout.setLayout(12, QFormLayout.ItemRole.FieldRole, self.folderLayout)
 
         self.autoClean = QCheckBox(Settings)
         self.autoClean.setObjectName(u"autoClean")
 
-        self.fieldsLayout.setWidget(12, QFormLayout.ItemRole.FieldRole, self.autoClean)
+        self.fieldsLayout.setWidget(13, QFormLayout.ItemRole.FieldRole, self.autoClean)
 
         self.noticeLabel = QLabel(Settings)
         self.noticeLabel.setObjectName(u"noticeLabel")
 
-        self.fieldsLayout.setWidget(13, QFormLayout.ItemRole.LabelRole, self.noticeLabel)
+        self.fieldsLayout.setWidget(14, QFormLayout.ItemRole.LabelRole, self.noticeLabel)
 
         self.noticeLayout = QHBoxLayout()
         self.noticeLayout.setObjectName(u"noticeLayout")
@@ -223,18 +235,18 @@ class Ui_Settings(object):
         self.noticeLayout.addItem(self.noticeSpacer)
 
 
-        self.fieldsLayout.setLayout(13, QFormLayout.ItemRole.FieldRole, self.noticeLayout)
+        self.fieldsLayout.setLayout(14, QFormLayout.ItemRole.FieldRole, self.noticeLayout)
 
         self.onlineHeading = QLabel(Settings)
         self.onlineHeading.setObjectName(u"onlineHeading")
         self.onlineHeading.setFont(font)
 
-        self.fieldsLayout.setWidget(14, QFormLayout.ItemRole.SpanningRole, self.onlineHeading)
+        self.fieldsLayout.setWidget(15, QFormLayout.ItemRole.SpanningRole, self.onlineHeading)
 
         self.apiKeyLabel = QLabel(Settings)
         self.apiKeyLabel.setObjectName(u"apiKeyLabel")
 
-        self.fieldsLayout.setWidget(15, QFormLayout.ItemRole.LabelRole, self.apiKeyLabel)
+        self.fieldsLayout.setWidget(16, QFormLayout.ItemRole.LabelRole, self.apiKeyLabel)
 
         self.apiKeyLayout = QHBoxLayout()
         self.apiKeyLayout.setObjectName(u"apiKeyLayout")
@@ -256,19 +268,19 @@ class Ui_Settings(object):
         self.apiKeyLayout.addWidget(self.keyHelp)
 
 
-        self.fieldsLayout.setLayout(15, QFormLayout.ItemRole.FieldRole, self.apiKeyLayout)
+        self.fieldsLayout.setLayout(16, QFormLayout.ItemRole.FieldRole, self.apiKeyLayout)
 
         self.serverLabel = QLabel(Settings)
         self.serverLabel.setObjectName(u"serverLabel")
 
-        self.fieldsLayout.setWidget(16, QFormLayout.ItemRole.LabelRole, self.serverLabel)
+        self.fieldsLayout.setWidget(17, QFormLayout.ItemRole.LabelRole, self.serverLabel)
 
         self.server = QComboBox(Settings)
         self.server.setObjectName(u"server")
         sizePolicy.setHeightForWidth(self.server.sizePolicy().hasHeightForWidth())
         self.server.setSizePolicy(sizePolicy)
 
-        self.fieldsLayout.setWidget(16, QFormLayout.ItemRole.FieldRole, self.server)
+        self.fieldsLayout.setWidget(17, QFormLayout.ItemRole.FieldRole, self.server)
 
 
         self.settingsLayout.addLayout(self.fieldsLayout)
@@ -299,6 +311,7 @@ class Ui_Settings(object):
         self.themeLabel.setBuddy(self.theme)
         self.speedLabel.setBuddy(self.speed)
         self.levelLabel.setBuddy(self.level)
+        self.formatLabel.setBuddy(self.format)
         self.workersLabel.setBuddy(self.workers)
         self.memoryLabel.setBuddy(self.memory)
         self.folderLabel.setBuddy(self.folder)
@@ -326,6 +339,10 @@ class Ui_Settings(object):
         self.levelLabel.setText(QCoreApplication.translate("Settings", u"Log", None))
 #if QT_CONFIG(tooltip)
         self.level.setToolTip(QCoreApplication.translate("Settings", u"What MYRaf writes to its log (Tools \u2192 Log)", None))
+#endif // QT_CONFIG(tooltip)
+        self.formatLabel.setText(QCoreApplication.translate("Settings", u"Terminal", None))
+#if QT_CONFIG(tooltip)
+        self.format.setToolTip(QCoreApplication.translate("Settings", u"How the commands of myraf print a table in a terminal, unless --format or MYRAF_FORMAT says it", None))
 #endif // QT_CONFIG(tooltip)
         self.confirm.setText(QCoreApplication.translate("Settings", u"Ask before the files themselves are changed", None))
 #if QT_CONFIG(tooltip)

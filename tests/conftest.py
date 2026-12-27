@@ -33,6 +33,7 @@ def config_folder(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     """Keep every test away from the user's real settings: config uses a fresh empty folder."""
     folder = tmp_path_factory.mktemp("config") / "MYRaf"
     monkeypatch.setattr("myraflib.config._default_folder", lambda: folder)
+    monkeypatch.delenv("MYRAF_FORMAT", raising=False)
     return folder
 
 

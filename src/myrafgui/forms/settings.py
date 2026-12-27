@@ -41,6 +41,8 @@ logger = logging.getLogger(__name__)
 API_KEY, FOLDER = "edit.wcs.astrometry_apikey", "temp.folder"
 LEVELS = {"DEBUG": "Everything (DEBUG)", "INFO": "What it does (INFO)", "WARNING": "Warnings and errors (WARNING)",
           "ERROR": "Errors only (ERROR)", "CRITICAL": "Almost nothing (CRITICAL)"}
+TABLES = {"table": "Tables to read (table)", "csv": "Tables for a spreadsheet (csv)",
+          "json": "Tables for a program (json)", "compact": "Short tables, also for an LLM (compact)"}
 
 
 def _same(value: Any) -> Any:
@@ -83,7 +85,8 @@ class SettingsWindow(ToolWindow):
         self.ui.setupUi(self)
         ui, cpus = self.ui, os.cpu_count() or 1
         for box, choices in ((ui.theme, {name: settings.theme_title(name) for name in settings.themes()}),
-                             (ui.level, LEVELS), (ui.server, {name: name for name in simbad_servers()})):
+                             (ui.level, LEVELS), (ui.format, TABLES),
+                             (ui.server, {name: name for name in simbad_servers()})):
             for value, text in choices.items():
                 box.addItem(text, value)
         ui.workers.setMaximum(cpus)
@@ -105,7 +108,8 @@ class SettingsWindow(ToolWindow):
 
         self.fields = (
             Field("gui.theme", ui.theme), Field("display.interval", ui.speed), Field("log.level", ui.level, str.upper),
-            Field("gui.confirm_in_place", ui.confirm), Field("workers", ui.workers, lambda count: max(0, count)),
+            Field("format", ui.format), Field("gui.confirm_in_place", ui.confirm),
+            Field("workers", ui.workers, lambda count: max(0, count)),
             percent("memory.fraction", ui.memory),
             *(Field(key, widget) for key, widget in self.resampling.fields().items()),
             Field(FOLDER, ui.folder, stored=usable_folder), Field("temp.auto_clean", ui.autoClean),

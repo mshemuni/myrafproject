@@ -36,6 +36,8 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
 - The window remembers the options of every tool. Align, Shift and Rotate share theirs, so *As IRAF* is ticked once for all
   three, there or in Settings. An image window saves what it shows as a PNG, JPEG or PDF file.
 - New documentation, with example notebooks.
+- A compact format for tables, `--format compact`, with what one needs first in few characters. `MYRAF_FORMAT` or the
+  setting `format` choose a format for all commands, and `--save` writes the whole table to a file.
 - A short guide for LLMs that work with MYRaf comes with it: `myraf guide` prints it.
 
 ### Changed
