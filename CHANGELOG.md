@@ -43,6 +43,8 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
   image. The window's log has the warnings of all processes.
 - `myraf info`, `info()` and the window's *Statistics* say what an image is: its size, filter, exposure and date, where it
   is on the sky, how it was corrected, and, if you want, the level of the sky and the width of its stars.
+- Photometry warns when it was given no exposure and the header has one in `EXPTIME`. It still takes 1 second then, as IRAF
+  does. In the window the warnings of *Photometry* are shown when the table opens.
 - A short guide for LLMs that work with MYRaf comes with it: `myraf guide` prints it.
 
 ### Changed

@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 from PySide6 import QtCore
@@ -37,6 +38,30 @@ def for_each[T](desc: str, items: Sequence[T], work: Callable[[T], object], prog
     finally:
         progress.close()
     return False
+
+
+class _Listener(logging.Handler):
+    """Keeps the warnings that one thread logs."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.thread = threading.get_ident()
+        self.said: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.thread == self.thread:
+            self.said.append(record.getMessage())
+
+
+@contextmanager
+def warnings_of_the_library() -> Iterator[list[str]]:
+    """Collect what the library warns of in this thread, as nobody looks into the log while a job runs."""
+    listener, library = _Listener(), logging.getLogger("myraflib")
+    library.addHandler(listener)
+    try:
+        yield listener.said
+    finally:
+        library.removeHandler(listener)
 
 
 class Reporter(QtCore.QObject):

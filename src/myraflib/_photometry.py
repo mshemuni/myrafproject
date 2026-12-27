@@ -42,12 +42,14 @@ from scipy.ndimage import maximum_filter, uniform_filter
 from myraflib import _header, _log, _sky, _timing
 from myraflib._version import __version__
 from myraflib.choices import BACKENDS, CENTER_ALGORITHMS, SKY_ALGORITHMS
-from myraflib.errors import CoordinateError
+from myraflib.errors import CoordinateError, HeaderKeyError
 from myraflib.utils import Checker, Fixer
 
 logger = _log.logger(__name__)
 
 METHOD = BACKENDS[0]
+
+ITIME = 1.0  # seconds, IRAF's exposure when none is given
 
 # IRAF centerpars / fitskypars values used here.
 MAX_SHIFT = 1.0
@@ -364,7 +366,7 @@ def photometry(
     annulus: float = 10.0,
     dannulus: float = 10.0,
     zmag: float = 25.0,
-    itime: float | str = 1.0,
+    itime: float | str | None = None,
     epadu: float | str = 1.0,
     readnoise: float = 0.0,
     calgorithm: str = "none",
@@ -380,7 +382,8 @@ def photometry(
     """Return IRAF ``phot``-style photometry of the stars at ``(xs, ys)`` (0-based pixels).
 
     ``ids`` (default 1, 2, ...; ``None`` leaves an id empty) and ``flags`` come
-    from tracking. ``itime`` and ``epadu`` accept a number or a header keyword.
+    from tracking. ``itime`` and ``epadu`` accept a number or a header keyword;
+    without ``itime`` the exposure is IRAF's, 1 second.
     ``readnoise`` is recorded in ``table.meta`` only; it does not change the
     errors (as in IRAF ``phot`` for stars).
     """
@@ -395,9 +398,12 @@ def photometry(
         Checker.positive(number, name)
     for name, number in (("zmag", zmag), ("readnoise", readnoise)):
         Checker.finite(number, name)
+    header = fits.Header(ccd.meta) if ccd.meta else fits.Header()
+    if itime is None:
+        itime = ITIME
+        _say_exposure(header)
     settings = Settings(radii, annulus, dannulus, zmag, itime, epadu, readnoise, calgorithm, cbox, salgorithm,
                         list(headers or []), fwhm_gauss)
-    header = fits.Header(ccd.meta) if ccd.meta else fits.Header()
     exposure = header_number(header, itime, "itime")
     gain = header_number(header, epadu, "epadu")
     for name, given, number in (("itime", itime, exposure), ("epadu", epadu, gain)):
@@ -437,6 +443,17 @@ def photometry(
             })
             rows.append(row)
     return _table(rows, ccd, header, moment, settings)
+
+
+def _say_exposure(header: fits.Header) -> None:
+    """Warn when ``header`` has another exposure than the one that is used when none is given."""
+    try:
+        exposure = _header.number(header, "EXPTIME")
+    except HeaderKeyError:
+        return
+    if exposure > 0 and np.isfinite(exposure) and exposure != ITIME:
+        logger.warning("no itime was given: magnitudes and times are for an exposure of 1 second, but EXPTIME is %g "
+                       "(itime=EXPTIME uses it)", exposure)
 
 
 def _measure(total: ApertureSum, sky: Sky, radius: float, zmag: float, exposure: float, gain: float) -> dict[str, Any]:

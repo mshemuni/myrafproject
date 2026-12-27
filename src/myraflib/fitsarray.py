@@ -840,7 +840,7 @@ class FitsArray(Batch, Operators):
     @_log.one_batch
     def photometry(
         self, xs: Any = None, ys: npt.ArrayLike | None = None, apertures: float | Sequence[float] = 3.0,
-        annulus: float = 10.0, dannulus: float = 10.0, zmag: float = 25.0, itime: float | str = 1.0,
+        annulus: float = 10.0, dannulus: float = 10.0, zmag: float = 25.0, itime: float | str | None = None,
         epadu: float | str = 1.0, readnoise: float = 0.0, calgorithm: str | None = None, cbox: float = 5.0,
         salgorithm: str = "mode", headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
         track: bool = False, reference: int | Fits = 0,

@@ -144,14 +144,14 @@ src/myrafgui/        the desktop app (replaces myraflib/myraf_gui.py); see "GUI"
   - `dtype=...` overrides the choice, e.g. `float64` for full precision. With an integer type (v0.0.134) decimals are cut off, as IRAF does. A value that does not fit becomes the nearest limit of the type, and the log says how many did; IRAF has no check here and stores 70000 as 4464. NaN is refused, and nothing is written.
   - This fixes a v3 bug: `smallest_data_type` chose by value range only, so fractional pixels were silently saved as integers.
   - Nothing is dropped: a mask is written as a `MASK` extension (8-bit) and an uncertainty as an `UNCERT` extension with its type (standard deviation, variance or inverse variance), float32 unless `dtype=` names another floating-point type: an integer type is only for the pixels, as the sigma image of IRAF `imcombine` is never an integer one (v0.0.134). They are written only when present, and `from_path` reads them back. In a file with several images each takes those with its own `EXTVER`; when the numbers do not tell the images apart, none is taken and the log says so.
-- Photometry: one `photometry(xs, ys, apertures=3.0, annulus=10.0, dannulus=10.0, zmag=25.0, itime=1.0, epadu=1.0, readnoise=0.0, calgorithm="none", cbox=5.0, salgorithm="mode", headers=None)`, following IRAF's `phot`:
+- Photometry: one `photometry(xs, ys, apertures=3.0, annulus=10.0, dannulus=10.0, zmag=25.0, itime=None, epadu=1.0, readnoise=0.0, calgorithm="none", cbox=5.0, salgorithm="mode", headers=None)`, following IRAF's `phot`:
   - Centering: `calgorithm` ("none" or "centroid") within `cbox`. As in IRAF, a star may be up to `maxshift` (1 pixel) off in x and in y, compared one by one; beyond it `cier` is 107 (v0.0.138), and the star is measured at the given position.
   - Sky: an annulus from `annulus` to `annulus + dannulus`, fitted with `salgorithm` ("mode", "median", "mean", "centroid") and sigma clipping.
   - Flux: sum inside each aperture minus aperture area × sky. As in IRAF, an aperture that reaches over the edge of the image (`pier` 302) is not measured: flux, error, SNR and magnitude are NaN (v0.0.138). Masked and NaN pixels (`pier` 305) are left out of the sum and the area, and the aperture has no magnitude, as in IRAF (v0.0.140).
   - Magnitude: `mag = zmag − 2.5·log10(flux) + 2.5·log10(itime)`.
   - Error: `error = sqrt(flux/epadu + area·σ² + area²·σ²/nsky)`, and `merr = 1.0857·error/flux`.
   - `readnoise` is not in the error: as in IRAF `phot` for stars (`emission=yes`, `apcopmags`), it is recorded in `table.meta` only and does not change `flux_error` or `mag_err`. IRAF uses it only for absorption features (`emission=no`, `apconmags`: `area·(readnoise/epadu)²`), which MYRaf does not measure. The docstrings, the CLI `--readnoise` help and the GUI field say so.
-  - `itime` and `epadu` accept a number or a header keyword.
+  - `itime` and `epadu` accept a number or a header keyword. Without `itime` the exposure is 1 second, with a warning when `EXPTIME` has another one (question 104).
   - Defaults are IRAF's own (`datapars`, `centerpars`, `fitskypars`, `photpars`), including sky rejection by 3σ clipping with up to 10 iterations. Phase 0 checks every default against IRAF's parameter files.
 - Photometry result: an astropy `QTable`, one row per (file, star, aperture), with units on each column. Columns: `order, file, datetime, method, id, x, y, x_centroid, y_centroid, ra, dec, aperture, flux, flux_error, sky, sky_std, nsky, area, cier, sier, pier, flag, snr, fwhm_gauss, fwhm_moment, fwhm_radial, mag, mag_err, *keys`.
   - `order`: the image's position in the batch, from 1. `file` identifies the image; `datetime` (JD) orders frames in time.
@@ -431,7 +431,7 @@ src/myrafgui/
   - Measurement: apertures (one or more), sky ring (`annulus`, `dannulus`) and level (`salgorithm`), centring (`calgorithm`; "auto" is the library's choice, centroid when tracking, else none) and `cbox`, `zmag`, `itime` and `epadu` (a number or a header keyword), `readnoise` (its tooltip says it is recorded only and does not change the errors), `fwhm_gauss`.
   - Header columns: the same keyword lists as Hselect.
   - After tracking, the stars are marked where they were measured on each image, and a message says how many images were matched, placed by the WCS, not matched or skipped.
-  - Options are kept under v3's keys (`operations.photometry`, `ZMag`), new ones beside them; new files start with IRAF's defaults. v3's exposure "None" counts as 1, and its empty list of apertures as 3.
+  - Options are kept under v3's keys (`operations.photometry`, `ZMag`), new ones beside them; new files start with IRAF's defaults. v3's exposure "None" counts as none given, and its empty list of apertures as 3.
   - The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
 - **Theme setting:** MYRaf's own flat look, dark (the default, `flat-dark`) or light, "System" (Qt's own), v3's custom colours (`SCHEMA`) as "MYRaf 3", or a qt-themes theme.
   - A new theme applies at once, also to the windows that are open. A window that draws in the theme's colours itself has a `retheme` method for it (viewers, plots, result tables).
@@ -809,12 +809,19 @@ Decide these before writing code. Each one names the place in this plan it affec
     - Up to 50 stars are measured, the brightest of the clean sources that `align` uses. A source whose brightest pixel is more than 5 times as bright as the four around it is a hot pixel or a cosmic ray, and one that is less than 10 times the noise above the sky is too faint; both are left out.
     - In the format `compact` one image has at most 500 characters, also with `--stars`.
     - In the window it is a choice of *Statistics*.
+104. ~~**An exposure that photometry leaves out**~~ Decided in v0.0.165 ([#203](https://github.com/mshemuni/myrafproject/issues/203)): without `itime` the exposure stays 1 second, as in IRAF, and the numbers are the same as before. But when the header has another one in `EXPTIME`, a warning says so and names the option. IRAF's help promises such a warning when no exposure is given (`datapars`); its program gives one only when the keyword it was given is not there.
+    - The default of `itime` is `None`, which counts as 1. So `itime=1` that is given on purpose is taken without a word. `table.meta["itime"]` is 1 in both cases.
+    - Only `EXPTIME` is looked at, the keyword that MYRaf takes for seconds everywhere. `EXPOSURE` can have another unit: in the sample it is in minutes, and the advice would give wrong magnitudes.
+    - `epadu` gets no warning. No magnitude depends on it, only the errors, and `GAIN` is only a setting in the files of many cameras (question 103).
+    - For a batch there is one warning, with the number of images (question 101).
+    - In the window the field *Exposure time* is empty at first and shows the 1 in grey. The window's log is a file that nobody has open, so the Photometry form shows the library's warnings as messages when the table opens.
 
 ## Version
-The document is at **v0.0.164**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.165**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.165 | 2026-12-27 | Photometry says when the header has an exposure that it was not given; `itime` is `None` by default, which counts as 1 second (question 104, issue #203). |
 | v0.0.164 | 2026-12-27 | `info` says what an image is: from the header, and on request the sky and the width of the stars, as IRAF's `psfmeasure` measures it (question 103, issue #202). |
 | v0.0.163 | 2026-12-27 | Tests measure that MYRaf costs an LLM less than astropy, and limit what the commands print (question 102, issue #208). |
 | v0.0.162 | 2026-12-27 | The same warning is said once for a batch, with the number of images and the first of them; the warnings of workers reach the main process, and so the window's log (question 101, issue #210). |

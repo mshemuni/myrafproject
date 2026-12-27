@@ -139,10 +139,25 @@ def test_wrong_values_are_refused(window: MainWindow, qtbot: Any) -> None:
         field.setText(text)
         assert _run(form, qtbot) is None and message in _messages(window)
         field.setText(before)
-    form.form.itime.setEditText(" ")
-    assert _run(form, qtbot) is None and "give the exposure time" in _messages(window)
+    form.form.epadu.setEditText(" ")
+    assert _run(form, qtbot) is None and "give the gain" in _messages(window)
+    form.form.epadu.setEditText("1")
     form.form.itime.setEditText("NOTHERE")
     assert _run(form, qtbot) is None and "NOTHERE" in _messages(window)  # the library's own refusal
+
+
+def test_an_exposure_that_is_not_used_is_said(window: MainWindow, qtbot: Any) -> None:
+    form = _open(window)
+    form.positions.picker.add(STARS[:1])
+    assert cast(QtWidgets.QLineEdit, form.form.itime.lineEdit()).placeholderText() == "1"
+    table = _run(form, qtbot)
+    assert table is not None and table.model.table.meta["itime"] == 1
+    assert "Photometry: no itime was given" in _messages(window) and "EXPTIME is " in _messages(window)
+    for toast in window.ui.mdi.findChildren(Toaster):
+        toast.close()
+    form.form.itime.setEditText("EXPTIME")
+    _run(form, qtbot)
+    assert not [toast for toast in window.ui.mdi.findChildren(Toaster) if toast.isVisible()]
 
 
 def test_apertures_typed() -> None:
@@ -191,7 +206,7 @@ def test_options_are_kept(window: MainWindow, qtbot: Any) -> None:
     assert read_apertures(again.form.apertures.text()) == [3, 6.5] and again.form.itime.currentText() == "EXPTIME"
     assert again.headers.chosen() == ["FILTER", "AIRMASS"] and not again.positions.points()
     again.ui.defaultsButton.click()
-    assert again.form.apertures.text() == "3.0" and again.form.itime.currentText() == "1"
+    assert again.form.apertures.text() == "3.0" and again.form.itime.currentText() == ""
     assert again.form.salgorithm.currentText() == "mode" and again.headers.chosen() == []
 
 
@@ -200,7 +215,7 @@ def test_v3_settings_are_read(window: MainWindow) -> None:
     config.set("operations.photometry.apertures", [])
     config.set("ZMag", 21)
     form = _open(window)
-    assert form.form.itime.currentText() == "1" and form.form.apertures.text() == "3.0"
+    assert form.form.itime.currentText() == "" and form.form.apertures.text() == "3.0"
     assert float(form.form.zmag.text()) == 21
 
 
@@ -208,7 +223,7 @@ def test_default_options_are_the_library_s() -> None:
     library = {name: each.default for name, each in inspect.signature(FitsArray.photometry).parameters.items()}
     options = DEFAULT_SETTINGS["operations"]["photometry"]
     assert DEFAULT_SETTINGS["ZMag"] == library["zmag"] and options["apertures"] == [library["apertures"]]
-    assert float(options["exposure"]) == library["itime"] and float(options["epadu"]) == library["epadu"]
+    assert options["exposure"] == "" and library["itime"] is None and float(options["epadu"]) == library["epadu"]
     assert options["calgorithm"] == AUTO and library["calgorithm"] is None
     for name in ("annulus", "dannulus", "salgorithm", "cbox", "readnoise", "fwhm_gauss", "track"):
         assert options[name] == library[name], name

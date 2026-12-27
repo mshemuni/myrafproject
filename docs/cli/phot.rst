@@ -15,7 +15,8 @@ Examples
 --------
 
 Find the stars of an image, and measure them in two apertures. ``--itime`` is the header keyword of the exposure in seconds:
-only with it are the magnitudes and the times in the table right.
+only with it are the magnitudes and the times in the table right. Without it the exposure is 1 second, as in IRAF, and a
+warning says so when the header has another one in ``EXPTIME``.
 
 .. code-block:: console
 

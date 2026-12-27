@@ -24,8 +24,9 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--annulus", type=float, default=10.0, help="sky annulus inner radius (default: 10)")
     parser.add_argument("--dannulus", type=float, default=10.0, help="sky annulus width (default: 10)")
     parser.add_argument("--zmag", type=float, default=25.0, help="magnitude zero point (default: 25)")
-    attach(parser.add_argument("--itime", default="1",
-                               help="exposure time, a number or a header keyword such as EXPTIME (default: 1)"),
+    attach(parser.add_argument("--itime",
+                               help="exposure time, seconds or a header keyword such as EXPTIME (default: 1, with a "
+                                    "warning when EXPTIME has another one)"),
            header_keys)
     attach(parser.add_argument("--epadu", default="1",
                                help="gain, electrons per ADU: a number or a header keyword (default: 1)"),
@@ -62,10 +63,11 @@ def run_phot(args: argparse.Namespace) -> int:
     reference: Any = Fixer.text_value(args.reference)
     if not isinstance(reference, int) or isinstance(reference, bool):
         reference = _common.open_image(args.reference)
+    itime = None if args.itime is None else Fixer.text_value(args.itime)
     images = _common.load(args)
     table = images.photometry(
         sources, apertures=args.apertures or [3.0], annulus=args.annulus, dannulus=args.dannulus, zmag=args.zmag,
-        itime=Fixer.text_value(args.itime), epadu=Fixer.text_value(args.epadu), readnoise=args.readnoise,
-        calgorithm=args.calgorithm, cbox=args.cbox, salgorithm=args.salgorithm, headers=args.headers,
-        fwhm_gauss=args.fwhm_gauss, track=args.track, reference=reference)
+        itime=itime, epadu=Fixer.text_value(args.epadu), readnoise=args.readnoise, calgorithm=args.calgorithm,
+        cbox=args.cbox, salgorithm=args.salgorithm, headers=args.headers, fwhm_gauss=args.fwhm_gauss, track=args.track,
+        reference=reference)
     return _common.print_table(args, table)

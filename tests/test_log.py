@@ -167,7 +167,7 @@ def test_an_operation_of_several_steps_is_one_batch(files: list[Path], tmp_path:
                                                     caplog: pytest.LogCaptureFixture) -> None:
     images = FitsArray.from_paths(files, workers=workers)
     line = f"{BAD_UNIT} (5 of 5 images, the first is a.fits)"
-    images.photometry(track=True, reference=2)
+    images.photometry(track=True, reference=2, itime="EXPTIME")
     assert said(caplog) == [line]
     images.combine(save_to=tmp_path / "mean.fits", scale="mode")
     assert said(caplog) == [line]
