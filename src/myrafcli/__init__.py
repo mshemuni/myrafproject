@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import re
 import sys
 import traceback
 from collections.abc import Sequence
@@ -72,7 +73,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         pass
     else:
         argcomplete.autocomplete(parser)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_joined(sys.argv[1:] if argv is None else argv))
     if not hasattr(args, "func"):
         parser.print_help()
         return 0
@@ -97,6 +98,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             traceback.print_exc()
         print(f"myraf: error: {_message(exc)}", file=sys.stderr)
         return 1
+
+
+def _joined(argv: Sequence[str]) -> list[str]:
+    """Return ``argv`` with ``--sort -flux`` as ``--sort=-flux``: argparse takes ``-flux`` for ``--format lux``."""
+    words = list(argv)
+    end = words.index("--") if "--" in words else len(words)
+    for at in reversed(range(1, end)):
+        if words[at - 1] == "--sort" and re.fullmatch(r"-([xy]|\w[\w-]+)", words[at]):
+            words[at - 1:at + 1] = [f"--sort={words[at]}"]
+    return words
 
 
 def _message(exc: Exception) -> str:

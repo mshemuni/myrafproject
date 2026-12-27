@@ -329,6 +329,7 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
   - `--overwrite`
   - `--format table|csv|json|compact`, defaulting to `table`, or to what `MYRAF_FORMAT` or the setting `format` says (v0.0.160)
   - `--save FILE`: write the whole table to a file as well (v0.0.160)
+  - `--columns NAME ...`, `--sort NAME`, `--limit N`: what is printed of a table (v0.0.161)
   - `--quiet` to hide the progress bar
 - Boolean options use `argparse.BooleanOptionalAction`, so `--sepmed/--no-sepmed` both work. This fixes the options that couldn't be turned off.
 - New commands cover the photometry workflow and close the parity gaps: `ccdproc`, `combine`, `background`, `extract`, `daofind`, `phot`, `solve`, `hcalc`, `group`, `from-image`, `from-video`, `config`, `observatory` and `completion`. All of them are in v4.0.
@@ -774,13 +775,19 @@ Decide these before writing code. Each one names the place in this plan it affec
     - The Settings window has the setting, too, as it has every setting that belongs to no form. Nothing in the window itself uses it.
     - `--save FILE` writes the whole table with all digits (`.ecsv`, `.csv`, `.fits` or `.vot`), in every format. As everywhere, a file that is there is replaced only with `--overwrite`. The window writes its tables with the same function.
     - A compact table with rows left out is a bad list of positions: `--positions` says so when it reads one.
-    - The options to choose columns, order and number of rows are issue #201; `compact()` in the library has them already.
+    - The options to choose columns, order and number of rows are question 100.
+100. ~~**Choosing what is printed of a table**~~ Decided in v0.0.161 ([#201](https://github.com/mshemuni/myrafproject/issues/201)): `--columns NAME ...` prints only these columns, in this order; `--sort NAME` sorts, and `--sort -NAME` has the largest first, as `ps` has it; `--limit N` prints N rows at most, after sorting. Missing values come last.
+    - They work in all four formats, and in the library as `columns`, `sort` and `limit` of `table_text` and `compact`. Without them nothing changes: `table`, `csv` and `json` are whole, `compact` has its own columns and 20 rows.
+    - All commands that have `--save` have them. The file of `--save` is always the whole table: the options are about what is printed.
+    - Where rows are left out, the output says how many there are: `# rows: 10 of 1725, ...` in the first line, and `total_rows` in JSON.
+    - A name that is no column is refused before the work, with the names there are. So `myraflib.choices.TABLE_COLUMNS` has the columns of every result table; Tab completion takes them from there, and a test compares them with the results.
 
 ## Version
-The document is at **v0.0.160**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.161**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.161 | 2026-12-27 | `--columns`, `--sort` and `--limit` choose what is printed of a table, in every format; the columns of all result tables are in `choices.TABLE_COLUMNS` (question 100, issue #201). |
 | v0.0.160 | 2026-12-27 | A fourth format for tables, `compact`, made in the library like the others; `MYRAF_FORMAT` and the setting `format` choose one for all commands, and `--save` writes the whole table to a file (question 99, issue #209). |
 | v0.0.159 | 2026-12-27 | A guide for LLMs in the package, read with `myraf guide` or `myraflib.guide()`, with a limit of 3500 characters (question 98, issue #206); `llms.txt` from the docs build, errors that name what took the place of `output` and `override`, and `AGENTS.md`. |
 | v0.0.158 | 2026-12-27 | Until the release, the docs of v4 are a version of their own on Read the Docs, `v4-redesign`, beside those of MYRaf 3 (issue #193). The branch is in `myrafproject/myrafproject` too, which Read the Docs builds. |

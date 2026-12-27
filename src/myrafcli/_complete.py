@@ -8,7 +8,10 @@ so they may import the rest of ``myraflib``.
 from __future__ import annotations
 
 import glob
+from collections.abc import Callable
 from typing import Any
+
+from myraflib.choices import IRAF_TIMING_KEYS, TABLE_COLUMNS, TIMING_KEYS
 
 SHELLS = ("bash", "zsh", "fish")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
@@ -55,6 +58,18 @@ def header_keys(parsed_args: Any = None, **_: Any) -> list[str]:
             except Exception:  # not a FITS file: try the next one
                 continue
     return []
+
+
+def column_names(table: str) -> Callable[..., list[str]]:
+    """Return a completer for the columns of ``table``, a name in ``choices.TABLE_COLUMNS``."""
+    def names(parsed_args: Any = None, **_: Any) -> list[str]:
+        found = list(TABLE_COLUMNS[table])
+        if getattr(parsed_args, "iraf_keys", False):
+            renamed = {TIMING_KEYS[value]: key for value, key in IRAF_TIMING_KEYS.items()}
+            found = [renamed.get(name, name) for name in found]
+        return found + [f"{key}_hea" for key in getattr(parsed_args, "headers", None) or ()]
+
+    return names
 
 
 def sessions(**_: Any) -> list[str]:

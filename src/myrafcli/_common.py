@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from myrafcli._complete import attach, column_names
 from myraflib.choices import TABLE_FILES, TABLE_FORMATS
 
 if TYPE_CHECKING:
@@ -79,12 +80,24 @@ def add_output(parser: argparse.ArgumentParser, required: bool = False) -> None:
                         help="replace files that already exist there" + ("" if required else " (needs --output-dir)"))
 
 
-def add_format(parser: argparse.ArgumentParser, save: bool = True) -> None:
-    """Add ``--format`` for commands that print a table, and ``--save`` for those that measure or look something up."""
+def add_format(parser: argparse.ArgumentParser, table: str = "") -> None:
+    """Add ``--format`` for commands that print a table.
+
+    ``table`` is for those that measure or look something up: the name of theirs in ``choices.TABLE_COLUMNS``. They
+    get the options that choose what is printed, and ``--save``.
+    """
     parser.add_argument("--format", "-f", choices=TABLE_FORMATS,
                         help="how to print the result; compact is short, for LLMs and a quick look (default: table, "
                              f"or what {FORMAT_VARIABLE} or the setting 'format' says)")
-    if save:
+    if table:
+        names = column_names(table)
+        attach(parser.add_argument("--columns", nargs="+", action="extend", metavar="NAME",
+                                   help="print only these columns, in this order"), names)
+        attach(parser.add_argument("--sort", metavar="NAME",
+                                   help="sort the rows by this column; -NAME: the largest first"), names)
+        parser.add_argument("--limit", type=int, metavar="N",
+                            help="print at most this many rows, after sorting (default: all; compact: 20)")
+        parser.set_defaults(columns_of=names)
         parser.add_argument("--save", metavar="FILE",
                             help="also write the whole table, with all digits, to this file: "
                                  + ", ".join(TABLE_FILES))
@@ -194,14 +207,14 @@ def positions(args: argparse.Namespace, required: bool = True) -> Any:
         raise UsageError(f"{args.positions}: it has sky positions, and pixels are needed (x/y columns)")
     rows = _rows_shown(args.positions)
     if rows:
-        note(args, f"{args.positions}: only {rows} rows are in this compact table; --save writes all")
+        note(args, f"{args.positions}: it has only {rows} rows; --save writes all")
     if len(found) < len(table):
         note(args, f"{args.positions}: left out {len(table) - len(found)} row(s) without a position")
     return found + offset if isinstance(found, np.ndarray) else found
 
 
 def _rows_shown(path: str) -> str:
-    """Return ``"20 of 162"`` if the table in ``path`` was printed with ``--format compact`` and is not whole."""
+    """Return ``"20 of 162"`` if the table in ``path`` was printed with rows left out, as with ``--limit``."""
     with Path(path).expanduser().open("rb") as file:
         found = re.match(rb"# rows: (\d+ of \d+)", file.readline(100))
     return found[1].decode() if found else ""
@@ -254,10 +267,24 @@ def table_format(args: argparse.Namespace) -> str:
     return str(config.get("format"))
 
 
+def refuse_table_options(args: argparse.Namespace, why: str) -> None:
+    """Raise :class:`UsageError` for an option about a table that this command does not print now."""
+    given = next((name for name in ("columns", "sort", "limit", "save") if getattr(args, name) is not None), None)
+    if given:
+        raise UsageError(f"{why}: it takes no --{given}")
+
+
 def _check_table(args: argparse.Namespace) -> None:
-    """Find what is wrong with ``--format`` and ``--save`` before the work is done."""
+    """Find what is wrong with the options for a table before the work is done."""
     if hasattr(args, "format"):
         args.format = table_format(args)
+    if hasattr(args, "columns_of"):
+        names = args.columns_of(parsed_args=args)
+        for option, name in (*(("columns", name) for name in args.columns or ()), ("sort", args.sort)):
+            if name is not None and name.removeprefix("-" if option == "sort" else "") not in names:
+                raise UsageError(f"--{option} {name}: there is no such column; choose from {', '.join(names)}")
+        if args.limit is not None and args.limit < 1:
+            raise UsageError(f"--limit {args.limit}: at least 1 row is printed")
     if getattr(args, "save", None):
         from myraflib.tables import table_file
 
@@ -269,7 +296,7 @@ def print_table(args: argparse.Namespace, table: Any, whole: bool = False) -> in
 
     ``whole``: also ``compact`` prints every row, as of a list that is never long.
     """
-    from myraflib.tables import COMPACT_ROWS, table_text, write_table
+    from myraflib.tables import table_text, write_table
 
     origin = 1 if getattr(args, "one_based", False) else 0
     rest = "--save FILE writes all" if hasattr(args, "save") else ""
@@ -277,7 +304,9 @@ def print_table(args: argparse.Namespace, table: Any, whole: bool = False) -> in
         write_table(table, args.save, args.overwrite, origin)
         note(args, f"wrote {len(table)} row(s) to {args.save}")
         rest = f"all in {args.save}"
-    print(table_text(table, table_format(args), origin, None if whole else COMPACT_ROWS, rest))
+    limit = getattr(args, "limit", None) or (max(len(table), 1) if whole else None)
+    print(table_text(table, table_format(args), getattr(args, "columns", None), getattr(args, "sort", None), limit,
+                     origin, rest))
     return 0
 
 

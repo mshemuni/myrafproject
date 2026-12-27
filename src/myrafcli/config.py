@@ -15,7 +15,7 @@ def register(subparsers: Any) -> None:
                                  "Show or change MYRaf's settings (shared with the GUI).")
     actions = parser.add_subparsers(title="actions", metavar="ACTION", dest="action", required=True)
     show = actions.add_parser("show", help="print every setting, but of your API key only that it is set")
-    _common.add_format(show, save=False)
+    _common.add_format(show)
     attach(actions.add_parser("get", help="print one setting").add_argument("key", help="a setting key"),
            settings_keys)
     change = actions.add_parser("set", help="change one setting")
@@ -32,7 +32,7 @@ def register(subparsers: Any) -> None:
     listing.add_argument("--own", action="store_true", help="only your own observatories")
     show = actions.add_parser("show", help="print an observatory's place")
     attach(show.add_argument("name", help="the observatory"), observatories)
-    _common.add_format(show, save=False)
+    _common.add_format(show)
     add = actions.add_parser("add", help="add or update one of your observatories")
     add.add_argument("name", help="its name")
     add.add_argument("--lat", type=float, required=True, help="latitude in degrees")

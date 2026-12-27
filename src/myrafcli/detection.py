@@ -20,7 +20,7 @@ def register(subparsers: Any) -> None:
                         help="save each background map in this folder, under the image's file name")
     parser.add_argument("--rms", action="store_true", help="with --output-dir, save the RMS maps instead")
     parser.add_argument("--overwrite", action="store_true", help="replace files that already exist")
-    _common.add_format(parser)
+    _common.add_format(parser, "background_level")
 
     parser = _common.add_command(subparsers, "extract", run_extract,
                                  "Find sources, SExtractor style (photutils SourceCatalog).", covers=("extract",))
@@ -34,7 +34,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--contrast", type=float, default=0.005, help="deblending contrast (default: 0.005)")
     _add_mesh(parser)
     _common.add_origin(parser)
-    _common.add_format(parser)
+    _common.add_format(parser, "extract")
 
     parser = _common.add_command(subparsers, "daofind", run_daofind,
                                  "Find stars with DAOFIND (photutils DAOStarFinder), IRAF's defaults.",
@@ -54,7 +54,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--exclude-border", action=argparse.BooleanOptionalAction, default=False,
                         help="leave out stars near the edge (default: no)")
     _common.add_origin(parser)
-    _common.add_format(parser)
+    _common.add_format(parser, "daofind")
 
 
 def _add_mesh(parser: argparse.ArgumentParser) -> None:
@@ -63,8 +63,8 @@ def _add_mesh(parser: argparse.ArgumentParser) -> None:
 
 
 def run_background(args: argparse.Namespace) -> int:
-    if args.output_dir and args.save:
-        raise _common.UsageError("--output-dir writes maps and prints no table: it takes no --save")
+    if args.output_dir:
+        _common.refuse_table_options(args, "--output-dir writes maps and prints no table")
     images = _common.load(args)
     if args.output_dir:
         saved = images.background_map(args.output_dir, args.box_size, args.filter_size, rms=args.rms,

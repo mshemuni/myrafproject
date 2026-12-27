@@ -116,3 +116,27 @@ MOVIE_KINDS = ("mp4", "gif")
 TABLE_FORMATS = ("table", "csv", "json", "compact")
 #: The kinds of files that :func:`myraflib.tables.write_table` writes, by their ending, as astropy calls them.
 TABLE_FILES = {".ecsv": "ascii.ecsv", ".csv": "ascii.csv", ".fits": "fits", ".vot": "votable"}
+#: The columns of the result tables of ``FitsArray``, by the method that makes them: ``TABLE_COLUMNS["extract"]``. The
+#: names are those of :func:`myraflib.tables.plain_table`, which are printed. ``photometry`` adds ``KEY_hea`` for each
+#: keyword of ``headers``; ``timing`` stands for :func:`myraflib.tables.timing_table`.
+TABLE_COLUMNS = {
+    "background_level": ("image", "background", "rms"),
+    "daofind": ("image", "id", "x_centroid", "y_centroid", "sharpness", "roundness1", "roundness2", "n_pixels", "peak",
+                "flux", "mag", "daofind_mag"),
+    "extract": ("image", "label", "x_centroid", "y_centroid", "sky_centroid_ra", "sky_centroid_dec", "bbox_xmin",
+                "bbox_xmax", "bbox_ymin", "bbox_ymax", "area", "semimajor_axis", "semiminor_axis", "orientation",
+                "eccentricity", "min_value", "max_value", "segment_flux", "segment_flux_err", "kron_flux",
+                "kron_flux_err", "flags"),
+    "header": ("image", "key", "value", "comment"),
+    "history": ("image", "history"),
+    "hselect": ("image", "key", "value", "comment"),
+    "imstat": ("image", "npix", "mean", "stddev", "min", "max"),
+    "map_to_sky": ("image", "name", "x", "y", "ra", "dec"),
+    "photometry": ("order", "file", "datetime", "method", "id", "x", "y", "x_centroid", "y_centroid", "ra", "dec",
+                   "aperture", "flux", "flux_error", "sky", "sky_std", "nsky", "area", "cier", "sier", "pier", "flag",
+                   "snr", "fwhm_gauss", "fwhm_moment", "fwhm_radial", "mag", "mag_err"),
+    "pixels_to_skys": ("image", "x", "y", "ra", "dec"),
+    "skys_to_pixels": ("image", "x", "y", "ra", "dec"),
+    "timing": ("image", "MY-JD", "MY-HJD", "MY-BJD", "MY-ARMSS", "altitude"),
+    "value": ("image", "x", "y", "value"),
+}

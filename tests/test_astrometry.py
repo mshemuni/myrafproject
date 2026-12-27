@@ -20,10 +20,12 @@ from pyvo.dal.exceptions import DALFormatError, DALQueryError, DALServiceError
 
 from myraflib import _astrometry as A
 from myraflib import _worker, temp
+from myraflib.choices import TABLE_COLUMNS
 from myraflib.config import SIMBAD_SERVER, config
 from myraflib.errors import ApiKeyError, CoordinateError, NotSolvedError, ShapeMismatchError, SimbadError, SolveError
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray
+from myraflib.tables import plain_table
 
 
 def copy(image: Fits) -> Fits:
@@ -302,6 +304,7 @@ def test_map_to_sky_keeps_objects_inside(sample: Fits) -> None:
     sql = query.call_args.args[0]
     assert "SELECT main_id, ra, dec FROM basic" in sql and "POLYGON('ICRS'" in sql
     assert table.colnames == ["image", "name", "x", "y", "sky"]
+    assert tuple(plain_table(table).colnames) == TABLE_COLUMNS["map_to_sky"]
     assert table["name"].tolist() == ["Star A", "Star B"]
     assert np.allclose(table["x"].value, [100, 700], atol=1e-6)
 

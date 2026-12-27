@@ -35,7 +35,7 @@ Both: `hselect(keys)`, `hedit(keys, values)`, `imstat()`, `crop(x, y, width, hei
 `track` follows the stars, so the images need not be aligned. `stars` come from the first image; `id` 1, 2, ... is their order. The time is in `MY-BJD_hea`. Subtract the `mag` of a comparison star.
 
 ## In the shell
-`-o folder` is `save_to`. `-f compact` prints a short table, and `--save` writes all of it to a file, for `QTable.read("phot.ecsv")`.
+`-o folder` is `save_to`. `-f compact` prints a short table, and `--save` writes all of it to a file, for `QTable.read("phot.ecsv")`. `--columns id mag --sort mag --limit 5` chooses; `--sort -mag` has the largest first.
 
     myraf ccdproc raw/*.fits --zero master/zero.fits --flat master/flat.fits -o done
     myraf daofind done/a.fits --fwhm 5 --threshold 10 -f compact --save stars.ecsv

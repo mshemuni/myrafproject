@@ -15,7 +15,7 @@ def register(subparsers: Any) -> None:
                                  covers=("pixels_to_skys",))
     _common.add_files(parser)
     _common.add_positions(parser, sky=False)
-    _common.add_format(parser)
+    _common.add_format(parser, "pixels_to_skys")
 
     parser = _common.add_command(subparsers, "s2p", run_s2p, "Convert sky positions to pixel positions (WCS).",
                                  covers=("skys_to_pixels",))
@@ -28,7 +28,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--dec", nargs="+", action="extend", metavar="DEC",
                         help="declinations, one per --ra (a negative sexagesimal one needs --sky)")
     _common.add_origin(parser)
-    _common.add_format(parser)
+    _common.add_format(parser, "skys_to_pixels")
 
     parser = _common.add_command(subparsers, "map2sky", run_map2sky,
                                  "List the Simbad objects inside images (needs a network).", covers=("map_to_sky",))
@@ -37,7 +37,7 @@ def register(subparsers: Any) -> None:
                                help="the Simbad server to ask, e.g. simbad.idia.ac.za when CDS's own is offline "
                                     "(default: the edit.wcs.simbad_server setting)"), simbad_servers)
     _common.add_origin(parser)
-    _common.add_format(parser)
+    _common.add_format(parser, "map_to_sky")
 
     parser = _common.add_command(subparsers, "solve", run_solve,
                                  "Plate solve images with astrometry.net (needs a network and an API key).",

@@ -945,6 +945,8 @@ def test_tab_completion_through_argcomplete(tmp_path: Path) -> None:
     assert complete("myraf ph") == ["phot"]
     assert complete("myraf phot --back") == ["--backend"]
     assert set(complete("myraf combine --kind ")) == {"plain", "zero", "dark", "flat"}
+    assert complete("myraf extract a.fits --sort kron_flux_") == ["kron_flux_err"]
+    assert set(complete("myraf phot a.fits --columns id ma")) == {"mag", "mag_err"}
 
 
 def test_progress_only_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1121,7 +1123,7 @@ def test_positions_from_a_compact_table(capsys: pytest.CaptureFixture[str], star
         path.write_text(compact(stars, limit=limit), encoding="utf-8")
     code, out, err = run(capsys, "phot", str(star_file), "-p", str(short), "--format", "json")
     assert code == 0 and len(rows(out)) == 2
-    assert re.fullmatch(rf"{re.escape(str(short))}: only 2 of \d+ rows are in this compact table; --save writes all\n",
+    assert re.fullmatch(rf"{re.escape(str(short))}: it has only 2 of \d+ rows; --save writes all\n",
                         err)
     assert run(capsys, "phot", str(star_file), "-p", str(whole))[2] == ""
 
@@ -1166,3 +1168,65 @@ def test_the_times_can_be_saved(capsys: pytest.CaptureFixture[str], star_file: P
     assert run(capsys, *times, "--dry-run", "--overwrite")[0] == 0 and star_file.read_bytes() == before
     assert run(capsys, *times, "--overwrite")[0] == 0 and star_file.read_bytes() != before
     assert "MY-BJD" in QTable.read(saved).colnames
+
+
+def test_what_is_printed_can_be_chosen(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    saved = tmp_path / "all.ecsv"
+    find = ("daofind", str(star_file), "--fwhm", "4.7", "--threshold", "4", "--save", str(saved), "--overwrite")
+    choose = ("--columns", "flux", "id", "--limit", "2", "--sort")
+    code, out, _ = run(capsys, *find, *choose, "-flux", "-f", "csv")
+    table = QTable.read(saved)
+    fluxes = np.sort(np.asarray(table["flux"]))[::-1]
+    assert code == 0 and len(table) > 2 and len(table.colnames) == 12  # the file has all
+    first, names, *shown = out.splitlines()
+    assert first == f"# rows: 2 of {len(table)}, largest flux first; all in {saved}" and names == "flux,id"
+    assert [float(line.split(",")[0]) for line in shown] == pytest.approx(fluxes[:2])
+    for words in (("--sort=-flux",), ("--sort", "-flux")):  # argparse takes "-flux" for "--format lux"
+        assert run(capsys, *find, *choose[:-1], *words, "-f", "csv")[1] == out
+    values = json.loads(run(capsys, *find, *choose, "flux", "-f", "json")[1])
+    assert values["total_rows"] == len(table) and "pixel_origin" not in values
+    assert [row["flux"] for row in values["rows"]] == pytest.approx(fluxes[::-1][:2])
+
+
+def test_more_rows_than_compact_has_by_itself(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    keys = [line.split(",")[0] for line in run(capsys, "header", str(star_file), "-f", "compact")[1].splitlines()[3:]]
+    for name in "ab":
+        star_file.with_name(f"{name}.fits").write_bytes(star_file.read_bytes())
+    show = ("header", str(star_file.with_name("*.fits")), "-f", "compact", "--columns", "key", "--limit")
+    assert run(capsys, *show, "1000")[1].splitlines()[-3 * len(keys):] == keys * 3
+    assert len(run(capsys, *show, "21")[1].splitlines()) == 23
+
+
+@pytest.mark.parametrize("options, said", [
+    (("--columns", "mean", "nope"), "--columns nope: there is no such column; choose from image, npix, mean, "),
+    (("--sort", "-nope"), "--sort -nope: there is no such column; choose from image, npix, mean, "),
+    (("--limit", "0"), "--limit 0: at least 1 row is printed"),
+])
+def test_a_wrong_choice_is_refused_before_the_work(
+        capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        options: tuple[str, ...], said: str) -> None:
+    monkeypatch.setattr(FitsArray, "imstat", lambda self: pytest.fail("it began to work"))
+    saved = tmp_path / "a.ecsv"
+    code, out, err = run(capsys, "stat", str(star_file), "--save", str(saved), *options)
+    assert code == 2 and not out and err.startswith(f"myraf: error: {said}") and not saved.exists()
+
+
+def test_columns_that_an_option_adds_or_renames(capsys: pytest.CaptureFixture[str], star_file: Path) -> None:
+    code, out, _ = run(capsys, "phot", str(star_file), "--xy", "20", "20", "--headers", "filter", "--columns", "id",
+                       "filter_hea", "-f", "csv")
+    assert code == 0 and out == "id,filter_hea\n1,V\n"
+    times = ("hcalc", "timing", str(star_file), "--target", "85.25 -2.45", "--site", "36.8", "30.3", "2500",
+             "--columns", "HJD", "-f", "csv")
+    before = star_file.read_bytes()
+    assert run(capsys, *times)[0] == 2 and star_file.read_bytes() == before
+    code, out, _ = run(capsys, *times, "--iraf-keys")
+    assert code == 0 and out.startswith("HJD\n24")
+
+
+def test_only_the_name_after_sort_may_begin_with_a_minus() -> None:
+    joined = myrafcli._joined
+    assert joined(["stat", "--sort", "-MY-JD", "a.fits"]) == ["stat", "--sort=-MY-JD", "a.fits"]
+    assert joined(["value", "--sort", "-x", "--xy", "-3", "5"]) == ["value", "--sort=-x", "--xy", "-3", "5"]
+    for words in (["stat", "--sort", "-f", "csv"], ["stat", "--sort", "--limit", "3"], ["stat", "a.fits", "--sort"],
+                  ["stat", "--", "--sort", "-flux"], ["stat", "-flux"]):
+        assert joined(words) == words
