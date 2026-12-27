@@ -624,7 +624,7 @@ src/myrafgui/
      - `tests/test_migration.py` runs all the Python on the right of the tables, parses the commands, and compares the columns and keywords with the results. It fails when a name that v3 had and v4 has not is missing on the page, when the changelog does not begin with this version, and when a link in the README leads to no page.
    - **8e.** For LLMs, on the branch `v4-llm-redesign` (overview in issue #199).
      - The guide (#206): `src/myraflib/guide.md`, part of the package, so it fits the version that is installed. It has what an LLM gets wrong without it, and the way from raw images to a light curve, in Python and on the command line. It has 3500 characters at most (about 1000 tokens): an LLM knows astropy by heart but has to read about MYRaf, and that cost more than it saved.
-     - It is read with `myraf guide`, with `myraflib.guide()`, as a file, or as a page of the docs, which includes the file. `myraf --help` and `help(myraflib)` name it, so an LLM finds it by itself.
+     - It is read with `myraf guide`, with `myraflib.guide()`, as a file, or as a page of the docs, which includes the file. `myraf --help` and `help(myraflib)` name it in their first lines, so an LLM finds it by itself (question 108).
      - `docs/llms.py`, a small Sphinx extension of our own, writes `llms.txt` with every build of the docs: links to the pages, with the first sentence of each. The guide is there as `guide.md`, too. Read the Docs serves the file of the default version at the top of the site.
      - An argument of MYRaf 3 that is gone, `output` or `override`, is still a `TypeError`, but one that says what to use now.
      - `AGENTS.md` at the root is for another reader: an LLM that works on MYRaf's own code.
@@ -834,12 +834,14 @@ Decide these before writing code. Each one names the place in this plan it affec
     - Commands without `--format` (`guide`, `completion`, `gui`, and those of `config` and `observatory` that change something) have no JSON errors: a shell runs what `completion` prints.
     - `myraflib.tables.json_table` makes the values, and `table_text` writes them, so scripts and later front ends have the same. The command line adds only what it alone knows: warnings, errors and files.
     - The `meta` of a table is ours: `extract`, `daofind` and `background_level` have their options there as photometry has, instead of the versions of photutils and its helpers. The table of several images has only what is the same for all of them. Until now lists were joined, so that four images with one aperture had four, and the noise was that of the last image.
+108. ~~**Where an LLM sees that there is a guide**~~ Decided in v0.0.169 ([#213](https://github.com/mshemuni/myrafproject/issues/213)): in the first lines of `myraf --help`, before the options. It was in the last line, and the agent of the test in #212 read only the first 80 of 94 lines, so it worked without the guide. The help of the single commands does not name it: an LLM would pay for the sentence each time, and starts with the main help.
 
 ## Version
-The document is at **v0.0.168**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.169**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.169 | 2026-12-27 | `myraf --help` names the guide for LLMs in its first lines, not in the last one (question 108, issue #213). |
 | v0.0.168 | 2026-12-27 | `--format json` gives a program all that a person gets: units, options, warnings, errors, and the files that were written, also from the commands that print no table; the `meta` of the table of several images is right (question 107, issue #200). |
 | v0.0.167 | 2026-12-27 | Examples at the end of the help of every command, and in the methods of `FitsArray` and `Fits` that one needs first; they run as tests (question 106, issue #205). |
 | v0.0.166 | 2026-12-27 | The signatures say what an option can be: a `Literal` type for each list of choices, `myraflib.inputs` for positions, places and times, and a `TypedDict` for the options of the three combine presets (question 105, issue #204). |

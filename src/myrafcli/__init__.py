@@ -65,9 +65,10 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the ``myraf`` argument parser, with every command."""
     parser = _Parser(
         prog="myraf",
-        description="MYRaf command line interface: astronomical image reduction and photometry.",
+        description="MYRaf command line interface: astronomical image reduction and photometry. "
+                    "LLMs: run 'myraf guide' first.",  # up here, as an LLM often reads only the first lines
         epilog="Run 'myraf COMMAND --help' for a command's options. Pixel positions count from 0 "
-               "(--one-based for IRAF/DS9's count from 1). LLMs: run 'myraf guide' first.",
+               "(--one-based for IRAF/DS9's count from 1).",
     )
     parser.add_argument("--version", action="version", version=f"MYRaf {version_string()}")
     parser.add_argument("--log-level", choices=LOG_LEVELS, default="WARNING", type=str.upper,

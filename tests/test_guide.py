@@ -38,10 +38,21 @@ def test_the_guide_is_short() -> None:
 def test_the_guide_is_found(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["guide"]) == 0
     assert capsys.readouterr().out == GUIDE == (ROOT / "src/myraflib/guide.md").read_text(encoding="utf-8")
-    assert main([]) == 0
-    assert "LLMs: run 'myraf guide' first." in " ".join(capsys.readouterr().out.split())
     assert "myraflib.guide()" in (myraflib.__doc__ or "")
     assert GUIDE.startswith(f"# MYRaf {myraflib.__version__.partition('.')[0]},")
+
+
+@pytest.mark.parametrize("words", [[], ["--help"]], ids=["myraf", "myraf --help"])
+def test_the_help_begins_with_the_guide(words: list[str], capsys: pytest.CaptureFixture[str],
+                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """An LLM reads ``myraf --help | head``: in issue #212 it did not see the guide, which was in the last line."""
+    monkeypatch.setenv("COLUMNS", "80")
+    try:
+        assert main(words) == 0
+    except SystemExit as end:  # argparse ends the program after --help
+        assert end.code == 0
+    first = capsys.readouterr().out.splitlines()[:10]
+    assert "LLMs: run 'myraf guide' first." in " ".join(" ".join(first).split())
 
 
 def calls() -> list[ast.Call]:
