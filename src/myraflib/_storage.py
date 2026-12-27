@@ -22,7 +22,6 @@ from __future__ import annotations
 import bz2
 import gzip
 import io
-import logging
 import math
 import os
 import re
@@ -45,11 +44,11 @@ from astropy.nddata import (
 )
 from astropy.wcs import WCS, FITSFixedWarning
 
-from myraflib import _header, _writing
+from myraflib import _header, _log, _writing
 from myraflib.errors import Advice, CubeError, FileFormatError, MYRafError
 from myraflib.utils import STORAGE_KEYWORDS, Checker
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 DEFAULT_UNIT = u.adu
 MASK_EXTENSION = "MASK"
@@ -504,7 +503,8 @@ def wcs_from_header(header: fits.Header, hdul: fits.HDUList | None = None, warn:
         try:
             wcs = WCS(safe, hdul) if hdul is not None else WCS(safe)
         except (ValueError, MemoryError, KeyError) as exc:  # wcslib errors subclass ValueError
-            logger.warning("WCS in header cannot be used (%s); continuing without WCS", exc)
+            reason = re.sub(r"^ERROR \d+ in \w+\(\) at line \d+ of file \S+: ", "", " ".join(str(exc).split()))
+            logger.warning("WCS in header cannot be used (%s); continuing without WCS", reason.rstrip("."))
             return None
     return wcs if wcs.has_celestial else None
 

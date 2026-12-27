@@ -22,6 +22,8 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any, Self, cast
 
+from myraflib import _log
+
 IMAGE = """\
 Without ``save_to`` this image changes in place, in its file too, and is returned.
 With ``save_to`` (a folder) the result is written there and returned instead, and
@@ -78,11 +80,15 @@ def makes_file[Method: Callable[..., Any]](method: Method) -> Method:
 
 
 def _answering[Method: Callable[..., Any]](method: Method, instead: dict[str, str]) -> Method:
-    """Return ``method``, saying what to use ``instead`` when it gets an argument of MYRaf 3."""
+    """Return ``method``, saying what to use ``instead`` when it gets an argument of MYRaf 3.
+
+    All that it does is one batch for the warnings about its images (see ``_log``).
+    """
     @wraps(method)
     def operation(self: Any, *args: Any, **kwargs: Any) -> Any:
         _refuse_old(method, kwargs, instead)
-        return method(self, *args, **kwargs)
+        with _log.batch(self.labels()):
+            return method(self, *args, **kwargs)
 
     return cast(Method, operation)
 

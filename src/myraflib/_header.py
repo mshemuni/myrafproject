@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import ast
 import io
-import logging
 import re
 import tokenize
 from collections.abc import Mapping, Sequence
@@ -27,11 +26,12 @@ import numpy as np
 from astropy.io import fits
 from astropy.table import Column, MaskedColumn, QTable
 
+from myraflib import _log
 from myraflib._version import __version__
 from myraflib.errors import Advice, ArgumentError, HeaderKeyError
 from myraflib.utils import Checker, Fixer
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 PREFIX = "MYRaf: "
 CARD_TEXT_LENGTH = 72

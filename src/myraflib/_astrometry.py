@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import bz2
 import copy
-import logging
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -33,13 +32,13 @@ from astropy.nddata import CCDData
 from astropy.table import QTable
 from astropy.wcs import WCS
 
-from myraflib import _detection, _sky, _storage, temp
+from myraflib import _detection, _log, _sky, _storage, temp
 from myraflib.choices import MIN_SOURCES, simbad_servers
 from myraflib.errors import CoordinateError, SimbadError, SolveError
 from myraflib.tables import position_columns
 from myraflib.utils import Checker, Fixer
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 MAX_UPLOADED_SOURCES = 200
 

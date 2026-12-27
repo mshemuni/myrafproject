@@ -359,4 +359,4 @@ def test_set_timing_skips_an_undefined_airmass(caplog: pytest.LogCaptureFixture)
     with caplog.at_level(logging.WARNING, logger="myraflib.fits"):
         written = _observed().set_timing(exposure=86400.0).pure_header()  # the exposure's ends lie in daytime
     assert "MY-JD" in written and "MY-ARMSS" not in written  # FITS cannot hold NaN
-    assert "MY-ARMSS not written: the airmass is not defined" in caplog.text
+    assert [record.getMessage() for record in caplog.records] == ["the target is below the horizon: it has no airmass"]

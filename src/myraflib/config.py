@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import copy
 import json
-import logging
 import math
 import os
 import platform
@@ -35,12 +34,12 @@ from typing import Any
 from astropy import units as u
 from astropy.coordinates import EarthLocation
 
-from myraflib import _writing
+from myraflib import _log, _writing
 from myraflib.choices import TABLE_FORMATS
 from myraflib.errors import Advice, ConfigError
 from myraflib.utils import Checker, Fixer
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 #: The name of the file with the settings, in ``config.folder``.
 SETTINGS_FILE = "settings.json"

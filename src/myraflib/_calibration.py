@@ -13,7 +13,6 @@ a lowest value, IRAF's ``minreplace``, so that nothing is divided by 0.
 
 from __future__ import annotations
 
-import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
 from numbers import Real
@@ -26,13 +25,13 @@ from astropy import units as u
 from astropy.io import fits
 from astropy.nddata import CCDData, InverseVariance, NDUncertainty, VarianceUncertainty
 
-from myraflib import _header, _imcombine, _storage
+from myraflib import _header, _imcombine, _log, _storage
 from myraflib._ccd import ccd_like
 from myraflib.choices import COMBINE_METHODS, REJECTIONS, SCALINGS, STATISTICS
 from myraflib.errors import HeaderKeyError
 from myraflib.utils import Checker
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 ZERO_KEY, DARK_KEY, FLAT_KEY = "ZEROCOR", "DARKCOR", "FLATCOR"
 EXPOSURE_KEYS = ("DARKTIME", "EXPTIME")

@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import calendar
 import functools
-import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,12 +27,12 @@ from astropy.coordinates import AltAz, EarthLocation, SkyCoord
 from astropy.io import fits
 from astropy.time import Time
 
-from myraflib import _astrometry, _header
+from myraflib import _astrometry, _header, _log
 from myraflib.choices import AIRMASS_TYPES
 from myraflib.errors import CoordinateError, HeaderKeyError
 from myraflib.utils import Checker
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 CALENDAR_UNITS = ("month", "year")
 
@@ -306,7 +305,7 @@ def timing(moment: Time, target: SkyCoord, location: EarthLocation, exposure: fl
     heights = np.asarray(target.transform_to(AltAz(obstime=times, location=location)).alt.deg)
     used = {"effective": [0, 1, 2], "beginning": [0], "middle": [1], "end": [2]}[airmass]
     if np.any(heights[used] <= 0):
-        logger.warning("the target is below the horizon during %s: airmass is NaN", centre.isot)
+        logger.warning("the target is below the horizon: it has no airmass")
         value = np.nan
     else:
         begin, mid, end = airmass_of(heights, scale)

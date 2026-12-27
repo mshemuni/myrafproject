@@ -11,7 +11,6 @@ without pixels. They belong to the image with the same ``EXTVER``.
 from __future__ import annotations
 
 import io
-import logging
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -25,11 +24,11 @@ from astropy.io import fits
 from astropy.nddata import CCDData
 from astropy.wcs import WCS
 
-from myraflib import _storage, _writing
+from myraflib import _log, _storage, _writing
 from myraflib.errors import FileFormatError
 from myraflib.utils import STORAGE_KEYWORDS, Checker
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 Images = Mapping[int, Callable[[], CCDData]]  # the HDU number of each image to write, and what reads it when needed
 

@@ -16,7 +16,6 @@ There each plane gets the header its image had.
 
 from __future__ import annotations
 
-import logging
 import re
 import warnings
 from collections.abc import Sequence
@@ -30,11 +29,11 @@ from astropy.io.fits.verify import VerifyError
 from astropy.time import Time
 from astropy.wcs import WCS, FITSFixedWarning
 
-from myraflib import _header, _storage, _timing
+from myraflib import _header, _log, _storage, _timing
 from myraflib.errors import HeaderKeyError
 from myraflib.utils import STORAGE_KEYWORDS
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 STEP_KEYS = ("TFRAME", "KCT")  # seconds from one plane to the next: Tomo-e Gozen and TriCCS, Andor
 _SCALES = {"UTC": "utc", "GMT": "utc", "TAI": "tai", "IAT": "tai", "TT": "tt", "TDT": "tt", "ET": "tt", "TDB": "tdb",

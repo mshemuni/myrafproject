@@ -30,13 +30,14 @@ Copyright(c) 1986 Association of Universities for Research in Astronomy Inc.
 
 from __future__ import annotations
 
-import logging
 import math
 
 import numpy as np
 import numpy.typing as npt
 
-logger = logging.getLogger(__name__)
+from myraflib import _log
+
+logger = _log.logger(__name__)
 
 F32 = np.float32
 Array = npt.NDArray[np.float32]

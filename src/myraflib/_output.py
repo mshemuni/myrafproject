@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
@@ -18,7 +17,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Self
 
 import numpy.typing as npt
 
-from myraflib import _extensions, _storage, _writing, temp
+from myraflib import _extensions, _log, _storage, _writing, temp
 from myraflib.choices import PACKED_ENDINGS
 from myraflib.config import config
 from myraflib.fits import Fits
@@ -27,7 +26,7 @@ from myraflib.utils import Checker
 if TYPE_CHECKING:
     from myraflib.fitsarray import FitsArray
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 
 def file_stem(path: Path) -> str:

@@ -18,7 +18,6 @@ each frame has the header its image had.
 
 from __future__ import annotations
 
-import logging
 import re
 import struct
 import unicodedata
@@ -35,11 +34,11 @@ from astropy import units as u
 from astropy.io import fits
 from astropy.time import Time
 
-from myraflib import _adv, _header, _planes, _storage
+from myraflib import _adv, _header, _log, _planes, _storage
 from myraflib.errors import Advice, FileFormatError
 from myraflib.utils import STORAGE_KEYWORDS
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 _MP4_EPOCH = datetime(1904, 1, 1, tzinfo=UTC)  # MP4/QuickTime times count seconds from here
 

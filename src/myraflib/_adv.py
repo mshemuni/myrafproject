@@ -12,7 +12,6 @@ Numbers are little-endian. Times count nanoseconds from 1 Jan 2010, without leap
 from __future__ import annotations
 
 import io
-import logging
 import struct
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -22,9 +21,10 @@ import numpy as np
 import numpy.typing as npt
 from astropy.time import Time
 
+from myraflib import _log
 from myraflib.errors import FileFormatError
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 MAGIC, FRAME = b"FSTF", b"\xff\x22\x01\xee"
 STREAMS = ("MAIN", "CALIBRATION")

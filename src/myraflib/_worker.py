@@ -3,7 +3,7 @@
 The worker side runs as ``python -m myraflib._worker``: it imports only
 ``myraflib``, never the user's script, so scripts need no ``__main__`` guard on
 any OS. It reads tasks from its standard input and answers on its standard
-output, both as pickles; its own prints and logs go to standard error.
+output, both as pickles; what else is printed there goes to standard error.
 
 A task is one chunk of a batch: the method name, its arguments, and the
 frames (``Fits`` pickle as their path when they have a file, else with their
@@ -18,6 +18,8 @@ data, header, WCS, mask and uncertainty). For each frame the worker answers:
   file), a frame only in memory with its new pixels;
 - ``("value", index, value)``: any other result (tables, timings, ...);
 - ``("error", index, exception)``: the frame failed; the rest of the chunk is skipped;
+
+``("log", None, (logger, level, text, label))`` can come at any time: what the worker has to say (see ``_log``);
 
 then ``("done",)`` when the chunk is over.
 
@@ -48,13 +50,14 @@ from typing import IO, TYPE_CHECKING, Any, Protocol
 
 from tqdm.auto import tqdm
 
+from myraflib import _log
 from myraflib import _pickling  # noqa: F401  (registers the pickling fixes on both sides of the pipe)
 from myraflib.errors import Cancelled
 
 if TYPE_CHECKING:
     from myraflib.protocol import CancelEvent, Progress
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 
 # ----- the worker side ------------------------------------------------------------------
@@ -72,20 +75,30 @@ def _picklable(error: BaseException) -> BaseException:
 
 def serve(tasks: IO[bytes], answers: IO[bytes]) -> None:
     """Answer tasks from ``tasks`` on ``answers`` until ``tasks`` ends."""
-    from myraflib.fits import Fits
+    from myraflib import fits  # noqa: F401  before ``sending``: astropy, when imported, shows warnings in its own way
 
     def send(message: tuple[Any, ...]) -> None:
         pickle.dump(message, answers, protocol=pickle.HIGHEST_PROTOCOL)
         answers.flush()
 
-    while True:
-        try:
-            task = pickle.load(tasks)
-        except EOFError:
-            return
-        method, args, kwargs = task["method"], task["args"], task["kwargs"]
-        for index, image, extra, output in task["frames"]:
+    with _log.sending(lambda *said: send(("log", None, said))) as set_level:
+        while True:
             try:
+                task = pickle.load(tasks)
+            except EOFError:
+                return
+            set_level(task["level"])
+            _answer(task, send)
+
+
+def _answer(task: dict[str, Any], send: Callable[[tuple[Any, ...]], None]) -> None:
+    """Do one task and ``send`` its answers."""
+    from myraflib.fits import Fits
+
+    method, args, kwargs = task["method"], task["args"], task["kwargs"]
+    for index, image, extra, output in task["frames"]:
+        try:
+            with _log.image(image.label):
                 result = getattr(image, method)(*args, **kwargs, **extra)
                 if result is image:  # changed in place: its file was rewritten here, or its pixels changed
                     image._unload()
@@ -98,12 +111,12 @@ def serve(tasks: IO[bytes], answers: IO[bytes]) -> None:
                     send(("ccd", index, result._loaded()))
                 else:
                     send(("value", index, result))
-            except Exception as error:
-                send(("error", index, _picklable(error)))
-                break
-            finally:
-                image._unload()
-        send(("done",))
+        except Exception as error:
+            send(("error", index, _picklable(error)))
+            break
+        finally:
+            image._unload()
+    send(("done",))
 
 
 def main() -> None:
@@ -111,7 +124,7 @@ def main() -> None:
     answers = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)  # stray prints, from Python or from C libraries, go to standard error...
     sys.stdout = sys.stderr  # ...and never mix with the answers
-    logging.basicConfig(level=logging.WARNING, format="worker %(process)d: %(levelname)s %(message)s")
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(name)s: %(message)s")
     try:
         serve(sys.stdin.buffer, answers)
     except KeyboardInterrupt:  # pragma: no cover - the parent stops workers itself
@@ -330,7 +343,7 @@ def run(method: str, frames: Sequence[Any], args: Sequence[Any], kwargs: dict[st
     try:
         with pool.lend(len(runs)) as processes:
             for process, run_ in zip(processes, runs, strict=True):
-                process.send({"method": method, "args": list(args), "kwargs": kwargs,
+                process.send({"method": method, "args": list(args), "kwargs": kwargs, "level": _log.level(),
                               "frames": [(index, frames[index], extras[index], outputs[index]) for index in run_]})
             waiting = set(range(len(processes)))
             while waiting:
@@ -341,7 +354,10 @@ def run(method: str, frames: Sequence[Any], args: Sequence[Any], kwargs: dict[st
                     except queue.Empty:
                         continue
                     kind = answer[0]
-                    if kind == "done":
+                    if kind == "log":
+                        name, level, text, label = answer[2]
+                        _log.received(name, level, text, label, processes[part].process.pid)
+                    elif kind == "done":
                         waiting.discard(part)
                     elif kind == "gone":
                         raise RuntimeError("a MYRaf worker process stopped unexpectedly")
