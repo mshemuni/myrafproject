@@ -88,6 +88,7 @@ def register(subparsers: Any) -> None:
                         help="the exposure keyword for --scale exposure (default: EXPTIME)")
     parser.add_argument("--output", required=True, metavar="FILE", help="the combined image")
     parser.add_argument("--overwrite", action="store_true", help="replace the file if it exists")
+    _common.add_files_format(parser)
     _common.add_examples(
         parser,
         'myraf combine "night/zero*.fits" --kind zero --output master/zero.fits',
@@ -129,5 +130,4 @@ def run_combine(args: argparse.Namespace) -> int:
     output = Path(args.output).expanduser()
     combine = images.combine if args.kind == "plain" else getattr(images, f"{args.kind}_combine")
     combine(output, overwrite=args.overwrite, **options)
-    _common.note(args, f"wrote {output}")
-    return 0
+    return _common.print_files(args, [output], f"wrote {output}")

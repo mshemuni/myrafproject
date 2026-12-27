@@ -309,12 +309,17 @@ def stack(tables: Sequence[QTable]) -> QTable:
     Tables without rows do not count when others have some, and neither do
     columns without any value (a header keyword that an image lacks): their
     types would not fit the others'. A column of numbers in one table and of
-    text in another becomes text.
+    text in another becomes text. ``meta`` has what all of the tables share: the
+    options, but not the noise of one image.
     """
-    tables = [table for table in tables if len(table)] or list(tables)
     if not tables:
         return QTable()
+    first, *others = [table.meta for table in tables]
+    meta = {key: value for key, value in first.items()
+            if all(key in other and other[key] == value for other in others)}
+    tables = [table for table in tables if len(table)] or list(tables)
     if len(tables) == 1:
+        tables[0].meta = meta
         return tables[0]
     blank = [{name for name in table.colnames if _blank(table[name])} for table in tables]
     everywhere = set.intersection(*blank)
@@ -326,7 +331,9 @@ def stack(tables: Sequence[QTable]) -> QTable:
         if len({_kind(part[name]) for part in with_it}) > 1:
             for part in with_it:
                 part[name] = part[name].astype(str)
-    return vstack(parts, join_type="outer", metadata_conflicts="silent")[names]
+    stacked = vstack(parts, join_type="outer", metadata_conflicts="silent")[names]
+    stacked.meta = meta
+    return stacked
 
 
 def _blank(column: Any) -> bool:

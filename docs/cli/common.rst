@@ -70,7 +70,7 @@ Commands that measure print a table. ``--format`` (``-f``) chooses how:
 
 - ``table``, for reading;
 - ``csv``, for a spreadsheet or for another command;
-- ``json``, for a program: the rows are in ``rows``;
+- ``json``, for a program (see :ref:`json`);
 - ``compact``, for a quick look, and for an LLM, which pays for every character.
 
 Only the table goes to the output; notes, errors and the progress bar do not. So ``>`` writes a clean file:
@@ -142,6 +142,64 @@ terminals. ``--format`` goes before both, and ``MYRAF_FORMAT`` before the settin
    export MYRAF_FORMAT=compact
    myraf config set format compact
 
+.. _json:
+
+For a program
+-------------
+
+With ``--format json`` a command prints one JSON object, with all that a person would see:
+
+.. code-block:: console
+
+   $ myraf phot night1.fits --xy 47 57 --itime 30 --columns id mag --format json > star.json
+
+.. list-table::
+   :widths: 20 80
+
+   * - ``rows``
+     - The rows of the table. A missing value is ``null``.
+   * - ``units``
+     - The units of the columns that have one: ``{"mag": "mag"}``.
+   * - ``meta``
+     - The options of the measurement, such as ``apertures`` and ``zmag``. With ``phot --track``, ``tracking`` says how each
+       image was placed: ``match``, ``wcs``, ``none`` or ``skipped``.
+   * - ``pixel_origin``
+     - Where the pixel positions count from, 0 or 1, if there are any.
+   * - ``total_rows``
+     - How many rows there are, if ``--limit`` left some out.
+   * - ``files``, ``in_place``
+     - For a command that writes images: which files it wrote, and whether these are the files you gave, changed
+       (``true``), or new ones (``false``).
+   * - ``warnings``
+     - The warnings, and what was left out of the input. With ``--quiet``, too.
+
+Commands that change or make images take ``--format`` as well. With ``json`` they print ``files``, ``in_place`` and
+``warnings``; with the other formats only their note, as always:
+
+.. code-block:: console
+
+   $ myraf bin night1.fits --factor 2 --output-dir small --format json > files.json
+   wrote 1 image(s) to small
+
+``group`` has ``groups`` instead of rows, and ``config show`` prints the settings by their names.
+
+When a command fails, the JSON has the error instead of a result:
+
+.. code-block:: json
+
+   {
+     "error": {
+       "kind": "OverwriteError",
+       "message": "/data/small/night1.fits exists",
+       "advice": "use --overwrite to replace it"
+     },
+     "warnings": []
+   }
+
+``kind`` is the name of the error in :doc:`/api/errors`, or of one of Python's own, such as ``FileNotFoundError``.
+``UsageError`` is a command that was not written correctly. ``advice`` is ``null`` when there is none. The line of the error
+and the exit code are as without JSON. A command that has no ``--format`` prints its errors only as a line.
+
 Positions
 ---------
 
@@ -182,7 +240,8 @@ changes them.
 Errors and exit codes
 ---------------------
 
-An error is one line that says what is wrong. A script can look at the exit code:
+An error is one line that says what is wrong. With ``--format json`` it is JSON, too (see :ref:`json`). A script can look at
+the exit code:
 
 .. list-table::
    :widths: 10 90

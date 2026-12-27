@@ -112,7 +112,7 @@ def register(subparsers: Any) -> None:
     timing.add_argument("--iraf-keys", action="store_true",
                         help="write IRAF's JD, HJD and AIRMASS keywords instead of MY-*")
     timing.add_argument("--dry-run", action="store_true", help="only print the values; change no file")
-    _common.add_output(timing)
+    _common.add_output(timing, table=True)
     _common.add_format(timing, "timing")
     _common.add_examples(
         timing,
@@ -183,7 +183,6 @@ def run_hcalc(args: argparse.Namespace) -> int:
     from myraflib.tables import timing_table
 
     values = images.timing(**options)
-    if not args.dry_run:
-        _common.write_images(args, images, lambda images, save_to: images.set_timing(
-            **options, iraf_keys=args.iraf_keys, values=values, save_to=save_to))
-    return _common.print_table(args, timing_table(images.labels(), values, args.iraf_keys))
+    files = None if args.dry_run else _common.change_images(args, images, lambda images, save_to: images.set_timing(
+        **options, iraf_keys=args.iraf_keys, values=values, save_to=save_to))
+    return _common.print_table(args, timing_table(images.labels(), values, args.iraf_keys), files=files)

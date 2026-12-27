@@ -19,7 +19,7 @@ import re
 import sys
 import traceback
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 from myraflib import version_string
 from myrafcli import (
@@ -42,9 +42,28 @@ WORDS = {  # for the advice of an error; the other arguments and methods have th
 }
 
 
+class _WrongWords(SystemExit):
+    """argparse does not understand the command: it has said so on stderr, and the program ends with exit code 2."""
+
+    def __init__(self, message: str, prints: bool) -> None:
+        super().__init__(2)
+        self.message = message
+        self.prints = prints  # whether the command has --format
+
+
+class _Parser(argparse.ArgumentParser):
+    """A parser, also for each command, whose error can be printed as JSON, too."""
+
+    def error(self, message: str) -> NoReturn:
+        try:
+            super().error(message)
+        except SystemExit:
+            raise _WrongWords(message, "--format" in self._option_string_actions) from None
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``myraf`` argument parser, with every command."""
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="myraf",
         description="MYRaf command line interface: astronomical image reduction and photometry.",
         epilog="Run 'myraf COMMAND --help' for a command's options. Pixel positions count from 0 "
@@ -64,7 +83,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the ``myraf`` command and return its exit code.
 
     0: done; 1: the command failed (one line on stderr; ``--debug`` shows the
-    traceback); 2: a usage error; 130: cancelled with Ctrl+C.
+    traceback); 2: a usage error; 130: cancelled with Ctrl+C. With ``--format json``
+    stdout has the error, too, where the result would be.
     """
     parser = build_parser()
     try:
@@ -73,18 +93,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         pass
     else:
         argcomplete.autocomplete(parser)
-    args = parser.parse_args(_joined(sys.argv[1:] if argv is None else argv))
+    args = _parsed(parser, _joined(sys.argv[1:] if argv is None else argv))
     if not hasattr(args, "func"):
         parser.print_help()
         return 0
+    args.warned = []
     logging.basicConfig(level=args.log_level, format="%(levelname)s: %(name)s: %(message)s")
     try:
         from myraflib import temp
 
-        temp.auto_clean()
-        return int(args.func(args))
+        if hasattr(args, "format"):
+            args.format = _common.table_format(args)
+        with _common.warnings_kept(args):
+            temp.auto_clean()
+            return int(args.func(args))
     except KeyboardInterrupt:
         print("myraf: cancelled", file=sys.stderr)
+        _common.print_error(args, "Cancelled", "cancelled")
         return 130
     except BrokenPipeError:  # the reader stopped early (e.g. `myraf extract ... | head`): not an error
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
@@ -92,12 +117,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     except _common.UsageError as exc:
         if args.debug:
             traceback.print_exc()
+        _common.print_error(args, type(exc).__name__, str(exc))
         parser.exit(2, f"myraf: error: {exc}\n")
     except Exception as exc:
         if args.debug:
             traceback.print_exc()
         print(f"myraf: error: {_message(exc)}", file=sys.stderr)
+        advice = getattr(exc, "advice", None)
+        _common.print_error(args, type(exc).__name__, _message(exc, advised=False), _advice(advice) if advice else "")
         return 1
+
+
+def _parsed(parser: argparse.ArgumentParser, words: Sequence[str]) -> argparse.Namespace:
+    """Return the options in ``words``; a command that asks for JSON gets an error of argparse as JSON, too."""
+    prints = False
+    try:
+        args, unknown = parser.parse_known_args(words)
+        if not unknown:
+            return args
+        prints = hasattr(args, "format")
+        parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+    except _WrongWords as exc:
+        if (prints or exc.prints) and _common.format_in(words) == "json":
+            _common.print_error(argparse.Namespace(format="json", warned=[]), "UsageError", exc.message)
+        raise
 
 
 def _joined(argv: Sequence[str]) -> list[str]:
@@ -110,11 +153,11 @@ def _joined(argv: Sequence[str]) -> list[str]:
     return words
 
 
-def _message(exc: Exception) -> str:
+def _message(exc: Exception, advised: bool = True) -> str:
     """Return the one-line message for an error; its advice names the options and commands of the command line."""
     from myraflib.utils import Fixer
 
-    return Fixer.error_text(exc, _advice)
+    return Fixer.error_text(exc, _advice if advised else lambda advice: "")
 
 
 def _advice(advice: Advice) -> str:

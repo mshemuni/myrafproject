@@ -16,6 +16,7 @@ import doctest
 import importlib.util
 import inspect
 import io
+import json
 import re
 import shlex
 import shutil
@@ -206,6 +207,28 @@ def test_examples_in_the_help_of_a_command(name: str, files: Path) -> None:
         parsed(line)
         if not any(line.startswith(other) for other in NOT_RUN):
             run_command(line)
+
+
+@pytest.mark.parametrize("name", [
+    name for name, lines in EXAMPLES.items() if name not in NOT_RUN and hasattr(parsed(lines[0]), "format")
+    and name != "myraf config show"])  # these are the settings by name
+def test_examples_give_a_program_json(name: str, files: Path) -> None:
+    config.config.add_observatory("Home", 36.9, 30.7, 50)
+    for line in EXAMPLES[name]:
+        if "--cards" in line or any(line.startswith(other) for other in NOT_RUN):
+            continue
+        run_command(f"{line} -f json > said.json")
+        said = json.loads(Path("said.json").read_text(encoding="utf-8"))
+        assert isinstance(said["warnings"], list) and said.keys() & {"rows", "groups", "files"}
+        given = parsed(line)
+        if getattr(given, "output_dir", None) or hasattr(given, "output"):
+            assert said["files"] and not said["in_place"] and all(Path(file).is_file() for file in said["files"])
+
+
+def test_every_command_that_writes_files_has_a_format() -> None:
+    for parser in (*COMMANDS.values(), *describer.subparsers(COMMANDS["hcalc"]).values()):
+        options = parser._option_string_actions
+        assert "--format" in options or not {"--output-dir", "--output"} & options.keys(), parser.prog
 
 
 @pytest.mark.parametrize("name", EXAMPLES)

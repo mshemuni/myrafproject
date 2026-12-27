@@ -767,6 +767,8 @@ class Fits(StoredImage, Operators):
         - ``sharpness``, ``roundness``: the lowest and highest values to accept.
         - ``exclude_border``: leave out stars at the image's edge.
 
+        ``table.meta`` has these options, with the noise that was measured, and the ``background``.
+
         >>> stars = Fits.sample().daofind(fwhm=5, threshold=10)
         >>> len(stars)
         162

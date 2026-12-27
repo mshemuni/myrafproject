@@ -826,12 +826,21 @@ Decide these before writing code. Each one names the place in this plan it affec
     - A command that would change files has `-o` in its examples, and a method has `save_to`: what is copied without thinking must not change raw images.
     - The examples of a command are written where its options are (`_common.add_examples`), and `docs/commands.py` puts them on its page.
     - They run as tests, on the simulated night of question 102. Of those that need the internet, a window or a leftover session only the form is tested.
+107. ~~**What a program gets with `--format json`**~~ Decided in v0.0.168 ([#200](https://github.com/mshemuni/myrafproject/issues/200)): all that a person gets, in one JSON object on stdout. It is for programs; an LLM has `compact` (question 99).
+    - Beside `rows`: `units` (of the columns printed), `meta` (the options of the measurement, and with `phot --track` how each image was placed) and `warnings`. They are always there, if empty, so that a program need not ask. `rows`, `pixel_origin`, `total_rows` and `groups` stay as they were, and `config show` stays the settings by name.
+    - **An error goes to stdout, too**, where the result would be: `{"error": {"kind": "OverwriteError", "message": ..., "advice": "use --overwrite to replace it"}, "warnings": []}`. A program then reads one place, and never an empty text. The kind is the name of the class in `myraflib.errors`, or of Python's own error; `UsageError` is a command that was not written correctly, also when `argparse` finds it. The exit codes stay.
+    - stderr is the same in every format: the line of the error, the warnings and the notes. JSON repeats the warnings, also with `--quiet`, and with them the notes about something in the input that was left out.
+    - Every command that writes files takes `--format`. With `json` it prints `files`, their whole paths, and `in_place`: whether these are the given files, changed, or new ones. The other formats print nothing more than the note, as before: a list of 1000 files helps nobody who reads. They are accepted, so that one can write `-f compact` with any command. `hcalc timing` has both, the rows and the files.
+    - Commands without `--format` (`guide`, `completion`, `gui`, and those of `config` and `observatory` that change something) have no JSON errors: a shell runs what `completion` prints.
+    - `myraflib.tables.json_table` makes the values, and `table_text` writes them, so scripts and later front ends have the same. The command line adds only what it alone knows: warnings, errors and files.
+    - The `meta` of a table is ours: `extract`, `daofind` and `background_level` have their options there as photometry has, instead of the versions of photutils and its helpers. The table of several images has only what is the same for all of them. Until now lists were joined, so that four images with one aperture had four, and the noise was that of the last image.
 
 ## Version
-The document is at **v0.0.167**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.168**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.168 | 2026-12-27 | `--format json` gives a program all that a person gets: units, options, warnings, errors, and the files that were written, also from the commands that print no table; the `meta` of the table of several images is right (question 107, issue #200). |
 | v0.0.167 | 2026-12-27 | Examples at the end of the help of every command, and in the methods of `FitsArray` and `Fits` that one needs first; they run as tests (question 106, issue #205). |
 | v0.0.166 | 2026-12-27 | The signatures say what an option can be: a `Literal` type for each list of choices, `myraflib.inputs` for positions, places and times, and a `TypedDict` for the options of the three combine presets (question 105, issue #204). |
 | v0.0.165 | 2026-12-27 | Photometry says when the header has an exposure that it was not given; `itime` is `None` by default, which counts as 1 second (question 104, issue #203). |

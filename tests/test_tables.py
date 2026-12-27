@@ -15,8 +15,8 @@ from myraflib import Fits, FitsArray
 from myraflib.choices import TABLE_COLUMNS, TABLE_FILES, TABLE_FORMATS
 from myraflib.errors import OverwriteError
 from myraflib.tables import (
-    compact, json_value, moved_positions, origin_note, plain_table, position_columns, read_table, short_names,
-    table_text, timing_table, write_table,
+    compact, json_table, json_value, moved_positions, origin_note, plain_table, position_columns, read_table,
+    short_names, table_text, timing_table, write_table,
 )
 
 
@@ -64,6 +64,9 @@ def test_json_value() -> None:
     assert json_value(np.ma.masked) is None
     assert json_value(b"text") == "text"
     assert json_value("text") == "text"
+    assert json_value({1: (np.float32(2), np.inf), "path": Path("a")}) == {"1": [2.0, None], "path": "a"}
+    assert json_value(np.ma.MaskedArray([1, 2], mask=[False, True])) == [1, None]
+    assert json_value(np.bool_(True)) is True and json_value(None) is None
 
 
 def test_position_columns() -> None:
@@ -269,6 +272,16 @@ def test_a_table_is_not_written_to_other_kinds_of_files(stars: QTable, tmp_path:
     assert not list(tmp_path.iterdir())
 
 
+def test_json_has_the_units_and_options(stars: QTable) -> None:
+    stars.meta = {"zmag": 25.0, "apertures": [3.0], "tracking": {"a.fits": "match"}}
+    stars["share"] = stars["aperture"] / stars["aperture"]  # a number without a unit
+    values = json_table(stars, columns=["id", "x_centroid", "share"], limit=1, origin=1)
+    assert values == {"rows": [{"id": 1, "x_centroid": 1.123456, "share": 1.0}], "units": {"x_centroid": "pix"},
+                      "meta": {"zmag": 25.0, "apertures": [3.0], "tracking": {"a.fits": "match"}},
+                      "pixel_origin": 1, "total_rows": 30}
+    assert json.loads(table_text(stars, "json")) == json_table(stars)
+
+
 CHOICE: dict[str, Any] = {"columns": ["id", "mag"], "sort": "-mag", "limit": 2}
 
 
@@ -278,7 +291,8 @@ def test_columns_order_and_rows_in_every_format(stars: QTable) -> None:
     shown = lines(table_text(stars, rest="more", **CHOICE))
     assert shown[0] == said and shown[1].split() == ["id", "mag"] and shown[-1].split() == ["2", "19.900004"]
     assert json.loads(table_text(stars, "json", rest="more", **CHOICE)) == {
-        "rows": [{"id": 1, "mag": 20.000004}, {"id": 2, "mag": 19.900004}], "total_rows": 30}
+        "rows": [{"id": 1, "mag": 20.000004}, {"id": 2, "mag": 19.900004}], "units": {"mag": "mag"},
+        "meta": stars.meta, "total_rows": 30}
     assert lines(table_text(stars, "compact", **CHOICE))[-2:] == ["1,20", "2,19.9"]
 
 

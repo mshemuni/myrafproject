@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import sys
-from collections.abc import Callable, Sequence
+import warnings
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -84,11 +87,12 @@ def add_run(parser: argparse.ArgumentParser) -> None:
                         help="worker processes for a batch (default: the 'workers' setting, half the CPUs)")
 
 
-def add_output(parser: argparse.ArgumentParser, required: bool = False) -> None:
-    """Add ``--output-dir`` and ``--overwrite``.
+def add_output(parser: argparse.ArgumentParser, required: bool = False, table: bool = False) -> None:
+    """Add ``--output-dir``, ``--overwrite`` and the ``--format`` of commands that write files.
 
     For commands that change images ``--output-dir`` is optional: without it
     the files themselves are changed. Commands that make new files require it.
+    ``table``: the command prints a table, too, and gets its ``--format`` from :func:`add_format`.
     """
     if required:
         parser.add_argument("--output-dir", "-o", required=True, metavar="DIR",
@@ -99,6 +103,15 @@ def add_output(parser: argparse.ArgumentParser, required: bool = False) -> None:
                                  "changing the files themselves")
     parser.add_argument("--overwrite", action="store_true",
                         help="replace files that already exist there" + ("" if required else " (needs --output-dir)"))
+    if not table:
+        add_files_format(parser)
+
+
+def add_files_format(parser: argparse.ArgumentParser) -> None:
+    """Add ``--format`` for commands that print no table, but write files."""
+    parser.add_argument("--format", "-f", choices=TABLE_FORMATS,
+                        help="json prints which files were written, for a program; the others print nothing more than "
+                             f"the note (default: table, or what {FORMAT_VARIABLE} or the setting 'format' says)")
 
 
 def add_format(parser: argparse.ArgumentParser, table: str = "") -> None:
@@ -176,7 +189,7 @@ def load(args: argparse.Namespace) -> FitsArray:
         images.merge(FitsArray.from_pattern(pattern))
     first = {label: position for position, label in reversed(list(enumerate(images.labels())))}
     if len(first) < len(images):
-        note(args, f"left out {len(images) - len(first)} image(s) that were given more than once")
+        warn(args, f"left out {len(images) - len(first)} image(s) that were given more than once")
     return images[sorted(first.values())]
 
 
@@ -228,9 +241,9 @@ def positions(args: argparse.Namespace, required: bool = True) -> Any:
         raise UsageError(f"{args.positions}: it has sky positions, and pixels are needed (x/y columns)")
     rows = _rows_shown(args.positions)
     if rows:
-        note(args, f"{args.positions}: it has only {rows} rows; --save writes all")
+        warn(args, f"{args.positions}: it has only {rows} rows; --save writes all")
     if len(found) < len(table):
-        note(args, f"{args.positions}: left out {len(table) - len(found)} row(s) without a position")
+        warn(args, f"{args.positions}: left out {len(table) - len(found)} row(s) without a position")
     return found + offset if isinstance(found, np.ndarray) else found
 
 
@@ -250,9 +263,64 @@ def note(args: argparse.Namespace, message: str) -> None:
         print(message, file=sys.stderr)
 
 
+def warn(args: argparse.Namespace, message: str) -> None:
+    """Print a note about something in the input that was left out; JSON has it among its ``warnings``."""
+    note(args, message)
+    args.warned.append(message)
+
+
+class _Keeper(logging.Handler):
+    """Keeps the text of each warning that is logged, once."""
+
+    def __init__(self, texts: list[str]) -> None:
+        super().__init__(logging.WARNING)
+        self.texts = texts
+        self.heard = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.keep(record.getMessage())
+
+    def keep(self, text: str) -> None:
+        self.heard += 1
+        if text not in self.texts:
+            self.texts.append(text)
+
+
+@contextmanager
+def warnings_kept(args: argparse.Namespace) -> Iterator[None]:
+    """Keep the warnings in ``args.warned`` for ``--format json``; they are still said on stderr, too."""
+    if getattr(args, "format", None) != "json":
+        yield
+        return
+    import astropy  # noqa: F401 - it puts its own function in the place of warnings.showwarning: do that first
+
+    keeper, shown = _Keeper(args.warned), warnings.showwarning
+
+    def show(message: Warning | str, category: type[Warning], *rest: Any, **more: Any) -> None:
+        heard = keeper.heard
+        shown(message, category, *rest, **more)
+        if keeper.heard == heard:  # astropy logs its own warnings, and the keeper has heard them
+            keeper.keep(f"{category.__name__}: {message}")
+
+    logging.getLogger().addHandler(keeper)
+    warnings.showwarning = show
+    try:
+        yield
+    finally:
+        warnings.showwarning = shown
+        logging.getLogger().removeHandler(keeper)
+
+
 def write_images(args: argparse.Namespace, images: FitsArray,
                  run: Callable[[FitsArray, str | Path | None], FitsArray]) -> int:
-    """Run ``run(images, save_to)``: in place, or as copies in ``--output-dir``; return the exit code.
+    """Do what :func:`change_images` does, and print the files with ``--format json``; return the exit code."""
+    files = change_images(args, images, run)
+    return print_json(args, files) if args.format == "json" else 0
+
+
+def change_images(args: argparse.Namespace, images: FitsArray,
+                  run: Callable[[FitsArray, str | Path | None], FitsArray]) -> dict[str, Any]:
+    """Run ``run(images, save_to)``: in place, or as copies in ``--output-dir``; return what JSON says of the files.
 
     - No ``--output-dir``: the files themselves change (``save_to=None``).
     - ``--output-dir``: each copy is written there as soon as it is made; if one of the
@@ -263,19 +331,34 @@ def write_images(args: argparse.Namespace, images: FitsArray,
     if not args.output_dir:
         if args.overwrite and not getattr(args, "save", None):
             raise UsageError("--overwrite needs --output-dir (without it the files themselves are changed)")
-        run(images, None)
+        changed = run(images, None)
         note(args, f"changed {len(images)} image(s) in place")
-        return 0
+        return written(changed.files(), in_place=True)
     from myraflib.files import replace_files
 
     made = (replace_files(args.output_dir, lambda folder: run(images, folder), images) if args.overwrite
             else run(images, args.output_dir))
     note(args, f"wrote {len(made)} image(s) to {args.output_dir}")
-    return 0
+    return written(made.files())
+
+
+def written(files: Iterable[str | Path | None], in_place: bool = False) -> dict[str, Any]:
+    """Return what JSON says of the files that were written: a file with several images is there once."""
+    paths = dict.fromkeys(os.path.abspath(file) for file in files if file is not None)
+    return {"files": list(paths), "in_place": in_place}
+
+
+def print_files(args: argparse.Namespace, files: Iterable[str | Path | None], message: str) -> int:
+    """Print the note about new files, and with ``--format json`` which they are; return the exit code."""
+    note(args, message)
+    return print_json(args, written(files)) if args.format == "json" else 0
 
 
 def table_format(args: argparse.Namespace) -> TableFormat:
-    """Return the format for a table: ``--format``, else ``MYRAF_FORMAT``, else the setting ``format``."""
+    """Return the format to print in: ``--format``, else ``MYRAF_FORMAT``, else the setting ``format``.
+
+    ``main`` puts it into ``args.format`` before it runs a command.
+    """
     if args.format:
         return cast(TableFormat, args.format)
     chosen = os.environ.get(FORMAT_VARIABLE)
@@ -288,6 +371,16 @@ def table_format(args: argparse.Namespace) -> TableFormat:
     return cast(TableFormat, config.get("format"))
 
 
+def format_in(words: Sequence[str]) -> str:
+    """Return the format that a command asks for which argparse does not understand."""
+    parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+    parser.add_argument("--format", "-f")
+    try:
+        return table_format(parser.parse_known_args(words)[0])
+    except (argparse.ArgumentError, UsageError, ValueError, OSError):  # not even that, or no such format
+        return ""
+
+
 def refuse_table_options(args: argparse.Namespace, why: str) -> None:
     """Raise :class:`UsageError` for an option about a table that this command does not print now."""
     given = next((name for name in ("columns", "sort", "limit", "save") if getattr(args, name) is not None), None)
@@ -297,8 +390,6 @@ def refuse_table_options(args: argparse.Namespace, why: str) -> None:
 
 def _check_table(args: argparse.Namespace) -> None:
     """Find what is wrong with the options for a table before the work is done."""
-    if hasattr(args, "format"):
-        args.format = table_format(args)
     if hasattr(args, "columns_of"):
         names = args.columns_of(parsed_args=args)
         for option, name in (*(("columns", name) for name in args.columns or ()), ("sort", args.sort)):
@@ -312,12 +403,13 @@ def _check_table(args: argparse.Namespace) -> None:
         table_file(args.save, args.overwrite)
 
 
-def print_table(args: argparse.Namespace, table: Any, whole: bool = False) -> int:
+def print_table(args: argparse.Namespace, table: Any, whole: bool = False, files: dict[str, Any] | None = None) -> int:
     """Print ``table`` in the format asked for, and write it to the file of ``--save``; return the exit code.
 
-    ``whole``: also ``compact`` prints every row, as of a list that is never long.
+    ``whole``: also ``compact`` prints every row, as of a list that is never long. ``files``: what JSON says of the
+    files that the command wrote before, from :func:`change_images`.
     """
-    from myraflib.tables import table_text, write_table
+    from myraflib.tables import json_table, table_text, write_table
 
     origin = 1 if getattr(args, "one_based", False) else 0
     rest = "--save FILE writes all" if hasattr(args, "save") else ""
@@ -326,8 +418,10 @@ def print_table(args: argparse.Namespace, table: Any, whole: bool = False) -> in
         note(args, f"wrote {len(table)} row(s) to {args.save}")
         rest = f"all in {args.save}"
     limit = getattr(args, "limit", None) or (max(len(table), 1) if whole else None)
-    print(table_text(table, table_format(args), getattr(args, "columns", None), getattr(args, "sort", None), limit,
-                     origin, rest))
+    columns, sort = getattr(args, "columns", None), getattr(args, "sort", None)
+    if args.format == "json":
+        return print_json(args, {**json_table(table, columns, sort, limit, origin), **(files or {})})
+    print(table_text(table, args.format, columns, sort, limit, origin, rest))
     return 0
 
 
@@ -342,8 +436,8 @@ def print_groups(args: argparse.Namespace, keys: Sequence[str], groups: dict[tup
 
     from myraflib.tables import compact, json_value, short_names
 
-    names, chosen = [key.strip().upper() for key in keys], table_format(args)
-    if chosen == "compact":
+    names = [key.strip().upper() for key in keys]
+    if args.format == "compact":
         folder, short = short_names([label for images in groups.values() for label in images.labels()])
         left = iter(short)
         members = [[next(left) for _ in images] for images in groups.values()]
@@ -352,13 +446,11 @@ def print_groups(args: argparse.Namespace, keys: Sequence[str], groups: dict[tup
                              for values, files in zip(groups, members, strict=True)], names=[*names, "count", "images"])
         print((f"# folder={folder}\n" if folder else "") + compact(table, rest="--format csv prints all"))
         return 0
-    if chosen == "json":
-        result = {"groups": [
+    if args.format == "json":
+        return print_json(args, {"groups": [
             {"values": {name: json_value(value) for name, value in zip(names, values, strict=True)},
              "images": images.labels()}
-            for values, images in groups.items()]}
-        print(json.dumps(result, indent=2))
-        return 0
+            for values, images in groups.items()]})
     for number, (values, images) in enumerate(groups.items(), start=1):
         shared = ", ".join(f"{name}={value!r}" for name, value in zip(names, values, strict=True))
         print(f"# group {number}: {shared} ({len(images)} image(s))")
@@ -366,7 +458,18 @@ def print_groups(args: argparse.Namespace, keys: Sequence[str], groups: dict[tup
     return 0
 
 
-def print_json(value: Any) -> int:
+def print_json(args: argparse.Namespace, result: dict[str, Any]) -> int:
+    """Print the result of a command as JSON, with the warnings that came before it; return the exit code."""
+    return print_value({**result, "warnings": args.warned})
+
+
+def print_error(args: argparse.Namespace, kind: str, message: str, advice: str = "") -> None:
+    """With ``--format json``, print an error where the result would be; stderr has it in every format."""
+    if getattr(args, "format", None) == "json":
+        print_json(args, {"error": {"kind": kind, "message": message, "advice": advice or None}})
+
+
+def print_value(value: Any) -> int:
     """Print a plain value (settings, lists) as JSON; return the exit code."""
     print(json.dumps(value, indent=2, default=str))
     return 0

@@ -9,6 +9,7 @@ A table as text
 
 .. autofunction:: table_text
 .. autofunction:: compact
+.. autofunction:: json_table
 .. autodata:: COMPACT_ROWS
 .. autofunction:: short_names
 

@@ -58,17 +58,17 @@ def run_config(args: argparse.Namespace) -> int:
 
     if args.action == "show":
         settings = {key: "(set)" if key in SECRETS and value else value for key, value in config.values().items()}
-        if _common.table_format(args) == "json":
-            return _common.print_json(settings)
+        if args.format == "json":
+            return _common.print_value(settings)
         from astropy.table import QTable
 
         table = QTable(rows=[(key, str(value)) for key, value in settings.items()], names=("key", "value"),
                        dtype=(str, str))
         return _common.print_table(args, table, whole=True)
     if args.action == "get":
-        return _common.print_json(config.get(args.key))
+        return _common.print_value(config.get(args.key))
     if args.action == "set":
-        return _common.print_json(config.set(args.key, args.value))
+        return _common.print_value(config.set(args.key, args.value))
     if args.action == "reset":
         config.reset(args.key)
         return 0

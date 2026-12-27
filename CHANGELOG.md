@@ -49,6 +49,10 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
   script runs. `myraflib.inputs` has the types of positions, places and times.
 - The help of every command ends with examples, and `help()` of the methods that one needs first has them, too, also for a
   whole night.
+- `--format json` has all that a program needs: beside the rows the units, the options of the measurement, how each image
+  was placed with `phot --track`, and the warnings. An error is JSON, too, with its kind and what helps. Commands that
+  write files take `--format json` and say which files they wrote.
+- The tables of `extract`, `daofind` and `background_level` have their options in `meta`, as those of photometry have.
 - A short guide for LLMs that work with MYRaf comes with it: `myraf guide` prints it.
 
 ### Changed

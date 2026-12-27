@@ -66,7 +66,7 @@ def table_text(table: Any, format: TableFormat = "table", columns: Sequence[str]
 
     - ``table``: columns side by side, to read;
     - ``csv``: with all digits, for a spreadsheet or another program;
-    - ``json``: the same, with the rows in ``rows``;
+    - ``json``: the same for a program, with units and options, as :func:`json_table` has it;
     - ``compact``: what one needs first, in few characters; see :func:`compact`.
 
     ``columns``, ``sort`` and ``limit`` choose what is shown, as in :func:`compact`. Without them it is every column
@@ -81,21 +81,51 @@ def table_text(table: Any, format: TableFormat = "table", columns: Sequence[str]
     Checker.choice("format", format, TABLE_FORMATS)
     if format == "compact":
         return compact(table, columns, sort, COMPACT_ROWS if limit is None else limit, origin, rest)
+    if format == "json":
+        return json.dumps(json_table(table, columns, sort, limit, origin), indent=2)
     if origin:
         table = moved_positions(table, origin)
     plain = plain_table(table)
     names, rows, said = _chosen(plain, columns or plain.colnames, sort, limit)
     note = origin_note(plain[names], origin)
-    if format == "json":
-        result = {"rows": _json_rows(table[rows], names), **({"pixel_origin": origin} if note else {}),
-                  **({"total_rows": len(plain)} if said else {})}
-        return json.dumps(result, indent=2)
     plain = plain[names][rows]
     lines = [f"# {line}" for line in ("; ".join([said, *([rest] if rest else [])]) if said else "", note) if line]
     if format == "csv":
         return "\n".join([*lines, _csv(plain).removesuffix("\n")])
     lines += plain.pformat(max_lines=-1, max_width=-1) if len(plain) else ["(no rows)"]
     return "\n".join(lines)
+
+
+def json_table(table: Any, columns: Sequence[str] | None = None, sort: str | None = None, limit: int | None = None,
+               origin: int = 0) -> dict[str, Any]:
+    """Return ``table`` as the plain values that JSON has: numbers, text, lists and dictionaries.
+
+    - ``rows``: a dictionary for each row; a missing value is ``None``.
+    - ``units``: the unit of each column that has one.
+    - ``meta``: the options of the measurement, from the ``meta`` of the table. After photometry with ``track=True`` its
+      ``tracking`` says how each image was placed.
+    - ``pixel_origin``: where pixel positions count from, if the table has any.
+    - ``total_rows``: how many rows there are, if some are left out.
+
+    ``columns``, ``sort``, ``limit`` and ``origin`` are as in :func:`table_text`.
+
+    >>> from myraflib.tables import json_table
+    >>> table = Fits.sample().photometry([[107, 519]], apertures=5, itime=30)
+    >>> values = json_table(table, columns=["id", "aperture"])
+    >>> values["rows"], values["units"]
+    ([{'id': 1, 'aperture': 5.0}], {'aperture': 'pix'})
+    >>> values["meta"]["itime"], values["meta"]["zmag"]
+    (30, 25.0)
+    """
+    if origin:
+        table = moved_positions(table, origin)
+    plain = plain_table(table)
+    names, rows, said = _chosen(plain, columns or plain.colnames, sort, limit)
+    return {"rows": _json_rows(table[rows], names),
+            "units": {name: str(plain[name].unit) for name in names if str(plain[name].unit or "")},
+            "meta": json_value(dict(table.meta)),
+            **({"pixel_origin": origin} if origin_note(plain[names], origin) else {}),
+            **({"total_rows": len(plain)} if said else {})}
 
 
 def compact(table: Any, columns: Sequence[str] | None = None, sort: str | None = None,
@@ -274,16 +304,24 @@ def plain_table(table: Any) -> Any:
 
 
 def json_value(value: Any) -> Any:
-    """Return one table cell as a JSON value: numpy numbers as Python ones, masked and NaN as ``None``."""
-    if value is np.ma.masked or np.ma.is_masked(value):
+    """Return a table cell, or what a table has in ``meta``, as a JSON value.
+
+    Numbers of numpy become those of Python, arrays lists, and masked values and NaN ``None``. What JSON does not know
+    becomes text.
+    """
+    if value is np.ma.masked:
         return None
-    if isinstance(value, np.generic):
-        value = value.item()
+    if isinstance(value, dict):
+        return {str(key): json_value(each) for key, each in value.items()}
+    if isinstance(value, (np.ndarray, np.generic)):
+        value = value.tolist()
+    if isinstance(value, (list, tuple)):
+        return [json_value(each) for each in value]
     if isinstance(value, float) and not math.isfinite(value):
         return None
     if isinstance(value, bytes):
         return value.decode()
-    return value
+    return value if value is None or isinstance(value, (str, int, float)) else str(value)
 
 
 def _json_rows(table: Any, names: Sequence[str]) -> list[dict[str, Any]]:

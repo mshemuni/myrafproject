@@ -28,6 +28,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--positions", "-p", metavar="TABLE", help="circle the positions in this table file")
     parser.add_argument("--sky", action="append", metavar="'RA DEC'", help="circle a sky position (repeat for more)")
     _common.add_origin(parser)
+    _common.add_files_format(parser)
     _common.add_examples(
         parser,
         "myraf show image.fits -p stars.ecsv --output stars.png",
@@ -73,8 +74,8 @@ def run_show(args: argparse.Namespace) -> int:
     else:
         written = images.show(scale=args.scale, sources=sources, output=args.output, interval=args.interval)
     if written is not None:
-        _common.note(args, f"wrote {written}")
-    return 0
+        return _common.print_files(args, [written], f"wrote {written}")
+    return _common.print_json(args, _common.written([])) if args.format == "json" else 0
 
 
 def run_value(args: argparse.Namespace) -> int:

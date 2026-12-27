@@ -76,8 +76,7 @@ def run_background(args: argparse.Namespace) -> int:
     if args.output_dir:
         saved = images.background_map(args.output_dir, args.box_size, args.filter_size, rms=args.rms,
                                       overwrite=args.overwrite)
-        _common.note(args, f"wrote {len(saved)} background map(s) to {args.output_dir}")
-        return 0
+        return _common.print_files(args, saved.files(), f"wrote {len(saved)} background map(s) to {args.output_dir}")
     return _common.print_table(args, images.background_level(args.box_size, args.filter_size))
 
 

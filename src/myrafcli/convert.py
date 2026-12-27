@@ -69,6 +69,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--limits", nargs=2, type=float, metavar=("LOW", "HIGH"),
                         help="the values that are black and white in mp4 and gif (default: from the first image)")
     parser.add_argument("--fps", type=float, metavar="N", help="frames per second of mp4 and gif (default: 10)")
+    _common.add_files_format(parser)
     _common.add_examples(
         parser,
         'myraf convert "reduced/*.fits" --to cube --output cube.fits',
@@ -88,8 +89,7 @@ def run_from_image(args: argparse.Namespace) -> int:
         raise FileNotFoundError(f"no file matches {' '.join(args.file)!r}")
     saved = FitsArray.from_images(paths, progress=_common.progress(args), workers=args.workers,
                                   save_to=args.output_dir, overwrite=args.overwrite)
-    _common.note(args, f"wrote {len(saved)} image(s) to {args.output_dir}")
-    return 0
+    return _common.print_files(args, saved.files(), f"wrote {len(saved)} image(s) to {args.output_dir}")
 
 
 def run_from_video(args: argparse.Namespace) -> int:
@@ -99,8 +99,7 @@ def run_from_video(args: argparse.Namespace) -> int:
     start = None if args.start_time is None else Fixer.text_value(args.start_time)
     saved = FitsArray.from_video(args.file, start_time=start, progress=_common.progress(args), workers=args.workers,
                                  save_to=args.output_dir, overwrite=args.overwrite)
-    _common.note(args, f"wrote {len(saved)} frame(s) to {args.output_dir}")
-    return 0
+    return _common.print_files(args, saved.files(), f"wrote {len(saved)} frame(s) to {args.output_dir}")
 
 
 def run_from_cube(args: argparse.Namespace) -> int:
@@ -112,8 +111,7 @@ def run_from_cube(args: argparse.Namespace) -> int:
     saved = FitsArray.from_cube(args.file, hdu=hdu, step=args.step, start_time=start,
                                 progress=_common.progress(args), workers=args.workers, save_to=args.output_dir,
                                 overwrite=args.overwrite)
-    _common.note(args, f"wrote {len(saved)} plane(s) to {args.output_dir}")
-    return 0
+    return _common.print_files(args, saved.files(), f"wrote {len(saved)} plane(s) to {args.output_dir}")
 
 
 def run_from_adv(args: argparse.Namespace) -> int:
@@ -121,8 +119,7 @@ def run_from_adv(args: argparse.Namespace) -> int:
 
     saved = FitsArray.from_adv(args.file, calibration=args.calibration, progress=_common.progress(args),
                                workers=args.workers, save_to=args.output_dir, overwrite=args.overwrite)
-    _common.note(args, f"wrote {len(saved)} frame(s) to {args.output_dir}")
-    return 0
+    return _common.print_files(args, saved.files(), f"wrote {len(saved)} frame(s) to {args.output_dir}")
 
 
 def run_convert(args: argparse.Namespace) -> int:
@@ -136,6 +133,6 @@ def run_convert(args: argparse.Namespace) -> int:
             options[name] = tuple(value) if name == "limits" else value
     images = _common.load(args)
     written = images.save(Path(args.output).expanduser(), overwrite=args.overwrite, save_as=args.to, **options)
-    file = written if isinstance(written, Path) else written[0].path  # it may have got its ending only now
-    _common.note(args, f"wrote {len(images)} image(s) to {args.output if args.to == 'single' else file}")
-    return 0
+    files = [written] if isinstance(written, Path) else written.files()  # it may have got its ending only now
+    return _common.print_files(
+        args, files, f"wrote {len(images)} image(s) to {args.output if args.to == 'single' else files[0]}")

@@ -174,6 +174,17 @@ def test_daofind_finds_injected_stars() -> None:
     assert table.meta["sigma"] == pytest.approx(10, rel=0.15)
 
 
+@pytest.mark.parametrize("threshold", [5, 1e6])  # stars, and none
+def test_a_table_has_the_options_it_was_made_with(threshold: float) -> None:
+    images = FitsArray([Fits.from_data_header(_field()), Fits.from_data_header(_field() * 2)])
+    one, all_of_them = (found.daofind(fwhm=3.5, threshold=threshold).meta for found in (images[0], images))
+    assert (one["fwhm"], one["threshold"], one["sharpness"]) == (3.5, threshold, [0.2, 1.0]) and "background" in one
+    assert all_of_them == {key: value for key, value in one.items() if key not in ("sigma", "background")}
+    for found in (images[0], images):
+        assert found.extract(threshold=threshold, n_pixels=7).meta["n_pixels"] == 7
+        assert found.background_level(box_size=32).meta["box_size"] == 32
+
+
 def test_daofind_given_sigma_and_ranges() -> None:
     image = Fits.from_data_header(_field())
     assert len(image.daofind(fwhm=3.5, sigma=1e6)) == 0

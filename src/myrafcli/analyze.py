@@ -39,10 +39,9 @@ def run_analyze(args: argparse.Namespace) -> int:
 
         saved = FitsArray.restore(args.restore, batch=args.batch, progress=_common.progress(args),
                                   workers=args.workers, save_to=args.output_dir, overwrite=args.overwrite)
-        _common.note(args, f"wrote {len(saved)} finished frame(s) to {args.output_dir}")
-        return 0
+        return _common.print_files(args, saved.files(), f"wrote {len(saved)} finished frame(s) to {args.output_dir}")
     if args.delete or args.all:
         freed = temp.clean("all" if args.all else args.delete)
         _common.note(args, f"freed {freed} bytes")
-        return 0
+        return _common.print_json(args, {"freed_bytes": freed}) if args.format == "json" else 0
     return _common.print_table(args, temp.batches(args.batches) if args.batches else temp.analyze())

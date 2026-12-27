@@ -33,6 +33,7 @@ from photutils.utils import NoDetectionsWarning
 
 from myraflib import _log
 from myraflib._ccd import ccd_like
+from myraflib._version import __version__
 from myraflib.utils import Fixer
 
 logger = _log.logger(__name__)
@@ -92,7 +93,13 @@ def background(ccd: CCDData, box_size: int = 64, filter_size: int = 3) -> Backgr
 def background_level(ccd: CCDData, box_size: int = 64, filter_size: int = 3) -> QTable:
     """Return the median of the background and of its RMS, one row: ``background, rms``."""
     bkg = background(ccd, box_size, filter_size)
-    return QTable({"background": [float(bkg.background_median)], "rms": [float(bkg.background_rms_median)]})
+    return QTable({"background": [float(bkg.background_median)], "rms": [float(bkg.background_rms_median)]},
+                  meta=_options(box_size=box_size, filter_size=filter_size))
+
+
+def _options(**options: Any) -> dict[str, Any]:
+    """Return the ``meta`` of a table: the options it was made with, as photometry has them."""
+    return {"myraf_version": __version__, **options}
 
 
 def background_map(ccd: CCDData, box_size: int = 64, filter_size: int = 3, rms: bool = False) -> CCDData:
@@ -152,13 +159,11 @@ def extract(
     (with the same columns) when nothing is found.
     """
     catalog, _, _ = _catalog(ccd, threshold, n_pixels, deblend, n_levels, contrast, box_size, filter_size)
-    if catalog is None:
-        return _empty_extract_table()
-    return QTable(catalog.to_table())  # photutils gives a kind of its own, for the old names of its columns
-
-
-def _empty_extract_table() -> QTable:
-    return QTable(names=EXTRACT_COLUMNS, meta={"note": "no sources found"})
+    # photutils gives a kind of table of its own, for the old names of its columns
+    table = QTable(names=EXTRACT_COLUMNS) if catalog is None else QTable(catalog.to_table())
+    table.meta = _options(threshold=threshold, n_pixels=n_pixels, deblend=deblend, n_levels=n_levels,
+                          contrast=contrast, box_size=box_size, filter_size=filter_size)
+    return table
 
 
 def clean_sources(
@@ -226,9 +231,10 @@ def daofind(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", NoDetectionsWarning)
         found: Any = finder(data, mask=_mask(ccd))
-    if found is None:
-        return QTable(names=("id", "x_centroid", "y_centroid", "sharpness", "roundness1", "roundness2",
-                             "n_pixels", "peak", "flux", "mag", "daofind_mag"), meta={"note": "no stars found"})
-    table = QTable(found)
-    table.meta.update({"sigma": noise, "background": float(bkg.background_median)})
+    table = QTable(found) if found is not None else QTable(names=(
+        "id", "x_centroid", "y_centroid", "sharpness", "roundness1", "roundness2", "n_pixels", "peak", "flux", "mag",
+        "daofind_mag"))
+    table.meta = _options(fwhm=fwhm, threshold=threshold, sigma=noise, ratio=ratio, theta=theta,
+                          sigma_radius=sigma_radius, sharpness=list(sharpness), roundness=list(roundness),
+                          exclude_border=exclude_border, background=float(bkg.background_median))
     return table
