@@ -742,9 +742,9 @@ class Fits(StoredImage, Operators):
         >>> print(stars["label", "x_centroid", "y_centroid", "kron_flux"][:3])
         label x_centroid y_centroid kron_flux
         ----- ---------- ---------- ---------
-            6       80.0       82.0  182863.2
-            7      117.0      115.0  109871.4
-            2       30.0       30.0   82166.2
+            6       80.0       82.0  182948.4
+            7      117.0      115.0  109945.5
+            2       30.0       30.0   82172.2
         """
         return _detection.extract(self._loaded(), threshold, n_pixels, deblend, n_levels, contrast,
                                   box_size, filter_size)

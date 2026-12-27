@@ -179,7 +179,8 @@ What is said above holds for a ``FitsArray``, too. These are only for many image
      - ``images.combine("m.fits", scale="median")``: there are no weights, but the images can be brought to the same level
    * - ``images.zero_combine()``, ``images.dark_combine()``, ``images.flat_combine()``
      - ``images.zero_combine("zero.fits")``, ``images.dark_combine("dark.fits")``, ``images.flat_combine("flat.fits")``:
-       an average that rejects outliers, with IRAF's defaults. The plain median of before is
+       an average that rejects outliers, with IRAF's defaults, except that flats are scaled by their median. The plain
+       median of before is
        ``images.zero_combine("zero.fits", method="median", reject="none", scale="none")``
    * - ``images.solve_field(api_key, reference=0)``
      - ``images.solve_field(api_key)`` solves each image. MYRaf 3 solved one, and matched the others to it by their stars

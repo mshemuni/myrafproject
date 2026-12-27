@@ -163,7 +163,7 @@ def test_the_default_settings_are_the_presets(kind: str) -> None:
     assert {**options, **stored} == COMBINE_PRESETS[kind]
 
 
-def test_every_kind_starts_as_iraf(window: MainWindow) -> None:
+def test_every_kind_starts_as_iraf_but_for_the_scale_of_flats(window: MainWindow) -> None:
     form = _open(window, "Combine", CombineForm)
     ui = form.form
     entries = {name: [box.itemText(row) for row in range(box.count())]
@@ -171,10 +171,15 @@ def test_every_kind_starts_as_iraf(window: MainWindow) -> None:
     assert entries == {"method": list(COMBINE_METHODS), "reject": list(REJECTIONS), "scale": list(SCALINGS)}
     for row, kind in enumerate(KINDS):
         form.form.kind.setCurrentIndex(row)
-        assert form.kind == kind and form.form.note.text() == f"as IRAF's {SETTINGS[kind]}"
+        assert form.kind == kind
+        note = "not as IRAF's flatcombine: scale" if kind == "flat" else f"as IRAF's {SETTINGS[kind]}"
+        assert ui.note.text() == note
         options = form.options()
         assert {name: options[name] for name in ("method", "reject", "scale")} == {
             name: COMBINE_PRESETS[kind][name] for name in ("method", "reject", "scale")}
+    assert ui.scale.currentText() == "median"
+    ui.scale.setCurrentText("mode")
+    assert ui.note.text() == "as IRAF's flatcombine"
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -224,7 +229,7 @@ def test_combine_options(window: MainWindow, qtbot: Any, files: list[Path], tmp_
     assert ui.minreplace.isEnabled() and ui.minreplace.text() == "2.5"
     assert ui.method.currentText() == "median" and ui.exposure.text() == "EXPTIME"  # kept for this kind
     form.ui.defaultsButton.click()
-    assert ui.note.text() == "as IRAF's flatcombine" and ui.blank.text() == "1.0"
+    assert ui.note.text() == "not as IRAF's flatcombine: scale" and ui.blank.text() == "1.0"
     assert ui.minreplace.text() == "1.0"
     ui.lsigma.setText("few")
     _run(form, qtbot)

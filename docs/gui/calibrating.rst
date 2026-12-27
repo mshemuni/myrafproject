@@ -31,7 +31,9 @@ Combine
 :menuselection:`Calibrate --> Combine` makes one image from many, pixel by pixel.
 
 - *Kind* sets the other options as IRAF's ``combine``, ``zerocombine``, ``darkcombine`` or ``flatcombine`` do. You can
-  change them, and a line under them says what is not as in IRAF. Each kind remembers its own options.
+  change them, and a line under them says what is not as in IRAF. Each kind remembers its own options. For flats it names
+  *scale* from the start: MYRaf scales them by their median, IRAF by their mode, which is less exact where the corners are
+  darker.
 - *Method* says how the values of a pixel become one: *average*, *median* or *sum*.
 - *Reject* leaves out values first, for example those a cosmic ray has hit. *minmax* leaves out the lowest and the highest.
   *avsigclip* and *sigclip* leave out what is too many sigma away.

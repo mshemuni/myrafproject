@@ -53,13 +53,16 @@ All images are made up. Parameters not given in a script have IRAF's defaults.
 The images are too small for the sampling of large ones (every j-th row and column) in the scaling statistics. That was
 compared on flats of 2048 x 2048 pixels in phase 9 (issue #100): the master flat was the same in every pixel.
 
-The same as IRAF: `combine` with every rejection, scaling and method, with masks, and its presets, to the last bit;
+The same as IRAF: `combine` with every rejection, scaling and method, with masks, and its presets (flats with
+`scale="mode"`), to the last bit;
 flats with dead pixels, corrected and combined, to the last bit;
 `imarith`, to the last bit; `ccdproc` and `imstat`, to rounding; the first step of the centring; the centroid of the sky's
 histogram; and the flux, magnitude and error that follow from a given sum and sky.
 
 Different on purpose, or because IRAF rounds; the tests have the limits:
 
+- `flatcombine` scales by the mode, `flat_combine` by the median: IRAF's estimate of the mode can be several percent off
+  where the corners of a flat are darker (question 109 of the plan).
 - `ccdproc`: IRAF divides by the flat's mean in the header (`CCDMEAN`, seven digits). After `flatcombine` this is not the
   mean of the master flat but an estimate from the means of the flats, so real images differ by a constant factor
   (7.5e-5 in phase 9). MYRaf uses the mean of the master flat.

@@ -3,7 +3,8 @@
 - CCDProc (``ccdproc``) corrects the files with a master zero, dark and flat,
   each chosen as in the other forms that take a second image.
 - Combine (``combine`` and its zero, dark and flat kinds) makes one file from
-  many. Each kind has its own options in the settings, IRAF's to begin with.
+  many. Each kind has its own options in the settings, IRAF's to begin with, but
+  flats are scaled by their median.
 - Cosmic clean (``cosmic_clean``) removes cosmic rays with L.A.Cosmic.
 
 The options are kept under v3's setting keys, with v3's numbers for the
@@ -31,6 +32,7 @@ from myraflib.files import read_kernel
 from myraflib.fits import Fits
 
 KINDS = ("plain", "zero", "dark", "flat")  # COMBINE_PRESETS, as the form lists them
+IRAF = {"flat": {"scale": "mode"}}  # what IRAF's task has otherwise than COMBINE_PRESETS
 SETTINGS = {"plain": "combine", "zero": "zerocombine", "dark": "darkcombine", "flat": "flatcombine"}  # and IRAF's tasks
 METHODS = ("average", "average", "median", "sum")  # by v3's number: it listed average and mean, which are the same
 CLIPPINGS = ("none", "sigclip", "minmax", "avsigclip")  # by v3's number; the last one is new in v4
@@ -170,7 +172,7 @@ class CombineForm(BaseForm):
 
     def _changed(self) -> list[str]:
         """Return the options in use that are not IRAF's for the kind chosen."""
-        own = {**COMBINE_PRESETS[self.kind], "minreplace": MINREPLACE}
+        own = {**COMBINE_PRESETS[self.kind], "minreplace": MINREPLACE, **IRAF.get(self.kind, {})}
         return [name for name, value in self.options().items() if value != own[name]]
 
     # ----- running ------------------------------------------------------------

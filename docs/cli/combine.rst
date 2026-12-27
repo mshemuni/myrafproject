@@ -19,7 +19,8 @@ myraf combine
 Examples
 --------
 
-``--kind`` chooses what IRAF's tasks ``zerocombine``, ``darkcombine`` and ``flatcombine`` do. Any option you add changes that.
+``--kind`` chooses what IRAF's tasks ``zerocombine``, ``darkcombine`` and ``flatcombine`` do, but flats are scaled by
+their median. Any option you add changes that.
 
 .. code-block:: console
 
@@ -54,7 +55,16 @@ What the kinds start with:
    * - ``flat``
      - average
      - values far from the others (avsigclip)
-     - the mode
+     - the median
+
+IRAF scales flats by their mode, the most frequent value. Where the corners of a flat are darker, no value is much more
+frequent than the others, and IRAF's estimate can be several percent off. Then pixels of the master flat can be wrong. The median
+does not have this problem. For the same master flat as IRAF's, add ``--scale mode``:
+
+.. code-block:: console
+
+   $ myraf combine "flat*.fits" --kind flat --scale mode --output master-flat-iraf.fits
+   wrote master-flat-iraf.fits
 
 Where the camera has dead pixels, a flat is 0 or below, and an image divided by it would be infinite there. So
 ``--kind flat`` first raises every pixel below 1 to 1, like ``minreplace`` of IRAF's ``ccdproc``. Correct the flats with the

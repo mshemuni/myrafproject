@@ -61,7 +61,8 @@ def _headers() -> dict[str, dict[str, str]]:
 @pytest.mark.parametrize("images", ["real", "short"])
 @pytest.mark.parametrize("task", ["zerocombine", "darkcombine", "flatcombine"])
 def test_presets(task: str, images: str, tmp_path: Path) -> None:
-    out = getattr(_stack(images), task.replace("combine", "_combine"))(tmp_path / "out.fits")
+    options = {"scale": "mode"} if task == "flatcombine" else {}  # MYRaf's own is the median (issue #214)
+    out = getattr(_stack(images), task.replace("combine", "_combine"))(tmp_path / "out.fits", **options)
     np.testing.assert_array_equal(out.data(), _golden(f"combine/{task}_{images}"))
     _check_header(out, f"{task}_{images}")
 
@@ -113,14 +114,14 @@ def _flats(name: str) -> FitsArray:
 def test_dead_pixels_of_flats(minreplace: int, tmp_path: Path) -> None:
     """Flats with dead pixels, corrected with the zero and combined, are IRAF's to the last bit."""
     out = _flats("flats/input_raw").zero_correction(_image("ccdproc/zero")).flat_combine(
-        tmp_path / "out.fits", minreplace=minreplace)
+        tmp_path / "out.fits", minreplace=minreplace, scale="mode")
     np.testing.assert_array_equal(out.data(), _golden(f"flats/minreplace_{minreplace}"))
     assert out.data().min() > 0
 
 
 def test_flats_with_a_mean_of_1(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """IRAF has nothing to correct in them, so it does not raise pixels; MYRaf knows them by their median."""
-    out = _flats("flats/input_normalised").flat_combine(tmp_path / "out.fits")
+    out = _flats("flats/input_normalised").flat_combine(tmp_path / "out.fits", scale="mode")
     np.testing.assert_array_equal(out.data(), _golden("flats/normalised"))
     assert "minreplace=1 is not used for 5 of 5 flats" in caplog.text
 

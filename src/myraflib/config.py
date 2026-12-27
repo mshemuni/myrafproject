@@ -57,15 +57,16 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "operations": {
         "arithmetic": {"operation": 0, "default_value": 0},
         "combine": {
-            # IRAF's options. method: average, mean (the same), median, sum; clipping: none, sigclip, minmax and,
-            # new in v4, avsigclip; weight, what the images are scaled by: None, mode, median, mean or a keyword.
+            # IRAF's options, but flats by the median. method: average, mean (the same), median, sum; clipping: none,
+            # sigclip, minmax and, new in v4, avsigclip; weight, what the images are scaled by: None, mode, median,
+            # mean or a keyword.
             "combine": {"method": 0, "clipping": 0, "weight": "None", "nlow": 1, "nhigh": 1, "nkeep": 1,
                         "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0},
             "zerocombine": {"method": 0, "clipping": 2, "weight": "None", "nlow": 0, "nhigh": 1, "nkeep": 1,
                             "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0},
             "darkcombine": {"method": 0, "clipping": 2, "weight": "EXPTIME", "nlow": 0, "nhigh": 1, "nkeep": 1,
                             "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0},
-            "flatcombine": {"method": 0, "clipping": 3, "weight": "mode", "nlow": 1, "nhigh": 1, "nkeep": 1,
+            "flatcombine": {"method": 0, "clipping": 3, "weight": "median", "nlow": 1, "nhigh": 1, "nkeep": 1,
                             "lsigma": 3.0, "hsigma": 3.0, "blank": 1.0, "minreplace": 1.0},
         },
         "transform": {

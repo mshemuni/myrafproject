@@ -7,8 +7,9 @@ images calibrated by IRAF are recognised too. Darks are scaled by exposure:
 their mean first. Results are float32 with the science image's header and WCS.
 
 Combining follows IRAF ``imcombine`` and its ``zerocombine``/``darkcombine``/
-``flatcombine`` presets. Flats are combined after their dead pixels were raised to
-a lowest value, IRAF's ``minreplace``, so that nothing is divided by 0.
+``flatcombine`` presets, but scales flats by their median, not by IRAF's mode.
+Flats are combined after their dead pixels were raised to a lowest value, IRAF's
+``minreplace``, so that nothing is divided by 0.
 """
 
 from __future__ import annotations

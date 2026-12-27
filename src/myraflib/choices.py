@@ -63,8 +63,9 @@ Scaling = Literal["none", "mode", "median", "mean", "exposure"]
 SCALINGS: tuple[Scaling, ...] = get_args(Scaling)
 
 # Every option of combine with IRAF's default (imcombine), then with those of zerocombine, darkcombine and flatcombine;
-# checked against IRAF's parameter files in phase 0. The rest reads them from here. Where they must be written out,
-# in the signatures and in the settings, which have v3's names and numbers, tests compare them with these.
+# checked against IRAF's parameter files in phase 0. Only the scale of flats is not IRAF's (question 109 of the plan).
+# The rest reads them from here. Where they must be written out, in the signatures and in the settings, which have v3's
+# names and numbers, tests compare them with these.
 
 #: Every option of ``combine`` with its default, which is that of IRAF's ``imcombine``.
 COMBINE_OPTIONS: dict[str, Any] = {
@@ -72,12 +73,13 @@ COMBINE_OPTIONS: dict[str, Any] = {
     "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0, "exposure": "EXPTIME"}
 #: The same for ``combine`` (``plain``), ``zero_combine``, ``dark_combine`` and ``flat_combine``, as in IRAF.
 #: Zeros and darks lose the highest value of each pixel, and darks are scaled with the exposure. Flats are
-#: scaled with their mode, lose values by ``avsigclip``, and have 1 where no value is left.
+#: scaled with their median, lose values by ``avsigclip``, and have 1 where no value is left. Only that median is
+#: not as in IRAF, which takes the ``mode``: it can be several percent off where the corners of a flat are darker.
 COMBINE_PRESETS: dict[str, dict[str, Any]] = {
     "plain": COMBINE_OPTIONS,
     "zero": {**COMBINE_OPTIONS, "reject": "minmax", "nlow": 0, "nhigh": 1},
     "dark": {**COMBINE_OPTIONS, "reject": "minmax", "nlow": 0, "nhigh": 1, "scale": "exposure"},
-    "flat": {**COMBINE_OPTIONS, "reject": "avsigclip", "scale": "mode", "blank": 1.0},
+    "flat": {**COMBINE_OPTIONS, "reject": "avsigclip", "scale": "median", "blank": 1.0},
 }
 
 

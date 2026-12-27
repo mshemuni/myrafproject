@@ -221,7 +221,7 @@ class Ui_Combine(object):
         self.kind.setItemText(3, QCoreApplication.translate("Combine", u"flat", None))
 
 #if QT_CONFIG(tooltip)
-        self.kind.setToolTip(QCoreApplication.translate("Combine", u"Each kind has its own options, IRAF's to begin with", None))
+        self.kind.setToolTip(QCoreApplication.translate("Combine", u"Each kind has its own options; the line below them says what is not as in IRAF", None))
 #endif // QT_CONFIG(tooltip)
         self.methodLabel.setText(QCoreApplication.translate("Combine", u"Method", None))
         self.method.setItemText(0, QCoreApplication.translate("Combine", u"average", None))

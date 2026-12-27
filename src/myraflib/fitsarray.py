@@ -776,8 +776,12 @@ class FitsArray(Batch, Operators):
         """Combine flat images into a master flat, like IRAF ``flatcombine``, and return it.
 
         It is the average of each pixel with ``avsigclip`` rejection, after the images are scaled to
-        the same mode; ``blank`` is 1. ``options`` are options of :meth:`combine` that change this;
+        the same median; ``blank`` is 1. ``options`` are options of :meth:`combine` that change this;
         ``save_to`` and ``overwrite`` are as there.
+
+        IRAF scales flats to the same mode. Its estimate of the mode can be several percent off where
+        the corners are darker, and then pixels of the master flat can be wrong. ``scale="mode"`` gives
+        IRAF's result.
 
         First, pixels below ``minreplace`` are raised to it, as in IRAF's ``ccdproc``, so that no image
         is divided by 0 where the camera has dead pixels. So correct the flats with the zero and the
@@ -914,10 +918,10 @@ class FitsArray(Batch, Operators):
         order  id x_centroid  mag
                      pix      mag
         ----- --- ---------- -----
-            1   5     120.03 18.83
+            1   5     120.02 18.83
             2   5     120.59 18.85
             3   5     121.46 18.84
-            4   5     122.18 18.84
+            4   5     122.19 18.84
         """
         options: dict[str, Any] = {
             "apertures": apertures, "annulus": annulus, "dannulus": dannulus, "zmag": zmag, "itime": itime,

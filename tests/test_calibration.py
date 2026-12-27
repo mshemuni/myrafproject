@@ -636,6 +636,21 @@ def test_presets_use_known_options() -> None:
         assert out.data.shape == (3, 4), name
 
 
+def test_flats_with_darker_corners_are_scaled_right(tmp_path: Path) -> None:
+    """IRAF's mode is off by percents for them, so ``flat_combine`` takes the median (issue #214)."""
+    random, levels = np.random.default_rng(3), np.linspace(32000, 15000, 8)
+    rows, columns = np.mgrid[-1:1:98j, -1:1:98j]
+    flat = (1 - 0.2 * (rows ** 2 + columns ** 2)) * random.normal(1, 0.01, rows.shape)  # the corners are 40% darker
+    images = FitsArray([Fits.from_data_header(random.poisson(level * flat).astype(np.float32), fits.Header())
+                        for level in levels])
+    off = {scale: np.abs(_calibration.scale_factors([image.ccd() for image in images], scale)
+                         / (levels / levels.mean()) - 1).max() for scale in ("mode", "median")}
+    assert off["median"] < 0.002 and off["mode"] > 0.03
+    own, median, mode = (images.flat_combine(tmp_path / f"{name}.fits", **options).data() for name, options in (
+        ("own", {}), ("median", {"scale": "median"}), ("mode", {"scale": "mode"})))
+    assert np.array_equal(own, median) and not np.array_equal(own, mode)
+
+
 def test_cosmic_clean_refuses_what_loses_the_pixels(science: Fits) -> None:
     before = science.data().copy()
     with pytest.raises(ValueError, match="gain=0 must be above 0"):

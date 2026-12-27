@@ -70,8 +70,8 @@ def register(subparsers: Any) -> None:
         covers=("combine", "zero_combine", "dark_combine", "flat_combine"))
     _common.add_files(parser)
     parser.add_argument("--kind", choices=tuple(COMBINE_PRESETS), default="plain",
-                        help="IRAF's presets: zero, dark, flat, or plain imcombine (default: plain); "
-                             "the options below change the preset")
+                        help="IRAF's presets: zero, dark, flat (but scaled by the median; --scale mode is as IRAF), "
+                             "or plain imcombine (default: plain); the options below change the preset")
     parser.add_argument("--method", choices=COMBINE_METHODS, help="how pixels are combined")
     parser.add_argument("--reject", choices=REJECTIONS, help="which pixels are rejected first")
     parser.add_argument("--scale", choices=SCALINGS, help="how images are scaled first")

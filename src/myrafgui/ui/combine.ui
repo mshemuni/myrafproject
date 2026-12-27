@@ -34,7 +34,7 @@
       </sizepolicy>
      </property>
      <property name="toolTip">
-      <string>Each kind has its own options, IRAF's to begin with</string>
+      <string>Each kind has its own options; the line below them says what is not as in IRAF</string>
      </property>
      <item>
       <property name="text">
