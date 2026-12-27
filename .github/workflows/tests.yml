@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-    branches: ["main", "v4-redesign"]
+    branches: ["main", "v4-redesign", "v4-llm-redesign"]
   pull_request:
 
 jobs:
