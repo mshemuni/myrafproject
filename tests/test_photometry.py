@@ -1,6 +1,7 @@
 """Photometry (IRAF phot style) and the tracking prediction step."""
 
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pytest
@@ -15,6 +16,7 @@ from astropy.wcs import WCS
 from myraflib import _photometry as P
 from myraflib.errors import HeaderKeyError, NotSolvedError, ShapeMismatchError
 from myraflib.fits import Fits
+from myraflib.fitsarray import FitsArray
 
 SKY = 100.0
 SIGMA = 1.5
@@ -384,6 +386,25 @@ def test_invalid_settings() -> None:
         P.photometry(ccd, [1, 2], [1, 2], ids=[1])
     with pytest.raises(ShapeMismatchError):
         P.photometry(ccd, [1, 2], [1, 2], flags=[""])
+
+
+@pytest.mark.parametrize("exposure, said", [
+    (60, "EXPTIME is 60 "), ("2.5", "EXPTIME is 2.5 "), (1, ""), (0, ""), ("", ""), (None, "")])
+def test_an_exposure_that_is_not_used_is_said(exposure: Any, said: str, caplog: pytest.LogCaptureFixture) -> None:
+    ccd = _ccd(_star_image(), **({} if exposure is None else {"EXPTIME": exposure}))
+    table = P.photometry(ccd, 50, 40)
+    assert table.meta["itime"] == 1 and len(caplog.messages) == bool(said) and said in "".join(caplog.messages)
+    caplog.clear()
+    given = P.photometry(ccd, 50, 40, itime=1)  # on purpose
+    assert caplog.messages == [] and given["mag"][0] == table["mag"][0]
+
+
+def test_an_exposure_that_is_not_used_is_said_once_for_a_batch(caplog: pytest.LogCaptureFixture) -> None:
+    images = FitsArray([Fits(ccd=_ccd(_star_image(), EXPTIME=seconds)) for seconds in (1, 30, 60)])
+    for options in ({}, {"track": True}):
+        images.photometry([[50, 40]], **options)
+        assert len(caplog.messages) == 1 and "EXPTIME is 30 " in caplog.text and "2 of 3 images" in caplog.text
+        caplog.clear()
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), np.float32("nan")])

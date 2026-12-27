@@ -23,6 +23,7 @@ from myrafgui import style
 from myrafgui.choosing import ImageBox
 from myrafgui.forms.base import BaseForm, Operation, read_number
 from myrafgui.forms.header import HeaderKeywords
+from myrafgui.jobs import warnings_of_the_library
 from myrafgui.picking import Point
 from myrafgui.positions import PositionsBox
 from myrafgui.ui.ui_photometry import Ui_Photometry
@@ -53,6 +54,7 @@ class PhotometryForm(BaseForm):
         self.form = Ui_Photometry()
         self.form.setupUi(self.ui.body)
         self.tracked = False  # whether the last run tracked the stars
+        self.warnings: list[str] = []  # what the library said in the last run
         self.ui.formLayout.setStretchFactor(self.ui.body, 1)  # the list takes the window's free height
         for page, button in enumerate((self.form.starsTab, self.form.optionsTab, self.form.headersTab)):
             style.set_role(button, "switcher")
@@ -66,6 +68,7 @@ class PhotometryForm(BaseForm):
         self.form.headersLayout.addWidget(self.headers)
         for box in (self.form.itime, self.form.epadu):
             search_list(box)
+        cast(QtWidgets.QLineEdit, self.form.itime.lineEdit()).setPlaceholderText("1")
         self.headers.header.changed.connect(self._offer)
         self.form.track.toggled.connect(self._update_fields)
         self.form.calgorithm.currentIndexChanged.connect(self._update_fields)
@@ -84,11 +87,11 @@ class PhotometryForm(BaseForm):
         return {"ZMag": self.form.zmag, **{f"{SETTINGS}.{name}": field for name, field in names.items()}}
 
     def load_settings(self, read: Callable[[str], Any] | None = None) -> None:
-        """Fill the fields; v3's empty list of apertures and its exposure "None" are IRAF's defaults."""
+        """Fill the fields; v3's empty list of apertures and its exposure "None" stand for IRAF's defaults."""
         read = read or config.get
         super().load_settings(read)
-        if self.form.itime.currentText().strip().lower() in ("", "none"):
-            self.form.itime.setEditText("1")
+        if self.form.itime.currentText().strip().lower() == "none":
+            self.form.itime.setEditText("")
         radii = read(f"{SETTINGS}.apertures") or config.default(f"{SETTINGS}.apertures")
         self.form.apertures.setText(" ".join(str(radius) for radius in radii))
         for box, name in ((self.form.salgorithm, "salgorithm"), (self.form.calgorithm, "calgorithm")):
@@ -159,21 +162,33 @@ class PhotometryForm(BaseForm):
             return cast("float | str", value)
 
         centring = form.calgorithm.currentText()
+        given = bool(form.itime.currentText().strip())  # else the library's own, with its warning
         options: dict[str, Any] = {
             "apertures": read_apertures(form.apertures.text()), "annulus": number(form.annulus, "sky ring's radius"),
             "dannulus": number(form.dannulus, "sky ring's width"), "salgorithm": form.salgorithm.currentText(),
             "calgorithm": None if centring == AUTO else centring, "cbox": number(form.cbox, "centring box"),
-            "zmag": number(form.zmag, "zero point"), "itime": number_or_key(form.itime, "exposure time"),
+            "zmag": number(form.zmag, "zero point"),
+            "itime": number_or_key(form.itime, "exposure time") if given else None,
             "epadu": number_or_key(form.epadu, "gain"), "readnoise": number(form.readnoise, "read noise"),
             "headers": self.headers.chosen(), "fwhm_gauss": form.fwhmGauss.isChecked(), "track": track,
         }
         self.tracked = track
-        return lambda images: images.photometry(
-            points or None, reference=0 if path is None else Fits.from_path(path), **options)
+        self.warnings = warnings = []
+
+        def measure(images: Any) -> Any:
+            with warnings_of_the_library() as said:
+                table = images.photometry(points or None, reference=0 if path is None else Fits.from_path(path),
+                                          **options)
+            warnings.extend(said)
+            return table
+
+        return measure
 
     def done(self, result: Any) -> None:
-        """Open the table; after tracking, mark where the stars were measured and say how the images were placed."""
+        """Open the table and show the warnings; after tracking, mark the stars and say how the images were placed."""
         window = self.main.show_table(result, f"{self.title} · {self.subject}")
+        for text in self.warnings:
+            self.main.show_message(f"{self.title}: {text}")
         if self.tracked:
             window.show_marks()
             counts = Counter(result.meta["tracking"].values())

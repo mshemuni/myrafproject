@@ -340,7 +340,7 @@
           <bool>true</bool>
          </property>
          <property name="toolTip">
-          <string>Seconds, or the header keyword that has them, such as EXPTIME (IRAF's itime)</string>
+          <string>Seconds, or the header keyword that has them, such as EXPTIME (IRAF's itime). Empty: 1 second.</string>
          </property>
         </widget>
        </item>

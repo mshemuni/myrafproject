@@ -111,7 +111,7 @@ class ImageOps(Protocol):
 
     def photometry(
         self, xs: Any, ys: npt.ArrayLike | None = ..., apertures: float | Sequence[float] = ..., annulus: float = ...,
-        dannulus: float = ..., zmag: float = ..., itime: float | str = ..., epadu: float | str = ...,
+        dannulus: float = ..., zmag: float = ..., itime: float | str | None = ..., epadu: float | str = ...,
         readnoise: float = ..., calgorithm: str = ..., cbox: float = ..., salgorithm: str = ...,
         headers: Sequence[str] | None = ..., fwhm_gauss: bool = ...,
     ) -> QTable: ...

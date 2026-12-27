@@ -312,7 +312,7 @@ class Ui_Photometry(object):
 #endif // QT_CONFIG(tooltip)
         self.itimeLabel.setText(QCoreApplication.translate("Photometry", u"Exposure time", None))
 #if QT_CONFIG(tooltip)
-        self.itime.setToolTip(QCoreApplication.translate("Photometry", u"Seconds, or the header keyword that has them, such as EXPTIME (IRAF's itime)", None))
+        self.itime.setToolTip(QCoreApplication.translate("Photometry", u"Seconds, or the header keyword that has them, such as EXPTIME (IRAF's itime). Empty: 1 second.", None))
 #endif // QT_CONFIG(tooltip)
         self.epaduLabel.setText(QCoreApplication.translate("Photometry", u"Gain", None))
 #if QT_CONFIG(tooltip)

@@ -743,7 +743,7 @@ class Fits(StoredImage, Operators):
 
     def photometry(
         self, xs: Any, ys: npt.ArrayLike | None = None, apertures: float | Sequence[float] = 3.0, annulus: float = 10.0,
-        dannulus: float = 10.0, zmag: float = 25.0, itime: float | str = 1.0, epadu: float | str = 1.0,
+        dannulus: float = 10.0, zmag: float = 25.0, itime: float | str | None = None, epadu: float | str = 1.0,
         readnoise: float = 0.0, calgorithm: str = "none", cbox: float = 5.0, salgorithm: str = "mode",
         headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
     ) -> QTable:
@@ -758,7 +758,8 @@ class Fits(StoredImage, Operators):
         - ``zmag``: the magnitude of a flux of 1 per second.
         - ``itime``, ``epadu``: the exposure in seconds and the gain in electrons per ADU: a number, or
           the header keyword that holds it, such as ``"EXPTIME"``. The magnitudes and the time in the
-          table are only right with the true exposure.
+          table are only right with the true exposure. Without ``itime`` it is 1 second, as in IRAF,
+          and a warning says so when the header has another one in ``EXPTIME``.
         - ``salgorithm``: the sky's level in the ring: its ``mode``, ``median``, ``mean`` or ``centroid``.
         - ``calgorithm``: ``none`` measures at the positions given, ``centroid`` first finds each star's
           centre in a box of ``cbox`` pixels.

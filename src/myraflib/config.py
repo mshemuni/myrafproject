@@ -79,7 +79,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "photometry": {
             # IRAF's options. kind: v3's choice of back end, which v4 does not have.
             "kind": 0,
-            "exposure": "1",  # itime: seconds, or a header keyword; v3's "None" counts as 1
+            "exposure": "",  # itime: seconds, or a header keyword; empty, as v3's "None", when none is given
             "apertures": [3.0],
             "headers_to_extract": [],
             "annulus": 10.0, "dannulus": 10.0, "salgorithm": "mode", "calgorithm": "auto", "cbox": 5.0, "epadu": "1",
