@@ -21,6 +21,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--rms", action="store_true", help="with --output-dir, save the RMS maps instead")
     parser.add_argument("--overwrite", action="store_true", help="replace files that already exist")
     _common.add_format(parser, "background_level")
+    _common.add_examples(parser, 'myraf background "reduced/*.fits"', "myraf background image.fits -o sky")
 
     parser = _common.add_command(subparsers, "extract", run_extract,
                                  "Find sources, SExtractor style (photutils SourceCatalog).", covers=("extract",))
@@ -35,6 +36,7 @@ def register(subparsers: Any) -> None:
     _add_mesh(parser)
     _common.add_origin(parser)
     _common.add_format(parser, "extract")
+    _common.add_examples(parser, "myraf extract image.fits --threshold 3 --save sources.ecsv")
 
     parser = _common.add_command(subparsers, "daofind", run_daofind,
                                  "Find stars with DAOFIND (photutils DAOStarFinder), IRAF's defaults.",
@@ -55,6 +57,11 @@ def register(subparsers: Any) -> None:
                         help="leave out stars near the edge (default: no)")
     _common.add_origin(parser)
     _common.add_format(parser, "daofind")
+    _common.add_examples(
+        parser,
+        "myraf daofind image.fits --fwhm 5 --threshold 10 --save stars.ecsv",
+        "myraf daofind image.fits --fwhm 5 --threshold 10 --columns id flux --sort -flux --limit 5",
+    )
 
 
 def _add_mesh(parser: argparse.ArgumentParser) -> None:

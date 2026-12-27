@@ -26,6 +26,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--overwrite", action="store_true", help="replace files that already exist there")
     _common.add_run(parser)
     _common.add_format(parser)
+    _common.add_examples(parser, "myraf analyze", "myraf analyze --restore myraf-laptop-4242-k3x9 -o rescued")
 
 
 def run_analyze(args: argparse.Namespace) -> int:

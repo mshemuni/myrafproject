@@ -18,6 +18,7 @@ def register(subparsers: Any) -> None:
     _common.add_format(parser, "header")
     parser.add_argument("--cards", action="store_true",
                         help="print each header as its FITS cards instead of a table")
+    _common.add_examples(parser, "myraf header image.fits", "myraf header image.fits --cards")
 
     parser = _common.add_command(subparsers, "hedit", run_hedit,
                                  "Set or delete header keywords, like IRAF hedit: in the files themselves, or in "
@@ -33,6 +34,11 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--value-is-key", action="store_true",
                         help="each --value names a keyword whose value is copied, like IRAF's (keyword)")
     _common.add_output(parser)
+    _common.add_examples(
+        parser,
+        'myraf hedit "night/*.fits" -k OBSERVER -v "A. Reader" -o edited',
+        'myraf hedit "night/*.fits" -k DATE-RAW -v DATE-OBS --value-is-key -o copied',
+    )
 
     parser = _common.add_command(subparsers, "hselect", run_hselect,
                                  "Print chosen header keywords of FITS files, like IRAF hselect.",
@@ -41,6 +47,7 @@ def register(subparsers: Any) -> None:
     attach(parser.add_argument("--keys", "-k", nargs="+", action="extend", required=True, metavar="KEY",
                                help="the keywords (-k A B or -k A -k B)"), header_keys)
     _common.add_format(parser, "hselect")
+    _common.add_examples(parser, 'myraf hselect "night/*.fits" -k IMAGETYP FILTER EXPTIME')
 
     parser = _common.add_command(subparsers, "group", run_group,
                                  "Group FITS files by the values of header keywords (e.g. FILTER).",
@@ -49,12 +56,14 @@ def register(subparsers: Any) -> None:
     attach(parser.add_argument("--keys", "-k", nargs="+", action="extend", required=True, metavar="KEY",
                                help="the keywords to group by (-k A B or -k A -k B)"), header_keys)
     _common.add_format(parser)
+    _common.add_examples(parser, 'myraf group "night/*.fits" -k IMAGETYP FILTER')
 
     parser = _common.add_command(subparsers, "history", run_history, "Print the operations recorded in headers.",
                                  covers=("history",))
     _common.add_files(parser)
     parser.add_argument("--all", action="store_true", help="every HISTORY card, not only MYRaf's entries")
     _common.add_format(parser, "history")
+    _common.add_examples(parser, 'myraf history "reduced/*.fits"')
 
     parser = _common.add_command(subparsers, "hcalc", run_hcalc,
                                  "Header calculator: shift times, or compute JD, HJD, BJD and airmass.",
@@ -72,6 +81,7 @@ def register(subparsers: Any) -> None:
     shift.add_argument("--output-key", default="MY-DATE",
                        help="the keyword to write (default: MY-DATE; the same as --key replaces the time)")
     _common.add_output(shift)
+    _common.add_examples(shift, 'myraf hcalc shift "night/*.fits" --amount -3 --unit h -o utc')
 
     timing = actions.add_parser("timing", help="compute JD, HJD, BJD, airmass and altitude",
                                 description="Compute JD (UTC), HJD (UTC), BJD (TDB), airmass (IRAF setairmass) "
@@ -104,6 +114,12 @@ def register(subparsers: Any) -> None:
     timing.add_argument("--dry-run", action="store_true", help="only print the values; change no file")
     _common.add_output(timing)
     _common.add_format(timing, "timing")
+    _common.add_examples(
+        timing,
+        'myraf hcalc timing "reduced/*.fits" --target "20:20:00 +04:38:00" --site 36.82 30.34 2500 -o timed',
+        'myraf hcalc timing "reduced/*.fits" --target "20:20:00 +04:38:00" --site 36.82 30.34 2500 --dry-run',
+    )
+    _common.add_examples(parser, *_common.EXAMPLES[shift.prog], _common.EXAMPLES[timing.prog][0])
 
 
 def run_header(args: argparse.Namespace) -> int:

@@ -16,6 +16,11 @@ def register(subparsers: Any) -> None:
     _common.add_files(parser)
     _common.add_positions(parser, sky=False)
     _common.add_format(parser, "pixels_to_skys")
+    _common.add_examples(
+        parser,
+        "myraf p2s image.fits --xy 75 28",
+        "myraf p2s image.fits -p stars.ecsv --save sky.ecsv",
+    )
 
     parser = _common.add_command(subparsers, "s2p", run_s2p, "Convert sky positions to pixel positions (WCS).",
                                  covers=("skys_to_pixels",))
@@ -29,6 +34,7 @@ def register(subparsers: Any) -> None:
                         help="declinations, one per --ra (a negative sexagesimal one needs --sky)")
     _common.add_origin(parser)
     _common.add_format(parser, "skys_to_pixels")
+    _common.add_examples(parser, 'myraf s2p image.fits --sky "20:20:00 +04:38:00"')
 
     parser = _common.add_command(subparsers, "map2sky", run_map2sky,
                                  "List the Simbad objects inside images (needs a network).", covers=("map_to_sky",))
@@ -38,6 +44,7 @@ def register(subparsers: Any) -> None:
                                     "(default: the edit.wcs.simbad_server setting)"), simbad_servers)
     _common.add_origin(parser)
     _common.add_format(parser, "map_to_sky")
+    _common.add_examples(parser, "myraf map2sky image.fits --save objects.ecsv")
 
     parser = _common.add_command(subparsers, "solve", run_solve,
                                  "Plate solve images with astrometry.net (needs a network and an API key).",
@@ -48,6 +55,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--force-image-upload", action="store_true",
                         help="upload the image instead of the sources MYRaf finds")
     _common.add_output(parser)
+    _common.add_examples(parser, 'myraf solve "reduced/*.fits" -o solved')
 
 
 def run_p2s(args: argparse.Namespace) -> int:

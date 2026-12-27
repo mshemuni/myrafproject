@@ -9,7 +9,10 @@ Each command does one thing to one file or to many. ``myraf --help`` lists the c
 about one as its page here. :doc:`common` explains what they share, above all when a command changes your files, and
 :doc:`completion` how the :kbd:`Tab` key can finish what you type.
 
-The examples use images like the sample that comes with MYRaf. This makes it:
+The first examples of a page are those of ``--help``. Put your own files in the place of ``night/*.fits`` (raw images),
+``reduced/*.fits`` (corrected ones), ``image.fits`` and ``stars.ecsv`` (a table that :doc:`daofind` saved).
+
+The others use images like the sample that comes with MYRaf. This makes it:
 
 .. code-block:: bash
 

@@ -33,4 +33,4 @@ mypy
 tox -e docs                     # every warning is an error
 ```
 
-Run the test files that your change touches, and `tests/test_docs.py`, `tests/test_parameters.py` and `tests/test_public.py` when you add or rename anything public. A new command needs a page in `docs/cli`, a new method a line in `docs/api`.
+Run the test files that your change touches, and `tests/test_docs.py`, `tests/test_parameters.py` and `tests/test_public.py` when you add or rename anything public. A new command needs an example in its help (`_common.add_examples`) and a page in `docs/cli`, a new method a line in `docs/api`.

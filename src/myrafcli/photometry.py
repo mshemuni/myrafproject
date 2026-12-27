@@ -52,6 +52,11 @@ def register(subparsers: Any) -> None:
                         help="with --track, the reference: a position among FILE (from 0) or an image file "
                              "(default: 0)")
     _common.add_format(parser, "photometry")
+    _common.add_examples(
+        parser,
+        "myraf phot image.fits -p stars.ecsv -a 5 --itime EXPTIME --epadu GAIN",
+        'myraf phot "reduced/*.fits" -p stars.ecsv --track -a 5 --itime EXPTIME --epadu GAIN --save phot.ecsv',
+    )
 
 
 def run_phot(args: argparse.Namespace) -> int:

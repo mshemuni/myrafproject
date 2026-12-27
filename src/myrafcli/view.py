@@ -28,6 +28,11 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--positions", "-p", metavar="TABLE", help="circle the positions in this table file")
     parser.add_argument("--sky", action="append", metavar="'RA DEC'", help="circle a sky position (repeat for more)")
     _common.add_origin(parser)
+    _common.add_examples(
+        parser,
+        "myraf show image.fits -p stars.ecsv --output stars.png",
+        'myraf show "reduced/*.fits" --output night.gif',
+    )
 
     parser = _common.add_command(subparsers, "value", run_value, "Print pixel values at whole-pixel positions.",
                                  covers=("value",))
@@ -36,6 +41,7 @@ def register(subparsers: Any) -> None:
                         help="a pixel: column X, row Y (repeat for more)")
     _common.add_origin(parser)
     _common.add_format(parser, "value")
+    _common.add_examples(parser, "myraf value image.fits --xy 75 28 --xy 80 82")
 
     parser = _common.add_command(subparsers, "info", run_info,
                                  "Print what images are: size, filter, exposure, sky position, corrections; and the "
@@ -45,12 +51,18 @@ def register(subparsers: Any) -> None:
                         help="read the pixels too: the sky, the width (fwhm) and number of the stars, and the "
                              "saturated pixels; not needed when --columns or --sort names one of these")
     _common.add_format(parser, "info")
+    _common.add_examples(parser, 'myraf info "night/*.fits"', "myraf info image.fits --stars -f compact")
 
     parser = _common.add_command(subparsers, "stat", run_stat,
                                  "Print image statistics (npix, mean, stddev, min, max), like IRAF imstatistics.",
                                  covers=("imstat",))
     _common.add_files(parser)
     _common.add_format(parser, "imstat")
+    _common.add_examples(
+        parser,
+        'myraf stat "night/*.fits"',
+        'myraf stat "night/*.fits" --columns image mean --sort -mean --limit 5',
+    )
 
 
 def run_show(args: argparse.Namespace) -> int:

@@ -30,9 +30,30 @@ FORMAT_VARIABLE = "MYRAF_FORMAT"  # the format of tables for all commands, in th
 COMMANDS: dict[str, tuple[str, ...]] = {}
 """Every command, with the library methods it calls (read by the parity test)."""
 
+EXAMPLES: dict[str, tuple[str, ...]] = {}
+"""The examples of every command, also of ``myraf hcalc timing`` and the like (read by the docs and the tests)."""
+
 
 class UsageError(Exception):
     """The command line asks for something that cannot be done (printed as one line, exit code 2)."""
+
+
+class _Help(argparse.HelpFormatter):
+    """The help of a command: as always, but its examples keep their lines."""
+
+    def _fill_text(self, text: str, width: int, indent: str) -> str:
+        return text if text.startswith("examples:\n") else super()._fill_text(text, width, indent)
+
+
+def add_examples(parser: argparse.ArgumentParser, *examples: str) -> None:
+    """Put examples at the end of the help of a command; all commands use the same files in them.
+
+    These are ``night/*.fits`` (raw), ``master/zero.fits``, ``reduced/*.fits``, ``image.fits`` and ``stars.ecsv``. The
+    tests run the examples. One that would change files has ``-o``.
+    """
+    EXAMPLES[parser.prog] = examples
+    parser.formatter_class = _Help
+    parser.epilog = "\n  ".join(["examples:", *examples])
 
 
 def add_command(subparsers: Any, name: str, func: Handler, help: str,
