@@ -86,6 +86,7 @@ def test_it_collects_when_python_would(counts: tuple[int, ...], limits: tuple[in
 
 
 def test_garbage_that_has_become_old_goes_too(qapp: QtCore.QCoreApplication) -> None:
+    gc.collect()  # Python counts the rounds from 0 again: the tests before may have left any number
     thing = Thing()
     gc.collect(0)  # it is not a new object any more
     old = weakref.ref(thing)
