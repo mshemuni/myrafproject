@@ -28,6 +28,7 @@ from myrafgui.widgets import FITS_FILES, Toaster  # noqa: E402
 from myraflib.config import config  # noqa: E402
 from myraflib.errors import Cancelled  # noqa: E402
 from myraflib.fits import Fits  # noqa: E402
+from myraflib.fitsarray import FitsArray  # noqa: E402
 
 
 @pytest.fixture
@@ -604,6 +605,23 @@ def test_logging_goes_to_the_settings_folder(config_folder: Path) -> None:
         assert logging.getLogger("myraflib").level == logging.DEBUG
     finally:
         for name in ("myraflib", "myrafgui"):
+            logging.getLogger(name).removeHandler(handler)
+            logging.getLogger(name).setLevel(logging.NOTSET)
+        handler.close()
+
+
+def test_the_log_has_the_warnings_of_workers_once(config_folder: Path, frames: list[Path]) -> None:
+    for path in frames:
+        fits.setval(path, "BUNIT", value="strange")
+    handler = app.setup_logging()
+    try:
+        FitsArray.from_paths(frames, workers=2).imstat()
+        handler.flush()
+        (line,) = [line for line in (config_folder / app.LOG_FILE).read_text().splitlines() if " WARNING " in line]
+        assert line.endswith("myraflib._storage: unreadable BUNIT 'strange', using ADU "
+                             "(4 of 4 images, the first is frame0.fits)")
+    finally:
+        for name in app.PACKAGES:
             logging.getLogger(name).removeHandler(handler)
             logging.getLogger(name).setLevel(logging.NOTSET)
         handler.close()

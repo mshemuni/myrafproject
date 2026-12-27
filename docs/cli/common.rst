@@ -165,6 +165,14 @@ Several processes share the work, half as many as the computer has CPUs. ``--wor
 ``myraf config set workers 4`` for all. ``--quiet`` (``-q``) hides the progress bar and the notes. :kbd:`Ctrl+C` stops a command;
 the files that are finished are kept.
 
+A warning that is the same for several files is said once, at the end, with their number:
+
+.. code-block:: text
+
+   WARNING: myraflib._timing: the target is below the horizon: it has no airmass (12 of 12 images, the first is obj-00.fits)
+
+To see it for each file, and which process it comes from, use ``myraf --log-level DEBUG`` before the name of the command.
+
 Settings
 --------
 

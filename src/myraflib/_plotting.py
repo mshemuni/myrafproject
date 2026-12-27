@@ -10,7 +10,6 @@ Jupyter notebook :func:`show` draws below the cell instead.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -19,9 +18,10 @@ import numpy as np
 import numpy.typing as npt
 from astropy.table import QTable
 
+from myraflib import _log
 from myraflib.utils import Checker
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 CMAP = "Greys_r"
 

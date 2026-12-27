@@ -17,7 +17,6 @@ Pixels are read in their stored type; nothing is changed in place.
 
 from __future__ import annotations
 
-import logging
 import warnings
 from typing import Any
 
@@ -32,10 +31,11 @@ from photutils.segmentation import SegmentationImage, SourceCatalog, SourceFinde
 from photutils.segmentation.deblend import DeblendWarning
 from photutils.utils import NoDetectionsWarning
 
+from myraflib import _log
 from myraflib._ccd import ccd_like
 from myraflib.utils import Fixer
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 # SExtractor's default filter (default.conv): a 3x3 pyramid.
 SEXTRACTOR_KERNEL = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]], dtype=np.float64) / 16

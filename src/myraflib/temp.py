@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import atexit
 import json
-import logging
 import os
 import shutil
 import socket
@@ -38,13 +37,13 @@ from typing import TYPE_CHECKING, Any
 import psutil
 from astropy.table import QTable
 
-from myraflib import _writing
+from myraflib import _log, _writing
 from myraflib._version import __version__
 
 if TYPE_CHECKING:
     from myraflib.fits import Fits
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 MANIFEST = "manifest.json"
 

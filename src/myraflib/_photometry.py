@@ -22,7 +22,6 @@ aperture.
 
 from __future__ import annotations
 
-import logging
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -40,13 +39,13 @@ from astropy.wcs import WCS
 from photutils.aperture import CircularAnnulus, CircularAperture
 from scipy.ndimage import maximum_filter, uniform_filter
 
-from myraflib import _header, _sky, _timing
+from myraflib import _header, _log, _sky, _timing
 from myraflib._version import __version__
 from myraflib.choices import BACKENDS, CENTER_ALGORITHMS, SKY_ALGORITHMS
 from myraflib.errors import CoordinateError
 from myraflib.utils import Checker, Fixer
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 METHOD = BACKENDS[0]
 

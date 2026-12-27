@@ -40,6 +40,7 @@ src/myraflib/
   _batch.py          what FitsArray is built on: the list, and one method for every image, in this process or in several (issue #136)
   _output.py         where the images that a batch makes go: their file names, a folder, temporary files, or several images of one file in place (issue #136)
   protocol.py        ImageOps Protocol: shared method list, checked by mypy
+  _log.py            the loggers of all modules, which say the same warning once for a batch (issue #210)
   _operation.py      marks for the methods that make images: what save_to does, and its text in the docstrings; the operators + - * / ** of both classes
   errors.py          exceptions (from error.py)
   _storage.py        lazy loading path -> CCDData, unit from BUNIT else ADU, WCS keywords put back into the header, save() and dtype choice
@@ -336,7 +337,7 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 - `s2p` accepts degrees or sexagesimal strings, the same as `Fits.skys_to_pixels`.
 - `myraf show` needs no Qt: it draws with matplotlib, which uses Qt when `myraf[gui]` is installed and Tk (`tkinter`) otherwise. `myraf show --output preview.png` saves the image instead of opening a window, so it also works over SSH and on headless servers. When no window can open, `myraf show` prints a one-line message pointing to `--output`, `python3-tk` or `myraf[gui]` instead of doing nothing. In a Jupyter notebook, `Fits.show` draws the image below the cell (since v0.0.128).
 - Expected errors (missing file, unsolved plate, bad operator) print a one-line message and exit with a non-zero code. What the library advises in terms of Python ("use overwrite=True", "FitsArray.from_cube") is said in those of the command line ("use --overwrite", "myraf from-cube"); see "Errors". `--debug` shows the full traceback.
-- `--log-level` sets the logging level (default WARNING).
+- `--log-level` sets the logging level (default WARNING). The same warning is said once for a batch (question 101); with `DEBUG` for every image, with the number of the worker.
 - `myraf --version` prints the package version.
 - `main(argv)` takes its arguments as a list, so tests can call it directly without starting a new process.
 
@@ -781,12 +782,20 @@ Decide these before writing code. Each one names the place in this plan it affec
     - All commands that have `--save` have them. The file of `--save` is always the whole table: the options are about what is printed.
     - Where rows are left out, the output says how many there are: `# rows: 10 of 1725, ...` in the first line, and `total_rows` in JSON.
     - A name that is no column is refused before the work, with the names there are. So `myraflib.choices.TABLE_COLUMNS` has the columns of every result table; Tab completion takes them from there, and a test compares them with the results.
+101. ~~**The same warning for every image of a batch**~~ Decided in v0.0.162 ([#210](https://github.com/mshemuni/myrafproject/issues/210)): it is said once, at the end of the operation, with the number of images and the first of them: `the target is below the horizon: it has no airmass (12 of 12 images, the first is obj-00.fits)`. Up to three images are all named.
+    - Two warnings are the same when they differ only in numbers and in the name of the image. Another reason is another warning, and so is another value in quotes, such as `unreadable BUNIT 'counts'`.
+    - One cause gives one warning: `timing` says that there is no airmass, and `set_timing` does not repeat that it was not written.
+    - It holds for every method of `FitsArray`, with one process and with several, on the command line and in the window. Workers send their warnings to the main process, which says them. Before, they were only on the standard error, and the window's log did not have them. Warnings of other packages in workers come the same way.
+    - With the level `DEBUG` nothing is put together: every image has its own line, at once, with its name and the number of the worker.
+    - An operation on one image says what it said before.
+    - All modules of `myraflib` get their logger from `myraflib/_log.py`, which does this.
 
 ## Version
-The document is at **v0.0.161**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.162**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.162 | 2026-12-27 | The same warning is said once for a batch, with the number of images and the first of them; the warnings of workers reach the main process, and so the window's log (question 101, issue #210). |
 | v0.0.161 | 2026-12-27 | `--columns`, `--sort` and `--limit` choose what is printed of a table, in every format; the columns of all result tables are in `choices.TABLE_COLUMNS` (question 100, issue #201). |
 | v0.0.160 | 2026-12-27 | A fourth format for tables, `compact`, made in the library like the others; `MYRAF_FORMAT` and the setting `format` choose one for all commands, and `--save` writes the whole table to a file (question 99, issue #209). |
 | v0.0.159 | 2026-12-27 | A guide for LLMs in the package, read with `myraf guide` or `myraflib.guide()`, with a limit of 3500 characters (question 98, issue #206); `llms.txt` from the docs build, errors that name what took the place of `output` and `override`, and `AGENTS.md`. |

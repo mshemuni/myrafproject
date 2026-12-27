@@ -9,7 +9,6 @@ stacked into one. What can be done with the images, and everything others may us
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Iterator, Sequence
 from contextlib import nullcontext
 from pathlib import Path
@@ -19,7 +18,7 @@ import numpy as np
 import numpy.typing as npt
 from astropy.table import MaskedColumn, QTable, vstack
 
-from myraflib import _worker, _writing, temp
+from myraflib import _log, _worker, _writing, temp
 from myraflib._output import InPlace, Name, Output, file_name, frame_name
 from myraflib.config import config
 from myraflib.errors import Cancelled, FileFormatError
@@ -27,7 +26,7 @@ from myraflib.fits import Fits
 from myraflib.protocol import CancelEvent, Progress
 from myraflib.utils import Checker
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 HEADER_ONLY = {"shift_time", "set_timing", "solve_field"}  # the operations that leave the pixels as they are
 
@@ -160,15 +159,22 @@ class Batch:
             Checker.length(name, values, len(self))
         extras = [{name: values[index] for name, values in per_image.items()} for index in range(len(self))]
         workers = min(config.worker_count(self.workers), len(self)) if parallel and len(self) > 1 else 1
-        if workers > 1:
-            return self._in_workers(method, args, kwargs, extras, output, workers, desc)
+        with _log.batch(image.label for image in self._images):
+            if workers > 1:
+                return self._in_workers(method, args, kwargs, extras, output, workers, desc)
+            return self._here(method, args, kwargs, extras, output, desc)
+
+    def _here(self, method: str, args: Sequence[Any], kwargs: dict[str, Any], extras: list[dict[str, Any]],
+              output: Output | InPlace | None, desc: str | None) -> list[Any]:
+        """Run ``method`` on every image in this process (see :meth:`_each`)."""
         results = []
         bar = _worker.open_progress(self.progress, desc or method, [len(self)])
         try:
             for index, image in enumerate(self._images):
                 _worker.check_cancel(self.cancel)
                 was_loaded = image._is_loaded()
-                result = getattr(image, method)(*args, **kwargs, **extras[index])
+                with _log.image(image.label):
+                    result = getattr(image, method)(*args, **kwargs, **extras[index])
                 if not was_loaded:
                     image._unload()
                 results.append(output.keep(index, result) if output is not None else result)

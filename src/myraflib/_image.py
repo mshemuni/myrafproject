@@ -20,7 +20,7 @@ import numpy.typing as npt
 from astropy.io import fits
 from astropy.nddata import CCDData
 
-from myraflib import _calibration, _extensions, _imcombine, _storage
+from myraflib import _calibration, _extensions, _imcombine, _log, _storage
 from myraflib.errors import FileFormatError, MYRafError
 
 _memory_counter = itertools.count(1)
@@ -61,13 +61,15 @@ class StoredImage:
         """Return the image, reading it from disk the first time."""
         if self._ccd is None:
             assert self._path is not None
-            self._ccd = _storage.load(self._path, self._hdu)
+            with _log.image(self._label):
+                self._ccd = _storage.load(self._path, self._hdu)
         return self._ccd
 
     def _lines(self, lines: slice) -> CCDData:
         """Return some lines of the image, without its uncertainty; of an image not in memory only these are read."""
         if self._ccd is None and self._path is not None:
-            return _storage.load(self._path, self._hdu, lines)
+            with _log.image(self._label):
+                return _storage.load(self._path, self._hdu, lines)
         return _storage.lines_of(self._loaded(), lines)
 
     def _sample(self) -> npt.NDArray[np.float32]:
@@ -113,7 +115,8 @@ class StoredImage:
     def _full_header(self) -> fits.Header:
         """Return a copy of the header, with the WCS and the unit; of an image not in memory only the header is read."""
         if self._ccd is None and self._path is not None:
-            return _storage.read_header(self._path, self._hdu)
+            with _log.image(self._label):
+                return _storage.read_header(self._path, self._hdu)
         return _storage.full_header(self._loaded())
 
     # ----- changing -----------------------------------------------------

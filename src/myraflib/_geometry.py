@@ -17,7 +17,6 @@ interpolated and the result is float32.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
@@ -28,14 +27,14 @@ from astropy.wcs import WCS, DistortionLookupTable, Sip
 from scipy import ndimage
 from scipy.signal import convolve2d
 
-from myraflib import _detection, _interp, _matching, _sky
+from myraflib import _detection, _interp, _log, _matching, _sky
 from myraflib._ccd import ccd_like, std_of
 from myraflib._storage import INTEGER_TYPES, LOOKUP_TABLES
 from myraflib.choices import ALIGN_METHODS, BIN_METHODS
 from myraflib.errors import Advice, MatchError, MYRafError
 from myraflib.utils import Checker
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 
 # Fast path: scipy spline order for each interpolant it can do.

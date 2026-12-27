@@ -11,7 +11,6 @@ memory and a file is there whole or not at all.
 
 from __future__ import annotations
 
-import logging
 import math
 import re
 import struct
@@ -27,7 +26,7 @@ from astropy import units as u
 from astropy.io import fits
 from astropy.time import Time
 
-from myraflib import _adv, _extensions, _planes, _plotting, _storage, _timing, _writing
+from myraflib import _adv, _extensions, _log, _planes, _plotting, _storage, _timing, _writing
 from myraflib._version import __version__
 from myraflib.choices import FILE_KINDS, FITS_ENDINGS, FITS_KINDS, PACKED_ENDINGS
 from myraflib.errors import HeaderKeyError
@@ -36,7 +35,7 @@ from myraflib.utils import STORAGE_KEYWORDS, Checker
 if TYPE_CHECKING:
     from myraflib.fits import Fits
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 FPS = 10.0
 PASSES = {"cube": 2, "adv": 2}  # how often ``write`` goes through all images; once for the other kinds

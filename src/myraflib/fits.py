@@ -12,7 +12,6 @@ What the image and its file are, and how they are read and changed, is in :class
 from __future__ import annotations
 
 import copy
-import logging
 from importlib import resources
 from collections.abc import Sequence
 from contextlib import suppress
@@ -30,8 +29,8 @@ from astropy.time import Time
 from photutils.background import Background2D
 
 from myraflib import (
-    _arith, _astrometry, _calibration, _detection, _extensions, _geometry, _header, _photometry, _plotting, _storage,
-    _timing,
+    _arith, _astrometry, _calibration, _detection, _extensions, _geometry, _header, _log, _photometry, _plotting,
+    _storage, _timing,
 )
 from myraflib._ccd import ccd_like
 from myraflib._image import StoredImage
@@ -41,7 +40,7 @@ from myraflib.errors import FileFormatError, HeaderKeyError, MYRafError, SolveEr
 from myraflib.tables import position_columns
 from myraflib.utils import Checker, Fixer
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 
 class Fits(StoredImage, Operators):
@@ -959,8 +958,9 @@ class Fits(StoredImage, Operators):
         comments = dict(_timing.COMMENTS, airmass=_timing.airmass_comment(airmass, scale))
         for name in ("jd", "hjd", "bjd", "airmass"):
             key = keys[name]
-            if not np.isfinite(getattr(values, name)):  # FITS cannot hold NaN: a target below the horizon
-                logger.warning("%s not written: the %s is not defined", key, name)
+            if not np.isfinite(getattr(values, name)):  # FITS cannot hold NaN
+                if name != "airmass":  # timing said that the target is below the horizon
+                    logger.warning("%s not written: the %s is not defined", key, name)
                 continue
             if iraf_keys and key in ccd.meta:
                 logger.info("replacing %s = %r with the computed value", key, ccd.meta[key])

@@ -9,7 +9,6 @@ and where the results go in ``_output``.
 from __future__ import annotations
 
 import glob
-import logging
 from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
@@ -20,8 +19,8 @@ import numpy.typing as npt
 from astropy.table import QTable
 
 from myraflib import (
-    _astrometry, _calibration, _convert, _extensions, _geometry, _header, _imcombine, _photometry, _plotting, _readers,
-    _storage, _timing, _worker, _writing, temp,
+    _astrometry, _calibration, _convert, _extensions, _geometry, _header, _imcombine, _log, _photometry, _plotting,
+    _readers, _storage, _timing, _worker, _writing, temp,
 )
 from myraflib._batch import Batch, stack
 from myraflib._operation import Operators, makes_file, makes_images
@@ -36,7 +35,7 @@ from myraflib.fits import Fits
 from myraflib.protocol import CancelEvent, Progress
 from myraflib.utils import Checker
 
-logger = logging.getLogger(__name__)
+logger = _log.logger(__name__)
 
 
 class FitsArray(Batch, Operators):
@@ -80,8 +79,11 @@ class FitsArray(Batch, Operators):
         or a name, takes one from every file, and so does a path like ``mosaic.fits[2]``. Copies of
         images of one file are written to one file again. A cube is read with :meth:`from_cube`.
         """
-        images = [image for path in paths
-                  for image in (Fits._all_in(path) if hdu is None else [Fits.from_path(path, hdu=hdu)])]
+        images = []
+        with _log.batch(map(str, paths)):
+            for path in paths:
+                with _log.image(str(path)):
+                    images += Fits._all_in(path) if hdu is None else [Fits.from_path(path, hdu=hdu)]
         return cls(images, progress=progress, workers=workers, cancel=cancel)
 
     @classmethod
@@ -444,13 +446,16 @@ class FitsArray(Batch, Operators):
             return self._convert(path, save_as, overwrite, dtype, limits, fps)
         output = Output.in_folder(path, self._names, overwrite)
         saved = []
-        for index, (image, name) in enumerate(zip(self._images, self._names, strict=True)):
-            if name.hdu is None:
-                saved.append(image.save(output.target(index)[0], overwrite=overwrite, dtype=dtype))
-            else:
-                saved.append(output.collect(name, partial(_convert.pixels_once, image), dtype))
+        with _log.batch(self.labels()):
+            for index, (image, name) in enumerate(zip(self._images, self._names, strict=True)):
+                with _log.image(image.label):
+                    if name.hdu is None:
+                        saved.append(image.save(output.target(index)[0], overwrite=overwrite, dtype=dtype))
+                    else:
+                        saved.append(output.collect(name, partial(_convert.pixels_once, image), dtype))
         return self._new(saved)
 
+    @_log.one_batch
     def _convert(self, path: str | Path, kind: str, overwrite: bool, dtype: npt.DTypeLike | None,
                  limits: tuple[float, float] | None, fps: float) -> FitsArray | Path:
         """Write the images as another kind of file (see :meth:`save`)."""
@@ -825,6 +830,7 @@ class FitsArray(Batch, Operators):
         return self._table_of("daofind", fwhm, threshold, sigma, ratio, theta, sigma_radius, sharpness, roundness,
                               exclude_border)
 
+    @_log.one_batch
     def photometry(
         self, xs: Any = None, ys: npt.ArrayLike | None = None, apertures: float | Sequence[float] = 3.0,
         annulus: float = 10.0, dannulus: float = 10.0, zmag: float = 25.0, itime: float | str = 1.0,

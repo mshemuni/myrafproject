@@ -39,6 +39,8 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
 - A compact format for tables, `--format compact`, with what one needs first in few characters. `MYRAF_FORMAT` or the
   setting `format` choose a format for all commands, and `--save` writes the whole table to a file.
 - `--columns`, `--sort` and `--limit` choose what a command prints of its table. `--sort -flux` has the largest first.
+- In a batch the same warning is said once, with the number of images and the first of them, and no longer for every
+  image. The window's log has the warnings of all processes.
 - A short guide for LLMs that work with MYRaf comes with it: `myraf guide` prints it.
 
 ### Changed

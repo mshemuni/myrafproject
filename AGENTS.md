@@ -17,6 +17,7 @@ MYRaf 4 reduces astronomical images. `src/myraflib` is the library and does all 
 - An operation changes the file in place unless it gets `save_to`. Do not write files in another way than the library does.
 - Expected errors are kinds of `MYRafError`, in `src/myraflib/errors.py`, with an `Advice` for what helps.
 - Forms are drawn in `src/myrafgui/ui/*.ui`. The `ui_*.py` beside them are made by `pyside6-uic`: do not edit them.
+- A module of `myraflib` gets its logger from `_log.logger(__name__)`, so that a batch says the same warning once.
 - Docstrings and pages are for users, in simple English. Their examples run as tests.
 - A fix or an improvement raises the version in `src/myraflib/_version.py`, and what users notice goes into `CHANGELOG.md`.
 - Never commit `data/`. Tests use no network and no settings of the user.

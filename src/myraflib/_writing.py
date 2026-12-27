@@ -11,7 +11,6 @@ process, so it is known whether the folder is still in use.
 
 from __future__ import annotations
 
-import logging
 import os
 import re
 import secrets
@@ -27,7 +26,9 @@ from pathlib import Path
 
 import psutil
 
-logger = logging.getLogger(__name__)
+from myraflib import _log
+
+logger = _log.logger(__name__)
 
 # Several computers may write to the same network drive. Windows and a Linux inside it have one name, but each has
 # processes of its own.
