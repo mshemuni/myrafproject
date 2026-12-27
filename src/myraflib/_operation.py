@@ -8,6 +8,10 @@
 
 Both marks write what ``save_to`` does into the method's docstring, so that it stands here only.
 
+The methods of ``FitsArray`` that combine images into one file are marked with :func:`makes_file`.
+
+All three marks answer ``output`` and ``override``, arguments of MYRaf 3, with what took their place.
+
 Both classes have their operators, ``+ - * / **``, from :class:`Operators`.
 """
 
@@ -28,6 +32,19 @@ Without ``save_to`` the images change in place, in their files too, and this
 ``FitsArray`` is returned. With ``save_to`` (a folder) the results are written there
 and returned instead, and these images are unchanged."""
 
+COPIES = {
+    "output": 'save_to="folder" writes the result to that folder, under the name of the image\'s file; '
+              "without it the image and its file change",
+    "override": "save_to never replaces a file; save(path, overwrite=True) does",
+}
+"""What to use instead of the arguments of MYRaf 3, in the methods that make copies."""
+
+ONE_FILE = {
+    "output": 'save_to="master.fits" is the file to write',
+    "override": "overwrite=True replaces a file that is there already",
+}
+"""The same in those that combine images into one file."""
+
 
 def makes_image[Method: Callable[..., Any]](method: Method) -> Method:
     """Mark a method of ``Fits`` that returns a new image, and takes ``save_to`` as its last argument.
@@ -39,6 +56,7 @@ def makes_image[Method: Callable[..., Any]](method: Method) -> Method:
 
     @wraps(method)
     def operation(self: Any, *args: Any, **kwargs: Any) -> Any:
+        _refuse_old(method, kwargs, COPIES)
         made = method(self, *args, **kwargs)
         return self._settle(made, args[place] if len(args) > place else kwargs.get("save_to"))
 
@@ -49,8 +67,31 @@ def makes_image[Method: Callable[..., Any]](method: Method) -> Method:
 def makes_images[Method: Callable[..., Any]](method: Method) -> Method:
     """Mark a method of ``FitsArray`` that changes its images, or writes copies to ``save_to``, its last argument."""
     _place_of_save_to(method)
-    _add_text(method, IMAGES)
-    return method
+    operation = _answering(method, COPIES)
+    _add_text(operation, IMAGES)
+    return operation
+
+
+def makes_file[Method: Callable[..., Any]](method: Method) -> Method:
+    """Mark a method of ``FitsArray`` that combines its images into one, written to the file ``save_to``."""
+    return _answering(method, ONE_FILE)
+
+
+def _answering[Method: Callable[..., Any]](method: Method, instead: dict[str, str]) -> Method:
+    """Return ``method``, saying what to use ``instead`` when it gets an argument of MYRaf 3."""
+    @wraps(method)
+    def operation(self: Any, *args: Any, **kwargs: Any) -> Any:
+        _refuse_old(method, kwargs, instead)
+        return method(self, *args, **kwargs)
+
+    return cast(Method, operation)
+
+
+def _refuse_old(method: Callable[..., Any], given: dict[str, Any], instead: dict[str, str]) -> None:
+    """Raise the ``TypeError`` that Python would, with what to use ``instead``, if an argument is one of MYRaf 3."""
+    for name, words in instead.items():
+        if name in given:
+            raise TypeError(f"{method.__qualname__}() has no argument {name!r} since MYRaf 4: {words}")
 
 
 def _place_of_save_to(method: Callable[..., Any]) -> int:

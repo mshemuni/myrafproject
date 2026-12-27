@@ -1,3 +1,6 @@
+.. meta::
+   :description: A guide to the window, myraf gui, for people
+
 The window
 ==========
 

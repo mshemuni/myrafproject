@@ -1,3 +1,6 @@
+.. meta::
+   :description: Settings and observatories, which the library, the command line and the window share
+
 Settings and observatories
 ==========================
 

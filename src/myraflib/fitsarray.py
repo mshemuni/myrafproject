@@ -24,7 +24,7 @@ from myraflib import (
     _storage, _timing, _worker, _writing, temp,
 )
 from myraflib._batch import Batch, stack
-from myraflib._operation import Operators, makes_images
+from myraflib._operation import Operators, makes_file, makes_images
 from myraflib._output import Name, Output, file_stem, picture_names, single_names
 from myraflib.choices import (
     COMBINE_PRESETS, FILE_KINDS, FITS_KINDS, MINREPLACE, MOVIE_KINDS, STATISTICS, TIMING_KEYS,
@@ -668,6 +668,7 @@ class FitsArray(Batch, Operators):
             psfmodel=psfmodel, psffwhm=psffwhm, psfsize=psfsize, psfk=psfk, psfbeta=psfbeta, gain_apply=gain_apply,
         )
 
+    @makes_file
     def combine(self, save_to: str | Path, method: str = "average", reject: str = "none", scale: str = "none",
                 nlow: int = 1, nhigh: int = 1, nkeep: int = 1, lsigma: float = 3.0, hsigma: float = 3.0,
                 blank: float = 0.0, exposure: str = "EXPTIME", overwrite: bool = False) -> Fits:
@@ -698,6 +699,7 @@ class FitsArray(Batch, Operators):
             "lsigma": lsigma, "hsigma": hsigma, "blank": blank, "exposure": exposure,
         })
 
+    @makes_file
     def zero_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
         """Combine zero (bias) images into a master zero, like IRAF ``zerocombine``, and return it.
 
@@ -706,6 +708,7 @@ class FitsArray(Batch, Operators):
         """
         return self._combine("zero_combine", save_to, overwrite, self._preset("zero", options))
 
+    @makes_file
     def dark_combine(self, save_to: str | Path, overwrite: bool = False, **options: Any) -> Fits:
         """Combine dark images into a master dark, like IRAF ``darkcombine``, and return it.
 
@@ -715,6 +718,7 @@ class FitsArray(Batch, Operators):
         """
         return self._combine("dark_combine", save_to, overwrite, self._preset("dark", options))
 
+    @makes_file
     def flat_combine(self, save_to: str | Path, overwrite: bool = False,
                      minreplace: float = MINREPLACE, **options: Any) -> Fits:
         """Combine flat images into a master flat, like IRAF ``flatcombine``, and return it.
