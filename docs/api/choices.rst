@@ -59,5 +59,6 @@ Result tables
 
 .. autodata:: TABLE_FORMATS
 .. autodata:: TABLE_FILES
+.. autodata:: STAR_COLUMNS
 .. autodata:: TABLE_COLUMNS
    :no-value:

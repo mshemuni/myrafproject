@@ -212,6 +212,33 @@ def phot(folder: Path) -> None:
         "\n".join(",".join(row) for row in [["id", "msky", "stdev", "nsky", "sier"], *rows]) + "\n")
 
 
+def widths(folder: Path) -> None:
+    target, rng = HERE / "widths", np.random.default_rng(162)
+    target.mkdir(exist_ok=True)
+    rows, cols = np.indices((104, 156))
+    light, given = np.full(rows.shape, 300.0), []
+    for number, (moffat, width) in enumerate(product((False, True), (2.0, 3.0, 5.0))):
+        x, y = 26 + 52 * (number % 3) + rng.uniform(-0.5, 0.5), 26 + 52 * (number // 3) + rng.uniform(-0.5, 0.5)
+        far = ((cols - x) ** 2 + (rows - y) ** 2) / (width / 2) ** 2  # 1 at half of the width
+        light += 12000 * ((1 + far * (2 ** (1 / 2.5) - 1)) ** -2.5 if moffat else 2 ** -far)
+        given.append((x, y, width))
+    image = np.rint(rng.poisson(light) + rng.normal(0, 5, light.shape)).astype(np.int16)
+    np.save(target / "input.npy", image)
+    write(folder, "stars", image)
+    marks = [f"{x + 1:.2f} {y + 1:.2f} 101" for x, y, _ in given]
+    (folder / "stars.cur").write_text("".join(f"{mark} m\n" for mark in marks) + f"{marks[0]} q\n")
+    (folder / "quit.cur").write_text("1 1 1 q\n")
+    iraf(folder, "widths.cl")
+    found = [line.replace("stars.fits", "").split() for line in (folder / "stars.log").read_text().splitlines()]
+    stars = [[float(word) for word in line[:4]] for line in found if len(line) >= 6 and line[0][0].isdigit()]
+    with open(target / "widths.csv", "w", newline="") as file:
+        table = csv.writer(file, lineterminator="\n")
+        table.writerow("x y width xcenter ycenter fwhm".split())
+        for x, y, width in given:
+            xcenter, ycenter, _, fwhm = min(stars, key=lambda star: np.hypot(star[0] - 1 - x, star[1] - 1 - y))
+            table.writerow([f"{x:.2f}", f"{y:.2f}", width, xcenter, ycenter, fwhm])
+
+
 def arith(folder: Path) -> None:
     target, rng = HERE / "arith", np.random.default_rng(161)
     shape = (12, 16)
@@ -243,6 +270,6 @@ def times(folder: Path) -> None:
 
 
 if __name__ == "__main__":
-    for part in (combine, ccdproc, flats, phot, arith, times):
+    for part in (combine, ccdproc, flats, phot, widths, arith, times):
         with tempfile.TemporaryDirectory(prefix="iraf-") as made:
             part(Path(made))

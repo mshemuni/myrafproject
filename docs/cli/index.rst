@@ -25,6 +25,7 @@ The examples use images like the sample that comes with MYRaf. This makes it:
    group
    history
    hcalc
+   info
    show
    value
    stat
@@ -65,7 +66,7 @@ Headers
 Looking at images
 -----------------
 
-.. commands:: show value stat
+.. commands:: info show value stat
 
 Changing images
 ---------------

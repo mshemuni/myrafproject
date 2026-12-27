@@ -56,7 +56,7 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
         Tool("Bin", "Average or sum blocks of pixels", lambda window: window.open_once(BinForm, "Bin", 420, 240)),
     ),
     "Measure": (
-        Tool("Statistics", "Image statistics (imstat) and pixel values",
+        Tool("Statistics", "Image statistics (imstat), what the images are, and pixel values",
              lambda window: window.open_once(StatisticsForm, "Statistics", 580, 480)),
         Tool("Detection", "Background and star finding (extract, daofind)",
              lambda window: window.open_once(DetectionForm, "Detection", 440, 470)),

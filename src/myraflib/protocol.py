@@ -48,6 +48,8 @@ class ImageOps(Protocol):
 
     def imstat(self) -> QTable: ...
 
+    def info(self, stars: bool = ...) -> QTable: ...
+
     # ----- header and arithmetic ----------------------------------------
 
     def hedit(self, keys: str | Sequence[str], values: Any = ..., comments: str | Sequence[str] | None = ...,

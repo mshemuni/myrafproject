@@ -6,6 +6,7 @@ import argparse
 from typing import Any
 
 from myrafcli import _common
+from myraflib.choices import STAR_COLUMNS
 
 
 def register(subparsers: Any) -> None:
@@ -36,6 +37,15 @@ def register(subparsers: Any) -> None:
     _common.add_origin(parser)
     _common.add_format(parser, "value")
 
+    parser = _common.add_command(subparsers, "info", run_info,
+                                 "Print what images are: size, filter, exposure, sky position, corrections; and the "
+                                 "width of the stars, with --stars.", covers=("info",))
+    _common.add_files(parser)
+    parser.add_argument("--stars", action="store_true",
+                        help="read the pixels too: the sky, the width (fwhm) and number of the stars, and the "
+                             "saturated pixels; not needed when --columns or --sort names one of these")
+    _common.add_format(parser, "info")
+
     parser = _common.add_command(subparsers, "stat", run_stat,
                                  "Print image statistics (npix, mean, stddev, min, max), like IRAF imstatistics.",
                                  covers=("imstat",))
@@ -61,6 +71,11 @@ def run_value(args: argparse.Namespace) -> int:
     pixels = np.asarray(args.xy, dtype=np.int64) - (1 if args.one_based else 0)
     table = _common.load(args).value(pixels[:, 0], pixels[:, 1])
     return _common.print_table(args, table)
+
+
+def run_info(args: argparse.Namespace) -> int:
+    asked = {*(args.columns or ()), (args.sort or "").removeprefix("-")}
+    return _common.print_table(args, _common.load(args).info(args.stars or not asked.isdisjoint(STAR_COLUMNS)))
 
 
 def run_stat(args: argparse.Namespace) -> int:

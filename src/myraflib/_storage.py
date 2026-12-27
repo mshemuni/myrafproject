@@ -29,7 +29,7 @@ import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -215,6 +215,48 @@ def read_header(path: Path, hdu: int | str | None = None) -> fits.Header:
         header = _described(hdul, _image_hdu(hdul, hdu))
         wcs = wcs_from_header(header, hdul if lookup_keywords(header) else None)
     return _header_with(header, wcs, unit_from_header(header))
+
+
+class Facts(NamedTuple):
+    """What is known about an image without its pixels; ``shape`` has the rows first."""
+
+    header: fits.Header
+    wcs: WCS | None
+    unit: u.UnitBase
+    shape: tuple[int, ...]
+    dtype: str
+    mask: bool
+    uncertainty: bool
+
+
+def read_facts(path: Path, hdu: int | str | None = None) -> Facts:
+    """Return what :func:`load` would give, but for the pixels, which are not read."""
+    with opened(path, lazy_load_hdus=True) as hdul:
+        image = _image_hdu(hdul, hdu)
+        header = _described(hdul, image)
+        wcs = wcs_from_header(header, hdul if lookup_keywords(header) else None)
+        shape = int(image.header["NAXIS2"]), int(image.header["NAXIS1"])
+        mask, uncertainty = (extension_of(hdul, image, name) is not None
+                             for name in (MASK_EXTENSION, UNCERTAINTY_EXTENSION))
+        return Facts(header, wcs, unit_from_header(header), shape, _stored_type(image.header), mask, uncertainty)
+
+
+def facts_of(ccd: CCDData) -> Facts:
+    """Return the facts of an image that is in memory."""
+    return Facts(_header.copied(ccd.meta), ccd.wcs, ccd.unit, ccd.data.shape, np.asarray(ccd.data).dtype.name,
+                 ccd.mask is not None, ccd.uncertainty is not None)
+
+
+def _stored_type(header: fits.Header) -> str:
+    """Return the numpy type in which astropy gives the pixels of an HDU with this ``header``."""
+    bits, zero, scale = int(header["BITPIX"]), header.get("BZERO", 0), header.get("BSCALE", 1)
+    if bits < 0:
+        return f"float{-bits}"
+    if scale == 1 and zero == 0 and "BLANK" not in header:  # which become NaN
+        return "uint8" if bits == 8 else f"int{bits}"
+    if scale == 1 and zero == (-128 if bits == 8 else 2 ** (bits - 1)):
+        return "int8" if bits == 8 else f"uint{bits}"
+    return "float32" if bits <= 16 else "float64"
 
 
 def extension_name(item: Any) -> str:

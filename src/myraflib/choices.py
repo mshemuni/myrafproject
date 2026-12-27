@@ -116,9 +116,12 @@ MOVIE_KINDS = ("mp4", "gif")
 TABLE_FORMATS = ("table", "csv", "json", "compact")
 #: The kinds of files that :func:`myraflib.tables.write_table` writes, by their ending, as astropy calls them.
 TABLE_FILES = {".ecsv": "ascii.ecsv", ".csv": "ascii.csv", ".fits": "fits", ".vot": "votable"}
+#: The columns that ``info`` has with ``stars=True`` only, as the pixels are read for them.
+STAR_COLUMNS = ("sky", "noise", "fwhm", "stars", "saturated")
 #: The columns of the result tables of ``FitsArray``, by the method that makes them: ``TABLE_COLUMNS["extract"]``. The
 #: names are those of :func:`myraflib.tables.plain_table`, which are printed. ``photometry`` adds ``KEY_hea`` for each
-#: keyword of ``headers``; ``timing`` stands for :func:`myraflib.tables.timing_table`.
+#: keyword of ``headers``; ``info`` has :data:`STAR_COLUMNS` with ``stars=True``; ``timing`` stands for
+#: :func:`myraflib.tables.timing_table`.
 TABLE_COLUMNS = {
     "background_level": ("image", "background", "rms"),
     "daofind": ("image", "id", "x_centroid", "y_centroid", "sharpness", "roundness1", "roundness2", "n_pixels", "peak",
@@ -131,6 +134,8 @@ TABLE_COLUMNS = {
     "history": ("image", "history"),
     "hselect": ("image", "key", "value", "comment"),
     "imstat": ("image", "npix", "mean", "stddev", "min", "max"),
+    "info": ("image", "size", "type", "unit", "kind", "object", "filter", "exposure", "gain", "date", "keywords", "ra",
+             "dec", "scale", "field", "corrected", "combined", "planes", "in_file", *STAR_COLUMNS),
     "map_to_sky": ("image", "name", "x", "y", "ra", "dec"),
     "photometry": ("order", "file", "datetime", "method", "id", "x", "y", "x_centroid", "y_centroid", "ra", "dec",
                    "aperture", "flux", "flux_error", "sky", "sky_std", "nsky", "area", "cier", "sier", "pier", "flag",

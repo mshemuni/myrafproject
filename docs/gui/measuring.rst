@@ -35,10 +35,14 @@ Statistics
 ----------
 
 :menuselection:`Measure --> Statistics` gives the number of pixels, mean, standard deviation, lowest and highest value of
-each file, as IRAF's ``imstat``. With *Pixel values at these positions:* it gives the values of the pixels in the list
-instead.
+each file, as IRAF's ``imstat``. You can choose something else instead:
 
-On the command line: :doc:`/cli/stat` and :doc:`/cli/value`.
+- *What the images are* gives their size, filter, exposure and date, where they are on the sky, and how they were corrected.
+  Tick *With the sky and the width of the stars* to measure these, too. The width, in the column ``fwhm``, is what
+  :ref:`Detection <tool-detection>` asks for as *FWHM*.
+- *Pixel values at these positions:* gives the values of the pixels in the list.
+
+On the command line: :doc:`/cli/stat`, :doc:`/cli/info` and :doc:`/cli/value`.
 
 .. _tool-detection:
 

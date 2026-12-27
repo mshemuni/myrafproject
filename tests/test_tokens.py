@@ -23,6 +23,7 @@ from tokens.measure import STARS, TASKS, VARIABLE, Spent, compare, make_night, r
 PART = 0.65  # of what the tasks cost with astropy
 TABLE = 1600  # characters of a table in the compact format
 NOTE = 200  # characters of what a command says that writes files
+INFO = 500  # characters of what one image is, with its stars (question 103)
 MANY = 25  # images, more than the 20 rows of a compact table
 
 
@@ -79,7 +80,7 @@ def test_both_ways_give_the_same_light_curve(spent: dict[str, dict[str, Spent]],
 PRINTING = {
     "header": "{f}", "hselect": "{f} -k OBJECT FILTER EXPTIME", "group": "{f} -k DATE-OBS", "history": "{f}",
     "hcalc timing": "{f} --target '20:20:00 +04:38:00' --site 36.82 30.34 2500 --exposure 60 --dry-run",
-    "value": "{f} --xy 10 12", "stat": "{f}", "background": "{f}", "extract": "{f}",
+    "value": "{f} --xy 10 12", "info": "{f} --stars", "stat": "{f}", "background": "{f}", "extract": "{f}",
     "daofind": "{f} --fwhm 5 --threshold 10", "phot": "{f} -p {stars} -a 3 5 8", "p2s": "{f} --xy 10 12",
     "s2p": "{f} --sky '05:41:00 -02:27:00'",
 }
@@ -161,6 +162,12 @@ def test_a_compact_table_is_short(command: str, which: str, images: dict[str, li
     assert "# rows: " in text and len(text) <= TABLE, text
     rows = [line for line in text.splitlines() if not line.startswith("#")][1:]
     assert len(rows) <= 20, text  # however many images there are
+
+
+def test_what_an_image_is_takes_few_characters(images: dict[str, list[str]], tmp_path: Path,
+                                               capsys: pytest.CaptureFixture[str]) -> None:
+    for line in ("{f} -f compact", "{f} --stars -f compact"):
+        assert len(said(capsys, images, "one", "info", line, tmp_path)) <= INFO
 
 
 @pytest.mark.parametrize("command", WRITING)

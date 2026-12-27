@@ -13,6 +13,7 @@ from astropy.nddata import CCDData
 from astropy.table import QTable, Table
 
 from myraflib import Fits
+from myraflib import _info
 from myraflib import _photometry as P
 
 GOLDEN = Path(__file__).parent / "golden" / "iraf"
@@ -241,3 +242,15 @@ def test_times(row: Any) -> None:
     # The altitude: IRAF has mean sidereal time and precession only, no nutation, aberration or UT1.
     for kind in ("effective", "beginning", "middle", "end"):
         assert image.timing(target, site, airmass=kind).airmass == pytest.approx(row[kind], abs=3e-4), kind
+
+
+# ----- widths ------------------------------------------------------------
+
+
+def test_width_of_a_star_as_psfmeasure() -> None:
+    pixels = np.load(GOLDEN / "widths" / "input.npy").astype(float)
+    for star in Table.read(GOLDEN / "widths" / "widths.csv", format="ascii.csv"):
+        found = _info.star_width(pixels, star["x"], star["y"], 10.0)
+        assert abs(found - star["fwhm"]) < 0.5 and abs(found - star["width"]) < 0.35, star
+        for size in (4.0, 15.0):  # the radius to begin with does not matter
+            assert _info.star_width(pixels, star["x"], star["y"], size) == pytest.approx(found, abs=0.01)

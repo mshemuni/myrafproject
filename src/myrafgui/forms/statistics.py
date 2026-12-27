@@ -1,4 +1,4 @@
-"""The Statistics form: ``imstat`` of the chosen files, or their pixel values at given positions (``value``)."""
+"""The Statistics form: ``imstat`` of the chosen files, what they are (``info``), or their pixel values (``value``)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from myrafgui.ui.ui_statistics import Ui_Statistics
 
 
 class StatisticsForm(BaseForm):
-    """Statistics of the images, or their values at some pixels; the table opens in a result window."""
+    """Statistics of the images, what they are, or their values at some pixels; the table opens in a result window."""
 
     title = "Statistics"
 
@@ -24,6 +24,7 @@ class StatisticsForm(BaseForm):
         self.ui.formLayout.setStretchFactor(self.ui.body, 1)  # the list takes the window's free height
         self.positions.setEnabled(False)
         self.form.values.toggled.connect(self._values)
+        self.form.info.toggled.connect(self.form.stars.setEnabled)
 
     def _values(self, on: bool) -> None:
         self.positions.setEnabled(on)
@@ -31,6 +32,9 @@ class StatisticsForm(BaseForm):
             self.positions.finish()
 
     def operation(self) -> Operation:
+        if self.form.info.isChecked():
+            stars = self.form.stars.isChecked()
+            return lambda images: images.info(stars)
         if not self.form.values.isChecked():
             return lambda images: images.imstat()
         points = self.positions.points()

@@ -374,6 +374,13 @@ class FitsArray(Batch, Operators):
         """Return the statistics of the images as a table, one row for each (see :meth:`Fits.imstat`)."""
         return self._table_of("imstat")
 
+    def info(self, stars: bool = False) -> QTable:
+        """Return what the images are as a table, one row for each (see :meth:`Fits.info`).
+
+        Without ``stars`` only the headers are read, which is quick for a whole night.
+        """
+        return self._table_of("info", stars)
+
     def hselect(self, keys: str | Sequence[str]) -> QTable:
         """Return the header keywords ``keys`` of all the images as one table, one row per image and keyword.
 
