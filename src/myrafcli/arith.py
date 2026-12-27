@@ -23,6 +23,11 @@ def register(subparsers: Any) -> None:
     parser.add_argument("other", help="a number, one image, or as many images as FILE (paired in order)")
     parser.add_argument("--reverse", action="store_true", help="compute OTHER operator FILE instead")
     _common.add_output(parser)
+    _common.add_examples(
+        parser,
+        'myraf arith "night/*.fits" sub 100 -o lower',
+        "myraf arith image.fits div master/flat.fits -o divided",
+    )
 
 
 def run_arith(args: argparse.Namespace) -> int:

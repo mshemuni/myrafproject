@@ -76,7 +76,8 @@ def describe(parser: argparse.ArgumentParser, about: str) -> Iterator[str]:
     commands = subparsers(parser)
     if not commands:
         yield from (".. code-block:: text", "", *(f"   {line}" for line in usage(parser).splitlines()), "",
-                    f".. program:: {parser.prog}", "")
+                    f".. program:: {parser.prog}", "", "For example:", "", ".. code-block:: bash", "",
+                    *(f"   {line}" for line in _common.EXAMPLES[parser.prog]), "")
     listed = options(parser)
     shared = next((action for action in listed if action.option_strings and action.dest in SHARED), None)
     for action in listed:

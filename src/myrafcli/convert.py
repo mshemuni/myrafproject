@@ -16,6 +16,7 @@ def register(subparsers: Any) -> None:
                                  covers=("from_image", "from_images"))
     _common.add_files(parser, help="picture files: paths or patterns")
     _common.add_output(parser, required=True)
+    _common.add_examples(parser, 'myraf from-image "pictures/*.png" -o fits')
 
     parser = _common.add_command(subparsers, "from-video", run_from_video,
                                  "Turn every frame of a video into a grey FITS image, with frame times.",
@@ -26,6 +27,7 @@ def register(subparsers: Any) -> None:
                         help="the first frame's time, an ISO date or a JD (default: the date stored in the video, "
                              "else the file's modification time)")
     _common.add_output(parser, required=True)
+    _common.add_examples(parser, "myraf from-video night.mp4 --start-time 2026-07-15T21:30:00 -o frames")
 
     parser = _common.add_command(subparsers, "from-cube", run_from_cube,
                                  "Split a FITS cube into one image per plane, each with its own time or wavelength.",
@@ -38,6 +40,11 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--start-time", metavar="TIME",
                         help="the first plane's time, an ISO date or a JD (default: what the header says)")
     _common.add_output(parser, required=True)
+    _common.add_examples(
+        parser,
+        "myraf from-cube cube.fits -o planes",
+        "myraf from-cube cube.fits --step 0.5 --start-time 2026-07-15T21:30:00 -o timed",
+    )
 
     parser = _common.add_command(subparsers, "from-adv", run_from_adv,
                                  "Turn every frame of an ADV file (Astronomical Digital Video) into a FITS image.",
@@ -47,6 +54,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--calibration", action="store_true",
                         help="the frames that the file has for the calibration, instead of the main ones")
     _common.add_output(parser, required=True)
+    _common.add_examples(parser, "myraf from-adv night.adv -o frames")
 
     parser = _common.add_command(subparsers, "convert", run_convert,
                                  "Write images as another kind of file: one FITS file, a cube, a video or ADV.",
@@ -61,6 +69,11 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--limits", nargs=2, type=float, metavar=("LOW", "HIGH"),
                         help="the values that are black and white in mp4 and gif (default: from the first image)")
     parser.add_argument("--fps", type=float, metavar="N", help="frames per second of mp4 and gif (default: 10)")
+    _common.add_examples(
+        parser,
+        'myraf convert "reduced/*.fits" --to cube --output cube.fits',
+        'myraf convert "reduced/*.fits" --to mp4 --fps 5 --output night.mp4',
+    )
 
 
 def run_from_image(args: argparse.Namespace) -> int:

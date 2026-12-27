@@ -22,6 +22,7 @@ def register(subparsers: Any) -> None:
         "Print the script that turns on tab completion for myraf. Add one line to your shell's startup file: "
         + "; ".join(SETUP.values()) + ".")
     parser.add_argument("shell", choices=SHELLS, help="your shell")
+    _common.add_examples(parser, "myraf completion bash")
 
 
 def run_completion(args: argparse.Namespace) -> int:

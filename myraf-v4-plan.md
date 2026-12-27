@@ -820,12 +820,19 @@ Decide these before writing code. Each one names the place in this plan it affec
     - `zero_combine`, `dark_combine` and `flat_combine` keep `**options`, but typed: `Unpack[CombineOptions]`, a `TypedDict` with the options of `combine`. This is not a class for options as in question 92. One still writes keyword arguments, nobody makes an object of it, and a wrong name or value is found. Their defaults stay in `COMBINE_PRESETS`, and a test compares the names and types with those of `combine`.
     - The values of a header (`hedit`) stay `Any`: they can be nearly anything.
     - astropy has no types for type checkers, so where a `SkyCoord` is taken they accept any object. There the types are for people, LLMs and the docs.
+106. ~~**Examples where one looks first**~~ Decided in v0.0.167 ([#205](https://github.com/mshemuni/myrafproject/issues/205)): the `--help` of every command ends with one or two examples, also that of the commands in `hcalc`, `config` and `observatory`. The methods of `FitsArray` where many images differ from one have examples (`from_pattern`, `group_by`, `ccdproc`, the four combine methods, `align`, `photometry` with `track=True`, `save`), and so do `from_path`, `save`, `extract`, `ccdproc`, `cosmic_clean`, `imarith` and `solve_field` of `Fits`.
+    - An example shows the call, and says nothing about the options: these are described once, in `Fits` and in the list above the examples.
+    - All of them use the same few files: `night/*.fits` (raw), `master/zero.fits`, `reduced/*.fits`, `image.fits` and `stars.ecsv`. What one example writes, another one reads, so they can be put together to the way from raw images to a light curve, as in the guide.
+    - A command that would change files has `-o` in its examples, and a method has `save_to`: what is copied without thinking must not change raw images.
+    - The examples of a command are written where its options are (`_common.add_examples`), and `docs/commands.py` puts them on its page.
+    - They run as tests, on the simulated night of question 102. Of those that need the internet, a window or a leftover session only the form is tested.
 
 ## Version
-The document is at **v0.0.166**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.167**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.167 | 2026-12-27 | Examples at the end of the help of every command, and in the methods of `FitsArray` and `Fits` that one needs first; they run as tests (question 106, issue #205). |
 | v0.0.166 | 2026-12-27 | The signatures say what an option can be: a `Literal` type for each list of choices, `myraflib.inputs` for positions, places and times, and a `TypedDict` for the options of the three combine presets (question 105, issue #204). |
 | v0.0.165 | 2026-12-27 | Photometry says when the header has an exposure that it was not given; `itime` is `None` by default, which counts as 1 second (question 104, issue #203). |
 | v0.0.164 | 2026-12-27 | `info` says what an image is: from the header, and on request the sky and the width of the stars, as IRAF's `psfmeasure` measures it (question 103, issue #202). |

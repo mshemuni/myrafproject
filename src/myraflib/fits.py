@@ -69,6 +69,11 @@ class Fits(StoredImage, Operators):
         :meth:`FitsArray.from_paths` gives all of them. An extension with ``INHERIT = T`` has the
         keywords of the primary header too. The planes of a cube are read with
         :meth:`FitsArray.from_cube`.
+
+        >>> image = Fits.from_path("image.fits")
+        >>> image.data().shape
+        (150, 150)
+        >>> second = Fits.from_path("mosaic.fits", hdu=2)
         """
         file, hdu = _extensions.file_and_hdu(path, hdu)
         if not file.is_file():
@@ -358,6 +363,9 @@ class Fits(StoredImage, Operators):
 
         This image keeps its own file, if it has one: work on with the image returned to change
         the new file.
+
+        >>> Fits.sample().bin(2).save("small/sample.fits")
+        Fits('/data/small/sample.fits')
         """
         file = Path(path)
         _storage.save(self._loaded(), file, overwrite=overwrite, dtype=dtype)
@@ -450,6 +458,10 @@ class Fits(StoredImage, Operators):
 
         The operators do the same (``image * 2``, ``100 - image``), but always return a new image
         in memory: they never change this one or its file.
+
+        >>> image = Fits.from_path("image.fits")
+        >>> lower = image.imarith(100, "-", save_to="lower")
+        >>> half = image / 2  # only in memory
         """
         operand = (other._loaded() if isinstance(other, Fits)
                    else other if isinstance(other, u.Quantity) else np.asarray(other))
@@ -623,6 +635,10 @@ class Fits(StoredImage, Operators):
         Give at least one of the three masters. ``exposure`` is as for :meth:`dark_correction`; an
         image that has one of the corrections already is refused unless ``force=True``. A flat with
         pixels at or below 0 gives a warning, as for :meth:`flat_correction`.
+
+        >>> zero, dark, flat = (Fits.from_path(f"master/{kind}.fits") for kind in ("zero", "dark", "flat"))
+        >>> image = Fits.from_path("night/object-00.fits")
+        >>> reduced = image.ccdproc(zero=zero, dark=dark, flat=flat, save_to="reduced")
         """
         if zero is None and dark is None and flat is None:
             raise ValueError("give at least one of zero, dark or flat")
@@ -659,6 +675,8 @@ class Fits(StoredImage, Operators):
         - ``niter``: how many times to search.
 
         The result is in electrons: ``gain_apply=False`` keeps ADU.
+
+        >>> cleaned = Fits.from_path("image.fits").cosmic_clean(gain=1.5, readnoise=6, save_to="cleaned")
         """
         params: dict[str, Any] = {
             "sigclip": sigclip, "sigfrac": sigfrac, "objlim": objlim, "gain": gain, "readnoise": readnoise,
@@ -717,6 +735,16 @@ class Fits(StoredImage, Operators):
         - ``deblend``: separate sources that touch, looking at ``n_levels`` levels; a part with more
           than ``contrast`` of the flux becomes a source of its own.
         - ``box_size``, ``filter_size``: as for :meth:`background`.
+
+        >>> stars = Fits.from_path("image.fits").extract(threshold=5)
+        >>> stars.sort("kron_flux", reverse=True)
+        >>> stars.round(1)
+        >>> print(stars["label", "x_centroid", "y_centroid", "kron_flux"][:3])
+        label x_centroid y_centroid kron_flux
+        ----- ---------- ---------- ---------
+            6       80.0       82.0  182863.2
+            7      117.0      115.0  109871.4
+            2       30.0       30.0   82166.2
         """
         return _detection.extract(self._loaded(), threshold, n_pixels, deblend, n_levels, contrast,
                                   box_size, filter_size)
@@ -874,6 +902,8 @@ class Fits(StoredImage, Operators):
         Only the positions of the stars MYRaf finds are sent. The image itself is sent when there
         are fewer than 10, or with ``force_image_upload=True``. After ``timeout`` seconds without an
         answer the image counts as not solved.
+
+        >>> solved = Fits.from_path("image.fits").solve_field(save_to="solved")
         """
         from myraflib.config import config
 

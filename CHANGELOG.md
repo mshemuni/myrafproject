@@ -47,6 +47,8 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
   does. In the window the warnings of *Photometry* are shown when the table opens.
 - The signatures say which values an option takes, so an editor offers them, and a type checker finds a wrong one before the
   script runs. `myraflib.inputs` has the types of positions, places and times.
+- The help of every command ends with examples, and `help()` of the methods that one needs first has them, too, also for a
+  whole night.
 - A short guide for LLMs that work with MYRaf comes with it: `myraf guide` prints it.
 
 ### Changed

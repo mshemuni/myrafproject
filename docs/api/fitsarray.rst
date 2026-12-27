@@ -5,6 +5,9 @@ FitsArray: many images
 
 .. autoclass:: FitsArray
 
+The examples on the pages of the methods work on one small night: the raw images are in the folder ``night``, the master
+frames in ``master`` and the corrected images in ``reduced``.
+
 Making one
 ----------
 

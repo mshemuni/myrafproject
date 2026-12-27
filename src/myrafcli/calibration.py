@@ -44,6 +44,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--gain-apply", action=argparse.BooleanOptionalAction, default=True,
                         help="return the image in electrons, multiplied by --gain (default: yes)")
     _common.add_output(parser)
+    _common.add_examples(parser, 'myraf clean "reduced/*.fits" --gain 1.5 --readnoise 6 -o cleaned')
 
     parser = _common.add_command(subparsers, "ccdproc", run_ccdproc,
                                  "Apply zero (bias), dark and flat corrections, like IRAF ccdproc.",
@@ -57,6 +58,11 @@ def register(subparsers: Any) -> None:
                              "(default: auto)")
     parser.add_argument("--force", action="store_true", help="apply a correction the images already had")
     _common.add_output(parser)
+    _common.add_examples(
+        parser,
+        'myraf ccdproc "night/object*.fits" --zero master/zero.fits --dark master/dark.fits '
+        '--flat master/flat.fits -o reduced',
+    )
 
     parser = _common.add_command(
         subparsers, "combine", run_combine,
@@ -82,6 +88,11 @@ def register(subparsers: Any) -> None:
                         help="the exposure keyword for --scale exposure (default: EXPTIME)")
     parser.add_argument("--output", required=True, metavar="FILE", help="the combined image")
     parser.add_argument("--overwrite", action="store_true", help="replace the file if it exists")
+    _common.add_examples(
+        parser,
+        'myraf combine "night/zero*.fits" --kind zero --output master/zero.fits',
+        'myraf combine "aligned/*.fits" --method median --output deep.fits',
+    )
 
 
 def run_clean(args: argparse.Namespace) -> int:

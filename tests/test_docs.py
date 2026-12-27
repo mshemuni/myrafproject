@@ -5,14 +5,21 @@ commands of ``.. code-block:: console`` are run too, after the page's Python exa
 the same folder, which is called ``/data`` in the text. Installation commands and those that
 need a window or the network stand in other blocks. They are not run, but ``myraf`` must know them.
 The guide to the window has its own tests, in ``test_docs_window.py``.
+
+The examples at the end of the help of the commands are run too. They and the docstrings find the files of
+``example_files.py``, and must leave them as they are.
 """
 
 import argparse
+import ast
 import doctest
 import importlib.util
+import inspect
 import io
 import re
 import shlex
+import shutil
+import tempfile
 from collections.abc import Iterator
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -23,10 +30,12 @@ import pytest
 from astropy import conf
 from astropy import units as u
 
+import myrafcli
 from myraflib import config, errors, protocol, temp
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray
-from myrafcli import build_parser, completion, main
+from example_files import forget, make_files
+from myrafcli import _common, build_parser, completion, main
 
 DOCS = Path(__file__).parents[1] / "docs"
 PAGES = {str(path.relative_to(DOCS).with_suffix("").as_posix()): path for path in sorted(DOCS.rglob("*.rst"))
@@ -49,6 +58,16 @@ def _describer() -> Any:
 
 describer = _describer()
 COMMANDS: dict[str, argparse.ArgumentParser] = describer.subparsers(build_parser())
+EXAMPLES = {name: lines for name, lines in _common.EXAMPLES.items()
+            if name not in ("myraf hcalc", "myraf config", "myraf observatory")}  # these show those of their commands
+NOT_RUN = {"myraf solve", "myraf map2sky", "myraf gui", "myraf analyze --restore", "Fits.solve_field"}
+"""Examples that need the internet, a window, or what a stopped job left behind: only their form is tested."""
+WITH_EXAMPLES = {
+    *(f"FitsArray.{name}" for name in ("from_pattern", "group_by", "ccdproc", "combine", "zero_combine", "dark_combine",
+                                       "flat_combine", "align", "photometry", "save")),
+    *(f"Fits.{name}" for name in ("from_path", "save", "extract", "ccdproc", "cosmic_clean", "imarith", "solve_field")),
+}
+"""Methods that must have an example (question 106 of the plan)."""
 
 
 class SameOutput(doctest.OutputChecker):
@@ -88,6 +107,11 @@ def run_command(command: str) -> str:
     return terminal.getvalue()
 
 
+def parsed(command: str) -> argparse.Namespace:
+    """Return the options of a ``myraf`` command, without running it; it ends the test when it does not know a word."""
+    return build_parser().parse_args(myrafcli._joined(shlex.split(command)[1:]))
+
+
 def commands(text: str) -> list[tuple[str, str]]:
     """Return the ``myraf`` commands of a page's console blocks, each with the output the page shows."""
     found = []
@@ -105,6 +129,29 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         yield tmp_path
 
 
+@pytest.fixture(scope="module")
+def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The files of the examples, made once, away from the user's settings and temporary folder."""
+    files, home = tmp_path_factory.mktemp("files"), tmp_path_factory.mktemp("home")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("myraflib.config._default_folder", lambda: home / "MYRaf")
+        patch.setattr(tempfile, "tempdir", str(home))
+        patch.setattr(temp, "_session", None)
+        config.config.set("workers", 1)
+        make_files(files)
+    return files
+
+
+@pytest.fixture
+def files(name: str, folder: Path, made: Path) -> Iterator[Path]:
+    """Copies of the files for the examples of ``name``, in the current folder; at the end they must be as they were."""
+    shutil.copytree(made, folder, dirs_exist_ok=True)
+    forget(folder, name)
+    before = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    yield folder
+    assert [path for path, content in before.items() if path.read_bytes() != content] == []
+
+
 @pytest.mark.parametrize("kind, page", [(Fits, "api/fits"), (FitsArray, "api/fitsarray")])
 def test_every_public_method_has_a_page(kind: type, page: str) -> None:
     listed = re.findall(rf"^ +{kind.__name__}\.(\w+)$", PAGES[page].read_text(encoding="utf-8"), re.MULTILINE)
@@ -120,8 +167,53 @@ def test_every_public_method_says_what_it_does() -> None:
 
 
 @pytest.mark.parametrize("name", DOCSTRINGS)
-def test_examples_of_a_docstring(name: str, folder: Path) -> None:
-    run_python(DOCSTRINGS[name], folder)
+def test_examples_of_a_docstring(name: str, files: Path) -> None:
+    if name not in NOT_RUN:
+        run_python(DOCSTRINGS[name], files)
+        return
+    method = getattr(NAMES[name.partition(".")[0]], name.partition(".")[2])
+    calls = [node for example in DOCSTRINGS[name].examples for node in ast.walk(ast.parse(example.source))
+             if isinstance(node, ast.Call) and ast.unparse(node.func).endswith(f".{method.__name__}")]
+    assert calls
+    for call in calls:
+        inspect.signature(method).bind(None, *call.args, **{str(each.arg): each.value for each in call.keywords})
+
+
+def test_methods_that_one_needs_first_have_examples() -> None:
+    assert set(DOCSTRINGS) >= WITH_EXAMPLES
+
+
+def test_every_command_has_examples() -> None:
+    inner = {f"myraf {name}": describer.subparsers(parser) for name, parser in COMMANDS.items()}
+    assert set(EXAMPLES) == {name for name, parts in inner.items() if not parts} | {
+        f"{name} {part}" for name, parts in inner.items() for part in parts}
+    for name, parts in inner.items():
+        own = _common.EXAMPLES[name]
+        assert 1 <= len(own) <= 2 and (not parts or set(own) <= {line for part in parts
+                                                                 for line in EXAMPLES[f"{name} {part}"]})
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_examples_in_the_help_of_a_command(name: str, files: Path) -> None:
+    words = name.split()[1:]
+    parser = COMMANDS[words[0]] if len(words) == 1 else describer.subparsers(COMMANDS[words[0]])[words[1]]
+    page = describer.expand(PAGES[f"cli/{words[0]}"].read_text(encoding="utf-8"))
+    assert parser.format_help().endswith("\nexamples:\n" + "".join(f"  {line}\n" for line in EXAMPLES[name]))
+    if name != "myraf observatory add":
+        config.config.add_observatory("Home", 36.9, 30.7, 50)
+    for line in EXAMPLES[name]:
+        assert (line + " ").startswith(name + " ") and f"\n   {line}\n" in page
+        parsed(line)
+        if not any(line.startswith(other) for other in NOT_RUN):
+            run_command(line)
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_examples_that_would_change_files_write_copies(name: str) -> None:
+    for line in EXAMPLES[name]:
+        given = parsed(line)
+        if hasattr(given, "output_dir") and not hasattr(given, "format"):
+            assert given.output_dir, line
 
 
 def test_every_command_has_a_page() -> None:

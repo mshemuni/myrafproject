@@ -13,7 +13,7 @@ Reduces astronomical images and measures stars, as IRAF does. Write Python with 
 
 ## Images
 `Fits.from_path(file)` is one image, `FitsArray.from_pattern("night/*.fits")` many, with the same methods. `images[0]`, `images[2:5]`, `images.group_by("FILTER")["V",]`.
-Both: `info()` (what they are: size, filter, exposure, sky position, corrections), `hselect(keys)`, `hedit(keys, values)`, `imstat()`, `crop(x, y, width, height)`, `bin(factor)`, `align(reference)`, `cosmic_clean(gain=, readnoise=)`, `extract()`, `skys_to_pixels("05:41:00 -02:27:00")`, `pixels_to_skys(x, y)`, `show(output="a.png", sources=table)`. More: `help(Fits.crop)`.
+Both: `info()` (what they are: size, filter, exposure, sky position, corrections), `hselect(keys)`, `hedit(keys, values)`, `imstat()`, `crop(x, y, width, height)`, `bin(factor)`, `align(reference)`, `cosmic_clean(gain=, readnoise=)`, `extract()`, `skys_to_pixels("05:41:00 -02:27:00")`, `pixels_to_skys(x, y)`, `show(output="a.png", sources=table)`. More, with examples: `help(Fits.crop)`, `myraf crop --help`.
 
 ## A night: masters, then correct
     from myraflib import Fits, FitsArray

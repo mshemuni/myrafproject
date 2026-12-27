@@ -123,7 +123,7 @@ As in Python, an operation changes the file itself, unless it is told where to w
    $ myraf hedit horsehead.fits --key OBSERVER --value "A. Reader"
    changed 1 image(s) in place
 
-``myraf --help`` lists the commands, and ``myraf bin --help`` the options of one.
+``myraf --help`` lists the commands, and ``myraf bin --help`` the options of one, with examples.
 
 A first image in the window
 ---------------------------

@@ -10,9 +10,10 @@ from myrafcli import _common
 
 def register(subparsers: Any) -> None:
     """Add ``guide``."""
-    _common.add_command(subparsers, "guide", run_guide,
-                        "Print a short guide for LLMs: what to know before using MYRaf, and the way from raw images "
-                        "to a light curve.")
+    parser = _common.add_command(subparsers, "guide", run_guide,
+                                 "Print a short guide for LLMs: what to know before using MYRaf, and the way from raw "
+                                 "images to a light curve.")
+    _common.add_examples(parser, "myraf guide")
 
 
 def run_guide(args: argparse.Namespace) -> int:

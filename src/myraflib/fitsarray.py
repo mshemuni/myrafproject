@@ -239,6 +239,12 @@ class FitsArray(Batch, Operators):
         ``*``, ``?`` and ``[...]`` match as in a shell, and ``**`` any number of folders. Each file is
         read when first needed, and gives all of its images (see :meth:`from_paths`);
         ``night*.fits[2]`` takes HDU 2 of every file.
+
+        >>> images = FitsArray.from_pattern("night/*.fits")
+        >>> images
+        FitsArray(13 images)
+        >>> images[0]
+        Fits('/data/night/dark-0.fits')
         """
         def matching(pattern: str | Path) -> list[Path]:
             return sorted(Path(path) for path in glob.glob(str(Path(pattern).expanduser()), recursive=True)
@@ -396,11 +402,16 @@ class FitsArray(Batch, Operators):
         """Return the images in groups that have the same values of the header keywords ``keys``.
 
         It is a dictionary: each key is a tuple of the values, in the order of ``keys`` (``None`` for a
-        keyword that is missing), and each value a ``FitsArray``. A master flat for each filter
-        is made with::
+        keyword that is missing), and each value a ``FitsArray``.
 
-            for (band,), flats in images.group_by("FILTER").items():
-                flats.flat_combine(f"flat_{band}.fits")
+        >>> groups = FitsArray.from_pattern("night/*.fits").group_by("IMAGETYP")
+        >>> {kind: len(images) for (kind,), images in groups.items()}
+        {'dark': 3, 'flat': 3, 'object': 4, 'zero': 3}
+
+        A master flat for each filter:
+
+        >>> for (band,), flats in groups["flat",].group_by("FILTER").items():
+        ...     flat = flats.flat_combine(f"master/flat_{band}.fits")
         """
         count = 1 if isinstance(keys, str) else len(keys)
         return {values: self._subset(positions)
@@ -452,6 +463,11 @@ class FitsArray(Batch, Operators):
           images with other values are scaled, all alike, and :meth:`from_adv` undoes it.
 
         A cube, a video and an ADV file hold no masks and no uncertainties; a warning says so.
+
+        >>> images = FitsArray.from_pattern("reduced/*.fits")
+        >>> copies = images.save("copies")
+        >>> images.save("night.mp4", save_as="mp4", fps=5)
+        PosixPath('night.mp4')
         """
         if save_as is not None:
             return self._convert(path, save_as, overwrite, dtype, limits, fps)
@@ -595,6 +611,10 @@ class FitsArray(Batch, Operators):
         ``reference`` is the position of one of these images, at first 0, or any ``Fits``. When it is one
         of these images, all are aligned to it as it was before any of them changed. The options
         are as for :meth:`Fits.align`.
+
+        >>> images = FitsArray.from_pattern("reduced/*.fits")
+        >>> aligned = images.align(save_to="aligned")
+        >>> by_sky = images.align(Fits.from_path("image.fits"), method="wcs", save_to="aligned-by-sky")
         """
         if isinstance(reference, Fits):
             chosen = reference
@@ -664,6 +684,10 @@ class FitsArray(Batch, Operators):
         Every image is checked first, from its header. If one has another size than a master, has
         the correction already, or lacks the exposure keyword, none of them changes. In place, a
         master that is one of the images is refused too: it would be corrected with itself.
+
+        >>> images = FitsArray.from_pattern("night/object*.fits")
+        >>> zero, dark, flat = (Fits.from_path(f"master/{kind}.fits") for kind in ("zero", "dark", "flat"))
+        >>> reduced = images.ccdproc(zero=zero, dark=dark, flat=flat, save_to="reduced")
         """
         self._check_masters(save_to, zero, dark, flat, exposure, force)
         if flat is not None:
@@ -711,6 +735,10 @@ class FitsArray(Batch, Operators):
 
         The images need not fit in the memory together: of files that are too large for the budget
         (:func:`myraflib.temp.budget_bytes`) some lines are read at a time.
+
+        >>> aligned = FitsArray.from_pattern("reduced/*.fits").align(save_to="aligned")
+        >>> deep = aligned.combine("deep.fits", method="median")
+        >>> total = aligned.combine("total.fits", method="sum", reject="avsigclip")
         """
         return self._combine("combine", save_to, overwrite, {
             "method": method, "reject": reject, "scale": scale, "nlow": nlow, "nhigh": nhigh, "nkeep": nkeep,
@@ -723,6 +751,8 @@ class FitsArray(Batch, Operators):
 
         It is the average of each pixel without its highest value. ``options`` are options of
         :meth:`combine` that change this; ``save_to`` and ``overwrite`` are as there.
+
+        >>> zero = FitsArray.from_pattern("night/zero*.fits").zero_combine("master/zero.fits")
         """
         return self._combine("zero_combine", save_to, overwrite, self._preset("zero", options))
 
@@ -733,6 +763,10 @@ class FitsArray(Batch, Operators):
         It is the average of each pixel without its highest value, after the images are scaled to
         the same exposure. ``options`` are options of :meth:`combine` that change this; ``save_to`` and
         ``overwrite`` are as there.
+
+        >>> zero = Fits.from_path("master/zero.fits")
+        >>> darks = FitsArray.from_pattern("night/dark*.fits").zero_correction(zero, save_to="tmp")
+        >>> dark = darks.dark_combine("master/dark.fits")
         """
         return self._combine("dark_combine", save_to, overwrite, self._preset("dark", options))
 
@@ -750,6 +784,10 @@ class FitsArray(Batch, Operators):
         dark before. Flats with a median below 10 times ``minreplace``, for example ones brought to a mean of
         1, are left as they are, with a warning: normal pixels would be raised too. Give a smaller
         ``minreplace`` for them, such as 0.001.
+
+        >>> zero, dark = Fits.from_path("master/zero.fits"), Fits.from_path("master/dark.fits")
+        >>> flats = FitsArray.from_pattern("night/flat*.fits").ccdproc(zero=zero, dark=dark, save_to="tmp")
+        >>> flat = flats.flat_combine("master/flat.fits")
         """
         return self._combine("flat_combine", save_to, overwrite, self._preset("flat", options), minreplace)
 
@@ -867,6 +905,19 @@ class FitsArray(Batch, Operators):
         ``id`` and with the flag ``frame not matched``. An image on which no star can be measured is
         left out. ``table.meta["tracking"]`` says how each image was placed: ``match``, ``wcs``, ``none`` or
         ``skipped``.
+
+        >>> images = FitsArray.from_pattern("reduced/*.fits")
+        >>> stars = images[0].daofind(fwhm=5, threshold=10)
+        >>> table = images.photometry(stars, track=True, apertures=5, itime="EXPTIME", epadu="GAIN")
+        >>> table.round(2)
+        >>> print(table["order", "id", "x_centroid", "mag"][table["id"] == 5])
+        order  id x_centroid  mag
+                     pix      mag
+        ----- --- ---------- -----
+            1   5     120.03 18.83
+            2   5     120.59 18.85
+            3   5     121.46 18.84
+            4   5     122.18 18.84
         """
         options: dict[str, Any] = {
             "apertures": apertures, "annulus": annulus, "dannulus": dannulus, "zmag": zmag, "itime": itime,

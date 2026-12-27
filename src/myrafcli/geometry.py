@@ -18,6 +18,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--method", choices=BIN_METHODS, default="average",
                         help="average or sum the binned pixels (default: average)")
     _common.add_output(parser)
+    _common.add_examples(parser, 'myraf bin "reduced/*.fits" --factor 2 -o binned')
 
     parser = _common.add_command(subparsers, "crop", run_crop, "Cut a rectangle out of images.", covers=("crop",))
     _common.add_files(parser)
@@ -27,6 +28,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--height", type=int, required=True, help="height in pixels")
     _common.add_origin(parser)
     _common.add_output(parser)
+    _common.add_examples(parser, 'myraf crop "reduced/*.fits" --x 20 --y 30 --width 100 --height 80 -o cropped')
 
     parser = _common.add_command(subparsers, "rotate", run_rotate,
                                  "Rotate images counter-clockwise about their centre, like IRAF rotate.",
@@ -35,6 +37,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--degrees", "-d", type=float, required=True, help="the angle, counter-clockwise")
     _common.add_resampling(parser)
     _common.add_output(parser)
+    _common.add_examples(parser, 'myraf rotate "reduced/*.fits" --degrees 90 -o turned')
 
     parser = _common.add_command(subparsers, "shift", run_shift, "Shift images by pixels, like IRAF imshift.",
                                  covers=("shift",))
@@ -45,6 +48,7 @@ def register(subparsers: Any) -> None:
                         help="shift along y, in pixels; negative is down (default: 0)")
     _common.add_resampling(parser)
     _common.add_output(parser)
+    _common.add_examples(parser, "myraf shift image.fits --dx 10.5 --dy -3 -o shifted")
 
     parser = _common.add_command(subparsers, "align", run_align,
                                  "Resample images onto a reference image's pixels, by their stars or their WCS.",
@@ -57,6 +61,11 @@ def register(subparsers: Any) -> None:
                              "default: stars)")
     _common.add_resampling(parser)
     _common.add_output(parser)
+    _common.add_examples(
+        parser,
+        'myraf align "reduced/*.fits" -o aligned',
+        'myraf align "reduced/*.fits" --reference image.fits --method wcs -o aligned-by-sky',
+    )
 
 
 def _resampling(args: argparse.Namespace) -> dict[str, Any]:
