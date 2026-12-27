@@ -15,7 +15,7 @@ def register(subparsers: Any) -> None:
                                  "Show or change MYRaf's settings (shared with the GUI).")
     actions = parser.add_subparsers(title="actions", metavar="ACTION", dest="action", required=True)
     show = actions.add_parser("show", help="print every setting, but of your API key only that it is set")
-    _common.add_format(show)
+    _common.add_format(show, save=False)
     attach(actions.add_parser("get", help="print one setting").add_argument("key", help="a setting key"),
            settings_keys)
     change = actions.add_parser("set", help="change one setting")
@@ -32,7 +32,7 @@ def register(subparsers: Any) -> None:
     listing.add_argument("--own", action="store_true", help="only your own observatories")
     show = actions.add_parser("show", help="print an observatory's place")
     attach(show.add_argument("name", help="the observatory"), observatories)
-    _common.add_format(show)
+    _common.add_format(show, save=False)
     add = actions.add_parser("add", help="add or update one of your observatories")
     add.add_argument("name", help="its name")
     add.add_argument("--lat", type=float, required=True, help="latitude in degrees")
@@ -47,13 +47,13 @@ def run_config(args: argparse.Namespace) -> int:
 
     if args.action == "show":
         settings = {key: "(set)" if key in SECRETS and value else value for key, value in config.values().items()}
-        if args.format == "json":
+        if _common.table_format(args) == "json":
             return _common.print_json(settings)
         from astropy.table import QTable
 
         table = QTable(rows=[(key, str(value)) for key, value in settings.items()], names=("key", "value"),
                        dtype=(str, str))
-        return _common.print_table(args, table)
+        return _common.print_table(args, table, whole=True)
     if args.action == "get":
         return _common.print_json(config.get(args.key))
     if args.action == "set":

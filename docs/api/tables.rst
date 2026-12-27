@@ -4,10 +4,20 @@ Result tables
 .. automodule:: myraflib.tables
    :no-members:
 
+A table as text
+---------------
+
+.. autofunction:: table_text
+.. autofunction:: compact
+.. autodata:: COMPACT_ROWS
+.. autofunction:: short_names
+
 Reading and writing
 -------------------
 
 .. autofunction:: read_table
+.. autofunction:: write_table
+.. autofunction:: table_file
 .. autofunction:: plain_table
 .. autofunction:: json_value
 

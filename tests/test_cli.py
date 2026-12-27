@@ -18,6 +18,7 @@ from myraflib import _detection, _timing, choices, protocol, utils
 from myraflib.errors import Advice, DisplayError
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray
+from myraflib.tables import compact
 from myrafcli import _common, _complete
 
 SAMPLE = str(Path(utils.__file__).parent / "sample.fits")
@@ -1061,3 +1062,107 @@ def test_hedit_history_and_comment(capsys: pytest.CaptureFixture[str], star_file
     assert code == 1 and "HISTORY cannot be deleted" in err
     assert run(capsys, "hedit", str(star_file), "-k", "COMMENT", "-v", "good night")[0] == 0
     assert "good night" in list(fits.getheader(star_file)["COMMENT"])
+
+
+# ----- formats of tables ----------------------------------------------------------------
+
+
+def test_the_format_comes_from_the_option_the_environment_or_the_setting(
+        capsys: pytest.CaptureFixture[str], star_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def shown(*options: str) -> str:
+        code, out, _ = run(capsys, "stat", str(star_file), *options)
+        assert code == 0
+        return out
+
+    formats = {name: shown("--format", name) for name in choices.TABLE_FORMATS}
+    assert len(set(formats.values())) == 4 and formats["compact"].startswith("# rows: 1\nimage,npix,mean")
+    assert shown() == formats["table"]
+    assert run(capsys, "config", "set", "format", "compact")[0] == 0
+    assert shown() == formats["compact"]
+    monkeypatch.setenv("MYRAF_FORMAT", "json")
+    assert shown() == formats["json"]
+    assert shown("--format", "csv") == formats["csv"]
+
+
+def test_a_format_that_does_not_exist(capsys: pytest.CaptureFixture[str], star_file: Path,
+                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    code, _, err = run(capsys, "config", "set", "format", "xml")
+    assert code == 1 and err == "myraf: error: format: 'xml' is none of table, csv, json, compact\n"
+    monkeypatch.setenv("MYRAF_FORMAT", "xml")
+    code, out, err = run(capsys, "stat", str(star_file))
+    assert code == 2 and not out
+    assert err == "myraf: error: MYRAF_FORMAT=xml: choose one of table, csv, json, compact\n"
+
+
+def test_save_writes_the_whole_table(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    saved = tmp_path / "sky.ecsv"
+    find = ("daofind", str(star_file), "--fwhm", "4.7", "--one-based", "-f", "compact", "--save", str(saved))
+    code, out, err = run(capsys, *find)
+    table = QTable.read(saved)
+    assert code == 0 and err == f"wrote {len(table)} row(s) to {saved}\n"
+    assert out.splitlines()[0].endswith(f"; all in {saved}") and "# pixels count from 1" in out
+    assert "sharpness" in table.colnames and "sharpness" not in out
+    before = saved.read_bytes()
+    code, out, err = run(capsys, *find)
+    assert code == 1 and not out and err == f"myraf: error: {saved} exists; use --overwrite to replace it\n"
+    assert saved.read_bytes() == before
+    assert run(capsys, *find, "--overwrite")[0] == 0
+    code, out, _ = run(capsys, "daofind", str(star_file), "-f", "compact")
+    assert out.splitlines()[0].endswith("; --save FILE writes all")
+    code, _, err = run(capsys, "stat", str(star_file), "--save", str(tmp_path / "sky.txt"))
+    assert code == 1 and "a table can be written to .ecsv, .csv, .fits, .vot" in err
+
+
+def test_positions_from_a_compact_table(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    """It can be read, but it says when stars are missing."""
+    short, whole = tmp_path / "short.csv", tmp_path / "whole.csv"
+    for path, limit in ((short, 2), (whole, None)):
+        stars = Fits.from_path(star_file).daofind(fwhm=4.7, threshold=4)
+        path.write_text(compact(stars, limit=limit), encoding="utf-8")
+    code, out, err = run(capsys, "phot", str(star_file), "-p", str(short), "--format", "json")
+    assert code == 0 and len(rows(out)) == 2
+    assert re.fullmatch(rf"{re.escape(str(short))}: only 2 of \d+ rows are in this compact table; --save writes all\n",
+                        err)
+    assert run(capsys, "phot", str(star_file), "-p", str(whole))[2] == ""
+
+
+def test_compact_groups(capsys: pytest.CaptureFixture[str], two_files: list[Path]) -> None:
+    for number in range(3):
+        (two_files[0].parent / f"c{number}.fits").write_bytes(two_files[0].read_bytes())
+    files = str(two_files[0].parent / "*.fits")
+    code, out, _ = run(capsys, "group", files, "-k", "filter", "exptime", "-f", "compact")
+    assert code == 0 and out.splitlines() == [
+        f"# folder={two_files[0].parent}", "# rows: 2", "# EXPTIME=30.0", "FILTER,count,images",
+        "V,4,a.fits ... c2.fits", "R,1,b.fits"]
+
+
+def test_compact_prints_a_whole_header_and_all_settings(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    path = tmp_path / "sample.fits"
+    count = len(Fits.sample().save(path).header())
+    code, out, _ = run(capsys, "header", str(path), "-f", "compact")
+    assert code == 0 and out.startswith(f"# rows: {count}; columns: 3 of 4;") and count > 100
+    assert len(out) < 3000
+    code, out, _ = run(capsys, "config", "show", "-f", "compact")
+    assert code == 0 and "workers,0" in out.splitlines() and len(out.splitlines()) > 100
+    path.with_name("copy.fits").write_bytes(path.read_bytes())
+    assert len(run(capsys, "header", str(tmp_path / "*.fits"), "-f", "compact")[1].splitlines()) == 23
+
+
+def test_save_goes_with_a_table_only(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    saved = str(tmp_path / "a.ecsv")
+    file, maps = str(star_file), str(tmp_path / "maps")
+    for command in (("header", file, "--cards"), ("background", file, "-o", maps)):
+        code, _, err = run(capsys, *command, "--save", saved)
+        assert code == 2 and "it takes no --save" in err and not Path(maps).exists()
+
+
+def test_the_times_can_be_saved(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
+    saved = tmp_path / "times.ecsv"
+    times = ("hcalc", "timing", str(star_file), "--target", "85.25 -2.45", "--site", "36.8", "30.3", "2500",
+             "--save", str(saved))
+    before = star_file.read_bytes()
+    assert run(capsys, *times, "--dry-run")[0] == 0 and saved.exists()
+    assert run(capsys, *times, "--dry-run")[0] == 1
+    assert run(capsys, *times, "--dry-run", "--overwrite")[0] == 0 and star_file.read_bytes() == before
+    assert run(capsys, *times, "--overwrite")[0] == 0 and star_file.read_bytes() != before
+    assert "MY-BJD" in QTable.read(saved).colnames

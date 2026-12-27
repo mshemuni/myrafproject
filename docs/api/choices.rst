@@ -53,3 +53,9 @@ Files
 .. autodata:: FILE_KINDS
 .. autodata:: FITS_KINDS
 .. autodata:: MOVIE_KINDS
+
+Result tables
+-------------
+
+.. autodata:: TABLE_FORMATS
+.. autodata:: TABLE_FILES

@@ -19,7 +19,7 @@ from myrafcli import _common, build_parser
 
 LINE = re.compile(r"^\.\. (commands?):: (.+)$", re.MULTILINE)
 LITERAL = re.compile(r"""(?<!\w)'[^']+'(?!\w)|(?:eval |pip install )?"[^"]+"|(?<![\w-])--[a-z][\w-]*|~/[\w./]+\w""")
-SHARED = ("quiet", "workers", "one_based", "format", "output_dir", "overwrite")  # described on the page "common"
+SHARED = ("quiet", "workers", "one_based", "format", "save", "output_dir", "overwrite")  # on the page "common"
 
 
 def plain(text: str) -> str:

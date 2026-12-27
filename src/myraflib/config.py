@@ -36,6 +36,7 @@ from astropy import units as u
 from astropy.coordinates import EarthLocation
 
 from myraflib import _writing
+from myraflib.choices import TABLE_FORMATS
 from myraflib.errors import Advice, ConfigError
 from myraflib.utils import Checker, Fixer
 
@@ -114,6 +115,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "shift_time": {"unit": "s", "key": "", "output_key": ""},
     },
     "workers": 0,  # 0: half the CPUs, at least 1
+    "format": "table",  # how commands print tables: one of TABLE_FORMATS
     "memory": {"fraction": 0.5},  # share of the RAM available when a batch starts
     "temp": {
         "folder": "",  # empty: the system temp folder
@@ -317,6 +319,8 @@ class Config:
             raise ConfigError(f"{key}: {exc} (expected {type(default).__name__})") from exc
         if key in SHARES and not math.isfinite(converted):
             raise ConfigError(f"{key}: {value} is not a finite number")
+        if key == "format" and converted not in TABLE_FORMATS:
+            raise ConfigError(f"{key}: {value!r} is none of {', '.join(TABLE_FORMATS)}")
         return converted
 
     def keys(self) -> list[str]:

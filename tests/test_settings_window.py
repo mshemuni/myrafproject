@@ -30,6 +30,7 @@ from myrafgui.forms.settings import API_KEY, SettingsWindow, usable_folder  # no
 from myrafgui.forms.wcs import WcsForm  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
+from myraflib.choices import TABLE_FORMATS  # noqa: E402
 from myraflib.config import SETTINGS_FILE, config, flatten  # noqa: E402
 
 SERVER = "edit.wcs.simbad_server"
@@ -94,6 +95,7 @@ def test_shows_every_setting_that_no_form_keeps(window: MainWindow) -> None:
     assert {field.key for field in form.fields} == (general - elsewhere) | {API_KEY, SERVER, *SHARED}
     assert _options(form) == {"interpolant": "linear", "match_iraf": False, "boundary": "nearest", "constant": 0.0}
     ui = form.ui
+    assert [ui.format.itemData(row) for row in range(ui.format.count())] == list(TABLE_FORMATS)
     assert ui.theme.currentText() == "MYRaf dark" and ui.level.currentText() == "What it does (INFO)"
     assert (ui.speed.value(), ui.memory.value(), ui.lowFree.value(), ui.minShare.value()) == (100, 50, 10, 5)
     assert ui.workers.value() == 0 and ui.workers.text().startswith("automatic (")
@@ -111,6 +113,7 @@ CHANGES: dict[str, tuple[Callable[[Any, Any], object], object]] = {
     "gui.theme": (lambda ui, qtbot: _choose(ui.theme, "flat-light"), "flat-light"),
     "display.interval": (lambda ui, qtbot: ui.speed.setValue(250), 250),
     "log.level": (lambda ui, qtbot: _choose(ui.level, "DEBUG"), "DEBUG"),
+    "format": (lambda ui, qtbot: _choose(ui.format, "compact"), "compact"),
     "gui.confirm_in_place": (lambda ui, qtbot: ui.confirm.click(), False),
     "workers": (lambda ui, qtbot: ui.workers.setValue(1), 1),
     "memory.fraction": (lambda ui, qtbot: ui.memory.setValue(25), 0.25),

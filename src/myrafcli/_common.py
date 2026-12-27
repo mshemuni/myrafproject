@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from myraflib.choices import TABLE_FILES, TABLE_FORMATS
 
 if TYPE_CHECKING:
     from myraflib.fits import Fits
@@ -20,7 +24,7 @@ if TYPE_CHECKING:
 
 Handler = Callable[[argparse.Namespace], int]
 
-FORMATS = ("table", "csv", "json")
+FORMAT_VARIABLE = "MYRAF_FORMAT"  # the format of tables for all commands, in the environment
 
 COMMANDS: dict[str, tuple[str, ...]] = {}
 """Every command, with the library methods it calls (read by the parity test)."""
@@ -75,10 +79,17 @@ def add_output(parser: argparse.ArgumentParser, required: bool = False) -> None:
                         help="replace files that already exist there" + ("" if required else " (needs --output-dir)"))
 
 
-def add_format(parser: argparse.ArgumentParser) -> None:
-    """Add ``--format`` for commands that print a table."""
-    parser.add_argument("--format", "-f", choices=FORMATS, default="table",
-                        help="how to print the result (default: table)")
+def add_format(parser: argparse.ArgumentParser, save: bool = True) -> None:
+    """Add ``--format`` for commands that print a table, and ``--save`` for those that measure or look something up."""
+    parser.add_argument("--format", "-f", choices=TABLE_FORMATS,
+                        help="how to print the result; compact is short, for LLMs and a quick look (default: table, "
+                             f"or what {FORMAT_VARIABLE} or the setting 'format' says)")
+    if save:
+        parser.add_argument("--save", metavar="FILE",
+                            help="also write the whole table, with all digits, to this file: "
+                                 + ", ".join(TABLE_FILES))
+        if "--overwrite" not in parser._option_string_actions:
+            parser.add_argument("--overwrite", action="store_true", help="replace the file of --save if it exists")
 
 
 def add_origin(parser: argparse.ArgumentParser) -> None:
@@ -123,6 +134,7 @@ def load(args: argparse.Namespace) -> FitsArray:
     An image that is named more than once, however its path is written, is taken
     once, where it comes first: ``combine`` would count it twice.
     """
+    _check_table(args)
     from myraflib.fitsarray import FitsArray
 
     images = FitsArray([], progress=progress(args), workers=args.workers)
@@ -180,9 +192,19 @@ def positions(args: argparse.Namespace, required: bool = True) -> Any:
         raise UsageError(f"{args.positions}: {exc.args[0]}") from exc
     if not (isinstance(found, np.ndarray) or hasattr(args, "sky")):
         raise UsageError(f"{args.positions}: it has sky positions, and pixels are needed (x/y columns)")
+    rows = _rows_shown(args.positions)
+    if rows:
+        note(args, f"{args.positions}: only {rows} rows are in this compact table; --save writes all")
     if len(found) < len(table):
         note(args, f"{args.positions}: left out {len(table) - len(found)} row(s) without a position")
     return found + offset if isinstance(found, np.ndarray) else found
+
+
+def _rows_shown(path: str) -> str:
+    """Return ``"20 of 162"`` if the table in ``path`` was printed with ``--format compact`` and is not whole."""
+    with Path(path).expanduser().open("rb") as file:
+        found = re.match(rb"# rows: (\d+ of \d+)", file.readline(100))
+    return found[1].decode() if found else ""
 
 
 # ----- writing ----------------------------------------------------------------------
@@ -205,7 +227,7 @@ def write_images(args: argparse.Namespace, images: FitsArray,
       all of them are ready (see ``replace_files``).
     """
     if not args.output_dir:
-        if args.overwrite:
+        if args.overwrite and not getattr(args, "save", None):
             raise UsageError("--overwrite needs --output-dir (without it the files themselves are changed)")
         run(images, None)
         note(args, f"changed {len(images)} image(s) in place")
@@ -218,36 +240,44 @@ def write_images(args: argparse.Namespace, images: FitsArray,
     return 0
 
 
-def print_table(args: argparse.Namespace, table: Any) -> int:
-    """Print ``table`` in ``--format``; return the exit code.
+def table_format(args: argparse.Namespace) -> str:
+    """Return the format for a table: ``--format``, else ``MYRAF_FORMAT``, else the setting ``format``."""
+    if args.format:
+        return str(args.format)
+    chosen = os.environ.get(FORMAT_VARIABLE)
+    if chosen:
+        if chosen not in TABLE_FORMATS:
+            raise UsageError(f"{FORMAT_VARIABLE}={chosen}: choose one of {', '.join(TABLE_FORMATS)}")
+        return chosen
+    from myraflib.config import config
 
-    A table with pixel positions says where they count from: in a ``#`` line
-    above a table or CSV, as ``pixel_origin`` in JSON.
+    return str(config.get("format"))
+
+
+def _check_table(args: argparse.Namespace) -> None:
+    """Find what is wrong with ``--format`` and ``--save`` before the work is done."""
+    if hasattr(args, "format"):
+        args.format = table_format(args)
+    if getattr(args, "save", None):
+        from myraflib.tables import table_file
+
+        table_file(args.save, args.overwrite)
+
+
+def print_table(args: argparse.Namespace, table: Any, whole: bool = False) -> int:
+    """Print ``table`` in the format asked for, and write it to the file of ``--save``; return the exit code.
+
+    ``whole``: also ``compact`` prints every row, as of a list that is never long.
     """
-    from myraflib.tables import moved_positions, origin_note, plain_table
+    from myraflib.tables import COMPACT_ROWS, table_text, write_table
 
     origin = 1 if getattr(args, "one_based", False) else 0
-    note = origin_note(table, origin)
-    has_positions = bool(note)
-    if has_positions and origin:
-        table = moved_positions(table, origin)
-    plain = plain_table(table)
-    fmt = getattr(args, "format", "table")
-    if fmt == "json":
-        result: dict[str, Any] = {"rows": _json_rows(table)}
-        if has_positions:
-            result["pixel_origin"] = origin
-        print(json.dumps(result, indent=2))
-        return 0
-    if has_positions:
-        print(f"# {note}")
-    if fmt == "csv":
-        plain.write(sys.stdout, format="ascii.csv")
-    elif len(plain):
-        for text in plain.pformat(max_lines=-1, max_width=-1):
-            print(text)
-    else:
-        print("(no rows)")
+    rest = "--save FILE writes all" if hasattr(args, "save") else ""
+    if getattr(args, "save", None):
+        write_table(table, args.save, args.overwrite, origin)
+        note(args, f"wrote {len(table)} row(s) to {args.save}")
+        rest = f"all in {args.save}"
+    print(table_text(table, table_format(args), origin, None if whole else COMPACT_ROWS, rest))
     return 0
 
 
@@ -255,14 +285,24 @@ def print_groups(args: argparse.Namespace, keys: Sequence[str], groups: dict[tup
     """Print ``group_by``'s groups in ``--format``: each group's values, then its files; return the exit code.
 
     A table or CSV gets a ``# group N: KEY=value, ...`` line above each
-    group's ``image`` column; JSON is ``{"groups": [{"values": {...}, "images": [...]}]}``.
+    group's ``image`` column; JSON is ``{"groups": [{"values": {...}, "images": [...]}]}``. ``compact`` has
+    one row for each group, with the first and the last of more than three images.
     """
     from astropy.table import QTable
 
-    from myraflib.tables import json_value
+    from myraflib.tables import compact, json_value, short_names
 
-    names = [key.strip().upper() for key in keys]
-    if getattr(args, "format", "table") == "json":
+    names, chosen = [key.strip().upper() for key in keys], table_format(args)
+    if chosen == "compact":
+        folder, short = short_names([label for images in groups.values() for label in images.labels()])
+        left = iter(short)
+        members = [[next(left) for _ in images] for images in groups.values()]
+        table = QTable(rows=[(*(str(value) for value in values), len(files),
+                              " ".join(files if len(files) <= 3 else [files[0], "...", files[-1]]))
+                             for values, files in zip(groups, members, strict=True)], names=[*names, "count", "images"])
+        print((f"# folder={folder}\n" if folder else "") + compact(table, limit=None))
+        return 0
+    if chosen == "json":
         result = {"groups": [
             {"values": {name: json_value(value) for name, value in zip(names, values, strict=True)},
              "images": images.labels()}
@@ -274,28 +314,6 @@ def print_groups(args: argparse.Namespace, keys: Sequence[str], groups: dict[tup
         print(f"# group {number}: {shared} ({len(images)} image(s))")
         print_table(args, QTable({"image": images.labels()}))
     return 0
-
-
-def _json_rows(table: Any) -> list[dict[str, Any]]:
-    """Return ``table``'s rows as JSON objects; header values keep their own types (``30``, ``'V'``, ``True``)."""
-    import numpy as np
-
-    from myraflib.tables import json_value, plain_table
-
-    plain = plain_table(table)
-    objects = {name for name in plain.colnames
-               if name in table.colnames and getattr(table[name], "dtype", None) == object}
-    result = []
-    for index, row in enumerate(plain):
-        item = {}
-        for name in plain.colnames:
-            if name in objects:
-                missing = np.ma.getmaskarray(table[name])[index]
-                item[name] = None if missing else json_value(table[name][index])
-            else:
-                item[name] = json_value(row[name])
-        result.append(item)
-    return result
 
 
 def print_json(value: Any) -> int:
