@@ -36,6 +36,7 @@ from astropy.time import Time
 
 from myraflib import _adv, _header, _log, _planes, _storage
 from myraflib.errors import Advice, FileFormatError
+from myraflib.inputs import Moment
 from myraflib.utils import STORAGE_KEYWORDS
 
 logger = _log.logger(__name__)
@@ -190,7 +191,7 @@ def video_header(path: Path, index: int, start: Time, fps: float | None, start_t
     return header
 
 
-def parse_start(start_time: Any) -> Time | None:
+def parse_start(start_time: Moment | None) -> Time | None:
     """Return ``start_time`` (a ``Time``, an ISO/FITS string or a JD number) as a ``Time``; ``None`` stays."""
     if start_time is None or isinstance(start_time, Time):
         return start_time

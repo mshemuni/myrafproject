@@ -14,10 +14,10 @@ import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from myrafcli._complete import attach, column_names
-from myraflib.choices import TABLE_FILES, TABLE_FORMATS
+from myraflib.choices import TABLE_FILES, TABLE_FORMATS, TableFormat
 
 if TYPE_CHECKING:
     from myraflib.fits import Fits
@@ -253,10 +253,10 @@ def write_images(args: argparse.Namespace, images: FitsArray,
     return 0
 
 
-def table_format(args: argparse.Namespace) -> str:
+def table_format(args: argparse.Namespace) -> TableFormat:
     """Return the format for a table: ``--format``, else ``MYRAF_FORMAT``, else the setting ``format``."""
     if args.format:
-        return str(args.format)
+        return cast(TableFormat, args.format)
     chosen = os.environ.get(FORMAT_VARIABLE)
     if chosen:
         if chosen not in TABLE_FORMATS:
@@ -264,7 +264,7 @@ def table_format(args: argparse.Namespace) -> str:
         return chosen
     from myraflib.config import config
 
-    return str(config.get("format"))
+    return cast(TableFormat, config.get("format"))
 
 
 def refuse_table_options(args: argparse.Namespace, why: str) -> None:

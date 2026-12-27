@@ -23,13 +23,14 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from myraflib import _writing
-from myraflib.choices import IRAF_TIMING_KEYS, TABLE_FILES, TABLE_FORMATS, TIMING_KEYS
+from myraflib.choices import IRAF_TIMING_KEYS, TABLE_FILES, TABLE_FORMATS, TIMING_KEYS, TableFormat
 
 if TYPE_CHECKING:
     from astropy.table import QTable
 
     from myraflib._timing import Timing
 
+#: The pairs of columns that hold pixel positions; the first pair that a table has is taken.
 POSITION_COLUMNS = (("x_centroid", "y_centroid"), ("x", "y"), ("xcentroid", "ycentroid"))
 #: How many rows :func:`compact` shows at most, unless it is told otherwise.
 COMPACT_ROWS = 20
@@ -59,7 +60,7 @@ def read_table(path: str | Path) -> QTable:
         return QTable.read(file, format="ascii")
 
 
-def table_text(table: Any, format: str = "table", columns: Sequence[str] | None = None, sort: str | None = None,
+def table_text(table: Any, format: TableFormat = "table", columns: Sequence[str] | None = None, sort: str | None = None,
                limit: int | None = None, origin: int = 0, rest: str = "") -> str:
     """Return ``table`` as text in ``format``, one of :data:`~myraflib.choices.TABLE_FORMATS`, as the commands print it.
 

@@ -35,8 +35,12 @@ from myraflib import (
 from myraflib._ccd import ccd_like
 from myraflib._image import StoredImage
 from myraflib._operation import Operators, makes_image
-from myraflib.choices import IRAF_TIMING_KEYS, TIMING_KEYS
+from myraflib.choices import (
+    IRAF_TIMING_KEYS, TIMING_KEYS, AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, FsMode,
+    Interpolant, Operator, PsfModel, SkyAlgorithm,
+)
 from myraflib.errors import FileFormatError, HeaderKeyError, MYRafError, SolveError
+from myraflib.inputs import Angles, Location, Pixels, Positions, SkyPositions, Target
 from myraflib.tables import position_columns
 from myraflib.utils import Checker, Fixer
 
@@ -434,7 +438,7 @@ class Fits(StoredImage, Operators):
         return Fits(ccd=ccd)
 
     @makes_image
-    def imarith(self, other: float | int | npt.ArrayLike | Fits, operator: str, reverse: bool = False,
+    def imarith(self, other: float | npt.ArrayLike | Fits, operator: Operator, reverse: bool = False,
                 save_to: str | Path | None = None) -> Fits:
         """Calculate ``image <operator> other`` for every pixel, like IRAF ``imarith``.
 
@@ -452,7 +456,7 @@ class Fits(StoredImage, Operators):
         result = _arith.imarith(self._loaded(), operand, operator, reverse=reverse)
         return self._derived(result, "imarith", {"other": other, "operator": operator, "reverse": reverse})
 
-    def _operator(self, other: Any, operator: str, reverse: bool = False) -> Any:
+    def _operator(self, other: Any, operator: Operator, reverse: bool = False) -> Any:
         """Return ``image <operator> other`` as a new image; a ``FitsArray`` is left to its own operator."""
         from myraflib.fitsarray import FitsArray
 
@@ -477,7 +481,8 @@ class Fits(StoredImage, Operators):
         return self._derived(result, "crop", {"x": x, "y": y, "width": width, "height": height})
 
     @makes_image
-    def bin(self, factor: int | tuple[int, int], method: str = "average", save_to: str | Path | None = None) -> Fits:
+    def bin(self, factor: int | tuple[int, int], method: BinMethod = "average",
+            save_to: str | Path | None = None) -> Fits:
         """Make one pixel of every ``factor`` x ``factor`` pixels, like IRAF ``blkavg``.
 
         ``factor`` is one number, or two for ``(x, y)``. ``method`` is ``"average"`` or ``"sum"``. At the
@@ -495,8 +500,9 @@ class Fits(StoredImage, Operators):
                                              "method": method})
 
     @makes_image
-    def shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: str = "linear", boundary: str = "nearest",
-              constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> Fits:
+    def shift(self, x_shift: float = 0.0, y_shift: float = 0.0, interpolant: Interpolant = "linear",
+              boundary: Boundary = "nearest", constant: float = 0.0, match_iraf: bool = False,
+              save_to: str | Path | None = None) -> Fits:
         """Move the image by ``x_shift`` columns and ``y_shift`` rows, like IRAF ``imshift``.
 
         The size stays the same, and the WCS stays right. A shift by whole pixels copies them
@@ -515,7 +521,7 @@ class Fits(StoredImage, Operators):
         })
 
     @makes_image
-    def rotate(self, angle: float, interpolant: str = "linear", boundary: str = "nearest",
+    def rotate(self, angle: float, interpolant: Interpolant = "linear", boundary: Boundary = "nearest",
                constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> Fits:
         """Turn the image ``angle`` degrees counter-clockwise about its centre, like IRAF ``rotate``.
 
@@ -531,8 +537,9 @@ class Fits(StoredImage, Operators):
         })
 
     @makes_image
-    def align(self, reference: Fits, method: str = "stars", interpolant: str = "linear", boundary: str = "nearest",
-              constant: float = 0.0, match_iraf: bool = False, save_to: str | Path | None = None) -> Fits:
+    def align(self, reference: Fits, method: AlignMethod = "stars", interpolant: Interpolant = "linear",
+              boundary: Boundary = "nearest", constant: float = 0.0, match_iraf: bool = False,
+              save_to: str | Path | None = None) -> Fits:
         """Put the image on the pixels of ``reference``, so that every star is at the same place on both.
 
         ``reference`` is another ``Fits``. ``method`` says how the two are brought together:
@@ -634,7 +641,7 @@ class Fits(StoredImage, Operators):
     def cosmic_clean(
         self, sigclip: float = 4.5, sigfrac: float = 0.3, objlim: float = 5.0, gain: float = 1.0,
         readnoise: float = 6.5, satlevel: float = 65535.0, niter: int = 4,
-        sepmed: bool = True, cleantype: str = "meanmask", fsmode: str = "median", psfmodel: str = "gauss",
+        sepmed: bool = True, cleantype: CleanType = "meanmask", fsmode: FsMode = "median", psfmodel: PsfModel = "gauss",
         psffwhm: float = 2.5, psfsize: int = 7, psfk: npt.ArrayLike | None = None, psfbeta: float = 4.765,
         gain_apply: bool = True, save_to: str | Path | None = None,
     ) -> Fits:
@@ -742,10 +749,10 @@ class Fits(StoredImage, Operators):
     # ----- photometry ---------------------------------------------------
 
     def photometry(
-        self, xs: Any, ys: npt.ArrayLike | None = None, apertures: float | Sequence[float] = 3.0, annulus: float = 10.0,
-        dannulus: float = 10.0, zmag: float = 25.0, itime: float | str | None = None, epadu: float | str = 1.0,
-        readnoise: float = 0.0, calgorithm: str = "none", cbox: float = 5.0, salgorithm: str = "mode",
-        headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
+        self, xs: Positions, ys: npt.ArrayLike | None = None, apertures: float | Sequence[float] = 3.0,
+        annulus: float = 10.0, dannulus: float = 10.0, zmag: float = 25.0, itime: float | str | None = None,
+        epadu: float | str = 1.0, readnoise: float = 0.0, calgorithm: CenterAlgorithm = "none", cbox: float = 5.0,
+        salgorithm: SkyAlgorithm = "mode", headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
     ) -> QTable:
         """Measure the brightness of stars in round apertures, like IRAF ``phot``; return a table.
 
@@ -812,7 +819,7 @@ class Fits(StoredImage, Operators):
 
     # ----- astrometry ---------------------------------------------------
 
-    def pixels_to_skys(self, xs: Any, ys: npt.ArrayLike | None = None) -> QTable:
+    def pixels_to_skys(self, xs: Pixels, ys: npt.ArrayLike | None = None) -> QTable:
         """Return where pixels are on the sky, as a table of ``image``, ``x``, ``y`` and ``sky``.
 
         The positions are the pixels ``xs`` and ``ys``, counted from 0. ``xs`` alone may be a table
@@ -826,7 +833,8 @@ class Fits(StoredImage, Operators):
         x_values, y_values = Fixer.positions(xs, ys)
         return _astrometry.pixels_to_skys(self._loaded(), x_values, y_values, self._label)
 
-    def skys_to_pixels(self, skys: Any = None, ra: Any = None, dec: Any = None) -> QTable:
+    def skys_to_pixels(self, skys: SkyPositions | None = None, ra: Angles | None = None,
+                       dec: Angles | None = None) -> QTable:
         """Return the pixels of sky positions, as a table of ``image``, ``x``, ``y`` and ``sky``.
 
         Give ``skys``, a ``SkyCoord`` or text such as ``"05:41:00 -02:27:00"``, one or many; or ``ra`` and
@@ -878,7 +886,8 @@ class Fits(StoredImage, Operators):
 
     # ----- display ------------------------------------------------------
 
-    def show(self, scale: bool = True, sources: Any = None, output: str | Path | None = None) -> Path | None:
+    def show(self, scale: bool = True, sources: Positions | None = None,
+             output: str | Path | None = None) -> Path | None:
         """Show the image in a window, or draw it to the file ``output`` and return its path.
 
         Row 0 is at the bottom. ``scale=True`` chooses the grey levels as IRAF's zscale does, and
@@ -907,7 +916,7 @@ class Fits(StoredImage, Operators):
     # ----- timing -------------------------------------------------------
 
     @makes_image
-    def shift_time(self, amount: Any, unit: str | None = None, key: str = "DATE-OBS",
+    def shift_time(self, amount: float | u.Quantity, unit: str | None = None, key: str = "DATE-OBS",
                    output_key: str = TIMING_KEYS["time"], save_to: str | Path | None = None) -> Fits:
         """Write the header's time, moved by ``amount``, to the header.
 
@@ -930,14 +939,14 @@ class Fits(StoredImage, Operators):
         return self._derived(ccd, "shift_time", {"amount": amount, "unit": unit, "key": key,
                                                  "output_key": output_key})
 
-    def _shifted_time(self, amount: Any, unit: str | None, key: str) -> Time:
+    def _shifted_time(self, amount: float | u.Quantity, unit: str | None, key: str) -> Time:
         """Return the time that :meth:`shift_time` writes; only the header is read for it."""
         with self._named(MYRafError):
             return _timing.shift_time(_timing.header_time(self.pure_header(), key), amount, unit)
 
-    def timing(self, target: Any = None, location: Any = None, time: str = "mid",
+    def timing(self, target: Target | None = None, location: Location | None = None, time: str = "mid",
                exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
-               airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE) -> _timing.Timing:
+               airmass: AirmassType = "effective", scale: float | None = _timing.IRAF_SCALE) -> _timing.Timing:
         """Return the JD, HJD, BJD, airmass and altitude of the observation.
 
         The result has them as ``jd`` and ``hjd`` (UTC), ``bjd`` (TDB), ``airmass`` and ``altitude`` (degrees).
@@ -974,9 +983,9 @@ class Fits(StoredImage, Operators):
                                   airmass=airmass, scale=scale, middle=middle)
 
     @makes_image
-    def set_timing(self, target: Any = None, location: Any = None, time: str = "mid",
+    def set_timing(self, target: Target | None = None, location: Location | None = None, time: str = "mid",
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,
-                   airmass: str = "effective", scale: float | None = _timing.IRAF_SCALE,
+                   airmass: AirmassType = "effective", scale: float | None = _timing.IRAF_SCALE,
                    iraf_keys: bool = False, values: _timing.Timing | None = None,
                    save_to: str | Path | None = None) -> Fits:
         """Write the JD, HJD, BJD and airmass of the observation to the header.

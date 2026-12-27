@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import bz2
 import copy
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +34,7 @@ from astropy.wcs import WCS
 from myraflib import _detection, _log, _sky, _storage, temp
 from myraflib.choices import MIN_SOURCES, simbad_servers
 from myraflib.errors import CoordinateError, SimbadError, SolveError
+from myraflib.inputs import Angles, SkyPositions
 from myraflib.tables import position_columns
 from myraflib.utils import Checker, Fixer
 
@@ -44,14 +44,11 @@ MAX_UPLOADED_SOURCES = 200
 
 _simbad_services: dict[str, Any] = {}  # by server, so that a process reads its capabilities only once
 
-type CoordInput = SkyCoord | str | float | int | Sequence[Any] | npt.NDArray[Any]
-
 
 # ----- coordinates ------------------------------------------------------------------
 
 
-def parse_coords(skys: CoordInput | None = None, ra: CoordInput | None = None,
-                 dec: CoordInput | None = None) -> SkyCoord:
+def parse_coords(skys: SkyPositions | None = None, ra: Angles | None = None, dec: Angles | None = None) -> SkyCoord:
     """Return ``SkyCoord`` (ICRS) for ``skys`` or for ``ra`` and ``dec``.
 
     ``skys``: a ``SkyCoord`` (one or many), a list of them, or strings holding
@@ -136,10 +133,10 @@ def _is_number(text: str) -> bool:
     return True
 
 
-def _parse_skys(skys: CoordInput) -> SkyCoord:
+def _parse_skys(skys: SkyPositions) -> SkyCoord:
     if isinstance(skys, SkyCoord):
         return skys.icrs.reshape(-1) if skys.isscalar else skys.icrs.ravel()
-    items: list[Any] = [skys] if isinstance(skys, str) else list(skys)  # type: ignore[arg-type]
+    items: list[Any] = [skys] if isinstance(skys, str) else list(skys)
     if not items:
         return _parse_pairs([], [])
     if all(isinstance(item, SkyCoord) for item in items):
@@ -203,8 +200,8 @@ def pixels_to_skys(ccd: CCDData, xs: npt.ArrayLike, ys: npt.ArrayLike, label: st
     return _position_table(label, x_values, y_values, _sky.to_sky(wcs, x_values, y_values))
 
 
-def skys_to_pixels(ccd: CCDData, skys: CoordInput | None = None, ra: CoordInput | None = None,
-                   dec: CoordInput | None = None, label: str = "") -> QTable:
+def skys_to_pixels(ccd: CCDData, skys: SkyPositions | None = None, ra: Angles | None = None,
+                   dec: Angles | None = None, label: str = "") -> QTable:
     """Return a table of ``image, x, y, sky`` (0-based pixels) for sky positions."""
     wcs = _celestial(ccd, label)
     coords = parse_coords(skys, ra, dec)

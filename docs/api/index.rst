@@ -11,6 +11,7 @@ The Python library
    config
    temp
    errors
+   inputs
    protocol
 
 The rest is for programs that are written on the library, as the window and the command line of MYRaf are. They use

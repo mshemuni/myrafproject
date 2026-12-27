@@ -6,9 +6,9 @@ import argparse
 from typing import Any
 
 from myrafcli import _common
-from myraflib.choices import OPERATORS
+from myraflib.choices import OPERATORS, Operator
 
-WORDS = {"add": "+", "sub": "-", "mul": "*", "div": "/", "pow": "**"}
+WORDS: dict[str, Operator] = {"add": "+", "sub": "-", "mul": "*", "div": "/", "pow": "**"}
 
 
 def register(subparsers: Any) -> None:

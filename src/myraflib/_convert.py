@@ -28,7 +28,7 @@ from astropy.time import Time
 
 from myraflib import _adv, _extensions, _log, _planes, _plotting, _storage, _timing, _writing
 from myraflib._version import __version__
-from myraflib.choices import FILE_KINDS, FITS_ENDINGS, FITS_KINDS, PACKED_ENDINGS
+from myraflib.choices import FILE_KINDS, FITS_ENDINGS, FITS_KINDS, PACKED_ENDINGS, FileKind
 from myraflib.errors import HeaderKeyError
 from myraflib.utils import STORAGE_KEYWORDS, Checker
 
@@ -45,7 +45,7 @@ _OTHER_ENDINGS = (".mp4", ".gif", ".adv", ".avi", ".mov", ".mkv", ".png", ".jpg"
 Step = Callable[[], None]  # called for each image: it reports the progress, and raises when the user cancels
 
 
-def output_file(path: str | Path, kind: str) -> Path:
+def output_file(path: str | Path, kind: FileKind) -> Path:
     """Return the file to write for ``kind``: a name without an ending gets the usual one, a wrong one is refused."""
     file, usual = Path(path), FILE_KINDS[kind]
     if file.is_dir():
@@ -58,7 +58,7 @@ def output_file(path: str | Path, kind: str) -> Path:
     return file.with_name(file.name + usual)
 
 
-def write(kind: str, file: Path, images: Sequence[Fits], names: Sequence[str], step: Step, overwrite: bool = False,
+def write(kind: FileKind, file: Path, images: Sequence[Fits], names: Sequence[str], step: Step, overwrite: bool = False,
           dtype: npt.DTypeLike | None = None, limits: tuple[float, float] | None = None, fps: float = FPS) -> None:
     """Write ``images`` to one ``file`` of the ``kind``, any of :data:`choices.FILE_KINDS` but ``single``.
 

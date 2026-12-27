@@ -82,7 +82,7 @@ def test_a_module_of_the_library_uses_no_private_name_of_another(path: Path) -> 
 
 def _names_in_docs(page: str) -> set[str]:
     """Return what a page of docs/api describes, from its directives."""
-    directive = r"^\.\. auto(?:function|data|class|exception):: (?:myraflib\.\w+\.)?(\w+)"
+    directive = r"^\.\. auto(?:function|data|class|exception|type):: (?:myraflib\.\w+\.)?(\w+)"
     return set(re.findall(directive, PAGES.get(page, ""), re.MULTILINE))
 
 
@@ -105,18 +105,24 @@ def test_what_they_use_is_in_the_docs() -> None:
     assert not lacking, "not in docs/api: " + ", ".join(sorted(lacking))
 
 
-@pytest.mark.parametrize("name", ["choices", "positions", "files", "tables"])
+@pytest.mark.parametrize("name", ["choices", "inputs", "positions", "files", "tables"])
 def test_the_docs_have_all_of_a_public_module(name: str) -> None:
     module = importlib.import_module(f"myraflib.{name}")
-    tree = ast.parse((SOURCES / "myraflib" / f"{name}.py").read_text(encoding="utf-8"))
+    text = (SOURCES / "myraflib" / f"{name}.py").read_text(encoding="utf-8")
+    tree, lines, described = ast.parse(text), text.splitlines(), set()
     own = {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
     for node in tree.body:
-        if isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            own |= {target.id for target in targets if isinstance(target, ast.Name)}
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.TypeAlias)):
+            targets = node.targets if isinstance(node, ast.Assign) else [
+                node.name if isinstance(node, ast.TypeAlias) else node.target]
+            names = {target.id for target in targets if isinstance(target, ast.Name)}
+            own |= names
+            if lines[node.lineno - 2].startswith("#: "):  # the comment that the docs show
+                described |= names
     public = set(getattr(module, "__all__", {item for item in own if not is_private(item)}))
     assert public == _names_in_docs(name) and public
-    assert all(getattr(module, item).__doc__ for item in public)
+    functions = {item for item in public if callable(getattr(module, item)) and item not in described}
+    assert public == described | functions and all(getattr(module, item).__doc__ for item in functions)
 
 
 def test_nothing_in_the_library_imports_the_public_lists() -> None:
