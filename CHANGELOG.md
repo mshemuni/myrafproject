@@ -41,6 +41,8 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
 - `--columns`, `--sort` and `--limit` choose what a command prints of its table. `--sort -flux` has the largest first.
 - In a batch the same warning is said once, with the number of images and the first of them, and no longer for every
   image. The window's log has the warnings of all processes.
+- `myraf info`, `info()` and the window's *Statistics* say what an image is: its size, filter, exposure and date, where it
+  is on the sky, how it was corrected, and, if you want, the level of the sky and the width of its stars.
 - A short guide for LLMs that work with MYRaf comes with it: `myraf guide` prints it.
 
 ### Changed

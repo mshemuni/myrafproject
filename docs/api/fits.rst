@@ -27,6 +27,7 @@ Looking at it
    Fits.hdu
    Fits.data
    Fits.value
+   Fits.info
    Fits.imstat
    Fits.ccd
    Fits.show

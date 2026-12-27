@@ -18,7 +18,7 @@ Pixels are read in their stored type; nothing is changed in place.
 from __future__ import annotations
 
 import warnings
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -101,34 +101,45 @@ def background_map(ccd: CCDData, box_size: int = 64, filter_size: int = 3, rms: 
     return ccd_like(ccd, np.asarray(bkg.background_rms if rms else bkg.background, dtype=np.float32))
 
 
+class Levels(NamedTuple):
+    """The sky of an image: the maps of its level and its noise, and their medians. photutils makes a map each time."""
+
+    sky: npt.NDArray[np.float64]
+    noise: npt.NDArray[np.float64]
+    median_sky: float
+    median_noise: float
+
+
 def _segment(
     ccd: CCDData, threshold: float, n_pixels: int, deblend: bool, n_levels: int, contrast: float,
     box_size: int, filter_size: int,
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], Background2D, SegmentationImage | None]:
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], Levels, SegmentationImage | None]:
     """Return (background-subtracted data, filtered data, background, segmentation or None)."""
     bkg = background(ccd, box_size, filter_size)
-    subtracted = _pixels(ccd) - bkg.background
+    levels = Levels(np.asarray(bkg.background), np.asarray(bkg.background_rms), float(bkg.background_median),
+                    float(bkg.background_rms_median))
+    subtracted = _pixels(ccd) - levels.sky
     filtered = convolve(subtracted, SEXTRACTOR_KERNEL, mask=_mask(ccd), normalize_kernel=False,
                         nan_treatment="fill", fill_value=0.0)
     finder = SourceFinder(n_pixels, deblend=deblend, n_levels=n_levels, contrast=contrast)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", NoDetectionsWarning)
         warnings.simplefilter("ignore", DeblendWarning)  # informational: photutils fell back to another mode
-        segments = finder(filtered, threshold * bkg.background_rms, mask=_mask(ccd))
-    return subtracted, filtered, bkg, segments
+        segments = finder(filtered, threshold * levels.noise, mask=_mask(ccd))
+    return subtracted, filtered, levels, segments
 
 
 def _catalog(
     ccd: CCDData, threshold: float, n_pixels: int, deblend: bool, n_levels: int, contrast: float,
     box_size: int, filter_size: int,
-) -> tuple[SourceCatalog | None, SegmentationImage | None]:
-    subtracted, filtered, bkg, segments = _segment(
+) -> tuple[SourceCatalog | None, SegmentationImage | None, Levels]:
+    subtracted, filtered, levels, segments = _segment(
         ccd, threshold, n_pixels, deblend, n_levels, contrast, box_size, filter_size)
     if segments is None:
-        return None, None
-    catalog = SourceCatalog(subtracted, segments, convolved_data=filtered, background=bkg.background,
-                            error=bkg.background_rms, mask=_mask(ccd), wcs=ccd.wcs)
-    return catalog, segments
+        return None, None, levels
+    catalog = SourceCatalog(subtracted, segments, convolved_data=filtered, background=levels.sky,
+                            error=levels.noise, mask=_mask(ccd), wcs=ccd.wcs)
+    return catalog, segments, levels
 
 
 def extract(
@@ -140,7 +151,7 @@ def extract(
     ``threshold`` is in units of the background RMS. The table is empty
     (with the same columns) when nothing is found.
     """
-    catalog, _ = _catalog(ccd, threshold, n_pixels, deblend, n_levels, contrast, box_size, filter_size)
+    catalog, _, _ = _catalog(ccd, threshold, n_pixels, deblend, n_levels, contrast, box_size, filter_size)
     if catalog is None:
         return _empty_extract_table()
     return QTable(catalog.to_table())  # photutils gives a kind of its own, for the old names of its columns
@@ -159,9 +170,17 @@ def clean_sources(
     Columns: ``label, x_centroid, y_centroid, segment_flux, max_value`` and the
     bounding box. Used for plate solving and to build the master star list.
     """
-    catalog, segments = _catalog(ccd, threshold, n_pixels, True, n_levels, contrast, box_size, filter_size)
+    return clean_sources_and_sky(ccd, saturation, threshold, n_pixels, n_levels, contrast, box_size, filter_size)[0]
+
+
+def clean_sources_and_sky(
+    ccd: CCDData, saturation: float | None = None, threshold: float = 1.5, n_pixels: int = 5,
+    n_levels: int = 32, contrast: float = 0.005, box_size: int = 64, filter_size: int = 3,
+) -> tuple[QTable, Levels]:
+    """Return the :func:`clean_sources`, and the sky that was measured to find them."""
+    catalog, segments, levels = _catalog(ccd, threshold, n_pixels, True, n_levels, contrast, box_size, filter_size)
     if catalog is None or segments is None:
-        return QTable(names=_CLEAN_COLUMNS)
+        return QTable(names=_CLEAN_COLUMNS), levels
     table = catalog.to_table(columns=list(_CLEAN_COLUMNS))
     height, width = ccd.shape
     keep = (
@@ -178,7 +197,7 @@ def clean_sources(
         keep &= np.array([peak_by_label[label] < level for label in table["label"]], dtype=bool)
     clean = table[keep]
     clean.sort("segment_flux", reverse=True)
-    return clean
+    return clean, levels
 
 
 def clean_positions(ccd: CCDData) -> npt.NDArray[np.float64]:

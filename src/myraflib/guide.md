@@ -6,14 +6,14 @@ Reduces astronomical images and measures stars, as IRAF does. Write Python with 
 - An operation changes the image AND ITS FILE unless you give `save_to="folder"`. Always give it. A file that is there already is an error. `+ - * / **` make a new image in memory.
 - Pixels count from 0, x is the column: `image.data()[y, x]`.
 - `photometry`: give `itime="EXPTIME"`, and `epadu="GAIN"` if the header has it; else magnitudes are for 1 second. Trust only rows with `flag == ""`.
-- `daofind` needs `fwhm`, the width of the stars in pixels. `photometry(..., fwhm_gauss=True)` measures it.
+- `daofind` needs `fwhm`, the width of the stars in pixels. `info(stars=True)` measures it: column `fwhm`.
 - A correction is refused the second time. `force=True` is not the answer.
 - Results are astropy QTables, too long to print. `compact(table)` is short: 20 rows at most, the brightest stars of an image. `compact(table, columns=["id", "mag"], sort="mag", limit=5)` chooses; `"-mag"` sorts from the largest.
 - `solve_field` (astrometry.net, needs a key) and `map_to_sky` (Simbad) use the internet.
 
 ## Images
 `Fits.from_path(file)` is one image, `FitsArray.from_pattern("night/*.fits")` many, with the same methods. `images[0]`, `images[2:5]`, `images.group_by("FILTER")["V",]`.
-Both: `hselect(keys)`, `hedit(keys, values)`, `imstat()`, `crop(x, y, width, height)`, `bin(factor)`, `align(reference)`, `cosmic_clean(gain=, readnoise=)`, `extract()`, `skys_to_pixels("05:41:00 -02:27:00")`, `pixels_to_skys(x, y)`, `show(output="a.png", sources=table)`. More: `help(Fits.crop)`.
+Both: `info()` (what they are: size, filter, exposure, sky position, corrections), `hselect(keys)`, `hedit(keys, values)`, `imstat()`, `crop(x, y, width, height)`, `bin(factor)`, `align(reference)`, `cosmic_clean(gain=, readnoise=)`, `extract()`, `skys_to_pixels("05:41:00 -02:27:00")`, `pixels_to_skys(x, y)`, `show(output="a.png", sources=table)`. More: `help(Fits.crop)`.
 
 ## A night: masters, then correct
     from myraflib import Fits, FitsArray
@@ -38,5 +38,6 @@ Both: `hselect(keys)`, `hedit(keys, values)`, `imstat()`, `crop(x, y, width, hei
 `-o folder` is `save_to`. `-f compact` prints a short table, and `--save` writes all of it to a file, for `QTable.read("phot.ecsv")`. `--columns id mag --sort mag --limit 5` chooses; `--sort -mag` has the largest first.
 
     myraf ccdproc raw/*.fits --zero master/zero.fits --flat master/flat.fits -o done
+    myraf info done/a.fits --stars -f compact
     myraf daofind done/a.fits --fwhm 5 --threshold 10 -f compact --save stars.ecsv
     myraf phot done/*.fits -p stars.ecsv --track -a 5 --itime EXPTIME -f compact --save phot.ecsv

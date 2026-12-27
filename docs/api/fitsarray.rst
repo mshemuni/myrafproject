@@ -44,6 +44,7 @@ Looking at them
 
    FitsArray.data
    FitsArray.value
+   FitsArray.info
    FitsArray.imstat
    FitsArray.ccd
    FitsArray.show

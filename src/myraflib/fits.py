@@ -29,8 +29,8 @@ from astropy.time import Time
 from photutils.background import Background2D
 
 from myraflib import (
-    _arith, _astrometry, _calibration, _detection, _extensions, _geometry, _header, _log, _photometry, _plotting,
-    _storage, _timing,
+    _arith, _astrometry, _calibration, _detection, _extensions, _geometry, _header, _info, _log, _photometry,
+    _plotting, _storage, _timing,
 )
 from myraflib._ccd import ccd_like
 from myraflib._image import StoredImage
@@ -297,6 +297,43 @@ class Fits(StoredImage, Operators):
             "max": float(pixels.max()) if pixels.size else np.nan,
         }
         return QTable(rows=[row])
+
+    def info(self, stars: bool = False) -> QTable:
+        """Return what the image is as a one-row table, like a line of IRAF's ``ccdlist``.
+
+        It is read from the header, without the pixels, so it is quick:
+
+        - ``size``: columns x rows; ``type``: of the pixels; ``unit``.
+        - ``kind``, ``object``, ``filter``, ``exposure``, ``gain`` and ``date``, as the header has them;
+          ``keywords``: where they were found, such as ``IMAGETYP OBJECT FILTER EXPTIME EGAIN DATE-OBS``.
+          ``EGAIN`` goes before ``GAIN``, which many cameras use for a setting.
+        - ``ra``, ``dec``: the sky at the centre of the image; ``scale``: the size of a pixel; ``field``: that of
+          the image. They are missing without a WCS.
+        - ``corrected``: which of ``zero``, ``dark`` and ``flat`` were done; ``combined``: from how many images
+          it was made (``NCOMBINE``).
+        - ``planes``: ``mask`` and ``uncertainty``, if it has them; ``in_file``: how many images its file has.
+
+        What the header does not say is masked. With ``stars=True`` the pixels are read too, which
+        takes a second or two:
+
+        - ``sky``, ``noise``: the level of the sky and its scatter, as in :meth:`background_level`.
+        - ``fwhm``: the width of the stars in pixels, to give to :meth:`daofind`. It is the median of the 50
+          brightest clean stars, each measured from its radial profile as IRAF's ``psfmeasure`` does.
+        - ``stars``: how many clean stars there are: not at the edge, not saturated, not touching
+          another one, and at least 10 times as bright as the noise.
+        - ``saturated``: how many pixels are at ``SATURATE`` or above, or at the largest number that the
+          type can hold. It is masked where neither is known.
+
+        >>> row = Fits.sample().info(stars=True)[0]
+        >>> print(row["size"], row["filter"], row["exposure"], row["corrected"] or "raw")
+        891x893 OG590 65.0 raw
+        >>> print(row["fwhm"].round(1), row["stars"])
+        5.2 96
+        """
+        table = _info.table(self._facts(), self._label, self._images_in_file())
+        if stars:
+            _info.add_stars(table, self._loaded())
+        return table
 
     # ----- writing ------------------------------------------------------
 

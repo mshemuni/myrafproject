@@ -26,6 +26,36 @@
     </widget>
    </item>
    <item>
+    <widget class="QRadioButton" name="info">
+     <property name="toolTip">
+      <string>Their size, type, filter, exposure and date, where they are on the sky, and how they were corrected.</string>
+     </property>
+     <property name="text">
+      <string>What the images are</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="starsLayout">
+     <property name="leftMargin">
+      <number>24</number>
+     </property>
+     <item>
+      <widget class="QCheckBox" name="stars">
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+       <property name="toolTip">
+        <string>Reads the pixels too: the level and noise of the sky, the width (FWHM) and number of the stars, and the saturated pixels.</string>
+       </property>
+       <property name="text">
+        <string>With the sky and the width of the stars</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
     <widget class="QRadioButton" name="values">
      <property name="text">
       <string>Pixel values at these positions:</string>

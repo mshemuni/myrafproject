@@ -119,6 +119,20 @@ class StoredImage:
                 return _storage.read_header(self._path, self._hdu)
         return _storage.full_header(self._loaded())
 
+    def _facts(self) -> _storage.Facts:
+        """Return the header, WCS, unit, shape and type; of an image not in memory without reading its pixels."""
+        if self._ccd is None and self._path is not None:
+            with _log.image(self._label):
+                return _storage.read_facts(self._path, self._hdu)
+        return _storage.facts_of(self._loaded())
+
+    def _images_in_file(self) -> int:
+        """Return how many images the file has, 1 without a file."""
+        if self._path is None:
+            return 1
+        found = _extensions.contents(self._path)
+        return len(found.images) + len(found.cubes)
+
     # ----- changing -----------------------------------------------------
 
     def _replace(self, new: CCDData) -> None:

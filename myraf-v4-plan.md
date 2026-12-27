@@ -45,6 +45,7 @@ src/myraflib/
   errors.py          exceptions (from error.py)
   _storage.py        lazy loading path -> CCDData, unit from BUNIT else ADU, WCS keywords put back into the header, save() and dtype choice
   _extensions.py     files with several images: finding them, changing some in place, writing copies as given (issue #177)
+  _info.py           what an image is, for `info`: from its header, and the sky and the width of its stars (issue #202)
   guide.md           the guide for LLMs, at most 3500 characters; `myraflib.guide()` returns it (issue #206)
   choices.py         what the options of the operations can be, and their defaults; imports nothing, so the command line and Tab completion read them from here (issue #138)
   positions.py       public door to the functions for positions: coordinates as text, in tables, pixels <-> sky, the star next to a pixel (issue #138)
@@ -275,7 +276,7 @@ src/myrafcli/
   detection.py    background, extract, daofind
   photometry.py   phot
   astrometry.py   p2s, s2p, map2sky, solve
-  view.py         show (--output to save a PNG), value, stat
+  view.py         info, show (--output to save a PNG), value, stat
   convert.py      from-image, from-video, from-cube, from-adv, convert
   config.py       config (show/get/set/reset), observatory (list/add/remove)
   analyze.py      analyze: list leftover temporary sessions; --batches <id> (what one holds), --restore <id> --output-dir (writes the finished frames), --delete <id>|--all
@@ -295,7 +296,7 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 | `history` / Header form | `myraf history` |
 | Header calculator form (time shift, HJD/BJD, airmass) | `myraf hcalc` |
 | `imarith`, operators / Arithmetic form | `myraf arith` |
-| `value`, `imstat` / Statistics form | `myraf value`, `myraf stat` |
+| `info`, `value`, `imstat` / Statistics form | `myraf info`, `myraf value`, `myraf stat` |
 | `shift`, `rotate`, `crop`, `bin`, `align` / their forms | `myraf shift`, `myraf rotate`, `myraf crop`, `myraf bin`, `myraf align` |
 | `cosmic_clean` / Cosmic cleaner form | `myraf clean` |
 | `zero/dark/flat_correction`, `ccdproc` / CCDProc form | `myraf ccdproc` |
@@ -629,6 +630,7 @@ src/myrafgui/
      - `AGENTS.md` at the root is for another reader: an LLM that works on MYRaf's own code.
      - `tests/test_guide.py`: the size, every method and argument that the guide names, and its recipes, which run on a simulated night in both ways.
      - `tests/test_tokens.py` (#208): what an LLM writes and reads for three tasks, with MYRaf and with astropy, and the limits for what each command prints (question 102). The simulated night of both tests is made in `tests/tokens/measure.py`.
+     - `info` (#202): one call that says what an image is, for one image or a whole night (question 103). The width of the stars is compared with IRAF's `psfmeasure` in `tests/golden/iraf/widths`.
 9. **Comparison with IRAF and published results** (issue #100), on real data, before 4.0.0a1. Do the package, the CLI and the GUI give the same calibration, photometry and light curve, are these the same as IRAF's, and do they agree with the literature? The outputs of IRAF saved so far (phase 0) are for the geometry only; this does not replace the rest of that set.
    - Data, local and not in the repository: HU Aqr, 26 July 2014 (70 raw frames of 25 s, with 5 bias, 5 dark of 2 s and 8 flat images), for the calibration; NSVS 14256825, 24 July 2014 (333 frames, nearly all of 5 s, over about 3 h 15 min, calibrated already as it seems), for the light curve. The files are only read.
    - MYRaf is run three ways, with the package, the CLI and the GUI (since v0.0.132), each from the original files to its own results, with the same options written out in full and with clean settings, as the forms remember what was used last. The GUI is used as a user does: files imported, forms filled in and run, tables exported.
@@ -799,12 +801,21 @@ Decide these before writing code. Each one names the place in this plan it affec
     - Every command that prints a table prints at most 1600 characters in the format `compact`, for one real image and for more images than it shows. (The issue said 1500; the 20 rows of `hcalc timing`, with three Julian dates each, need 1550.) `group` had no limit of rows, against question 99; it has now. Every command that writes files says so in at most 200, however many files there are. A test knows all commands, so a new one has to be added. Left out are the whole header of one image and the settings (question 99), and what needs the internet.
     - The limits for what an image is (500 characters, #202) and for the tools of the MCP server (6000 characters, #207) come with these.
     - Characters say nothing about thinking and about scripts that fail. So before a release an LLM does the three tasks both ways, by hand, and the tokens it used are written down in `tests/tokens/README.md`, which says how.
+103. ~~**One call that says what an image is**~~ Decided in v0.0.164 ([#202](https://github.com/mshemuni/myrafproject/issues/202)): `info()` of `Fits` and `FitsArray`, and `myraf info`. It gives a table with one row for each image, as IRAF's `ccdlist` has one line. The name is that of the command and the method, and the one that is tried first: astropy has `info()` for a file, too.
+    - From the header alone, so it is quick for a whole night: `size` (columns x rows), pixel `type`, `unit`; `kind` (`IMAGETYP`), `object`, `filter`, `exposure`, `gain`, `date`, with the keywords they come from in `keywords`; the WCS as the centre `ra`, `dec`, the `scale` and the `field`; what was `corrected` and from how many images it was `combined`; its `planes` (mask, uncertainty), and how many images are `in_file`. What the header does not say is missing, never guessed. `EGAIN` goes before `GAIN`, which is only a setting in the files of many cameras.
+    - With `stars=True` (`--stars`) the pixels are read: level and noise of the sky, the width of the stars (`fwhm`), how many clean `stars` there are, and how many pixels are `saturated`.
+    - The width of a star is measured as IRAF's `psfmeasure` does (`size="FWHM"`): twice the radius where the mean radial profile falls to half of the centre, within three times the width, repeated. This is the `fwhm_radial` of the photometry. Compared on 2026-12-27 for the 20 brightest clean stars: on 8 simulated and 5 real CCD images the medians of the two differ by at most 0.5 pixel. On the sample, a photographic plate with stars of very different sizes, they do not agree (6.7 and 8.4).
+    - Of the stars the median is taken, and not IRAF's mean weighted by flux. In IRAF a person marks the stars and leaves out saturated ones; MYRaf picks them itself, and a calibrated image often does not say from where it is saturated. On an image of NSVS 14256825 the brightest stars are 5 to 8 pixels wide and the others 3: the median is 3.3, the mean 4.4. The Gaussian fit is up to 17% too wide for stars with the wings of a Moffat profile.
+    - Up to 50 stars are measured, the brightest of the clean sources that `align` uses. A source whose brightest pixel is more than 5 times as bright as the four around it is a hot pixel or a cosmic ray, and one that is less than 10 times the noise above the sky is too faint; both are left out.
+    - In the format `compact` one image has at most 500 characters, also with `--stars`.
+    - In the window it is a choice of *Statistics*.
 
 ## Version
-The document is at **v0.0.163**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.164**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.164 | 2026-12-27 | `info` says what an image is: from the header, and on request the sky and the width of the stars, as IRAF's `psfmeasure` measures it (question 103, issue #202). |
 | v0.0.163 | 2026-12-27 | Tests measure that MYRaf costs an LLM less than astropy, and limit what the commands print (question 102, issue #208). |
 | v0.0.162 | 2026-12-27 | The same warning is said once for a batch, with the number of images and the first of them; the warnings of workers reach the main process, and so the window's log (question 101, issue #210). |
 | v0.0.161 | 2026-12-27 | `--columns`, `--sort` and `--limit` choose what is printed of a table, in every format; the columns of all result tables are in `choices.TABLE_COLUMNS` (question 100, issue #201). |

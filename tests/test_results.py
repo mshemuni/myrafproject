@@ -328,6 +328,17 @@ def _run(form: StatisticsForm, qtbot: Any) -> ResultWindow:
     return results
 
 
+def test_what_the_images_are(window: MainWindow, qtbot: Any, tmp_path: Path) -> None:
+    form = _form(window, qtbot, tmp_path)
+    assert not form.form.stars.isEnabled()
+    form.form.info.setChecked(True)
+    assert form.form.stars.isEnabled() and not form.positions.isEnabled()
+    results = _run(form, qtbot)
+    assert _shown(results.model, "size") == ["8x6"] * 3 and "fwhm" not in results.model.names
+    form.form.stars.setChecked(True)
+    assert "fwhm" in _run(form, qtbot).model.names
+
+
 def test_statistics_open_in_a_result_window(window: MainWindow, qtbot: Any, tmp_path: Path) -> None:
     form = _form(window, qtbot, tmp_path)
     assert not form.ui.outputRow.isVisible() and not form.positions.isEnabled()
