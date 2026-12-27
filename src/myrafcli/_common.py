@@ -315,7 +315,7 @@ def print_groups(args: argparse.Namespace, keys: Sequence[str], groups: dict[tup
 
     A table or CSV gets a ``# group N: KEY=value, ...`` line above each
     group's ``image`` column; JSON is ``{"groups": [{"values": {...}, "images": [...]}]}``. ``compact`` has
-    one row for each group, with the first and the last of more than three images.
+    one row for each group, with the first and the last of more than three images, and 20 groups at most.
     """
     from astropy.table import QTable
 
@@ -329,7 +329,7 @@ def print_groups(args: argparse.Namespace, keys: Sequence[str], groups: dict[tup
         table = QTable(rows=[(*(str(value) for value in values), len(files),
                               " ".join(files if len(files) <= 3 else [files[0], "...", files[-1]]))
                              for values, files in zip(groups, members, strict=True)], names=[*names, "count", "images"])
-        print((f"# folder={folder}\n" if folder else "") + compact(table, limit=None))
+        print((f"# folder={folder}\n" if folder else "") + compact(table, rest="--format csv prints all"))
         return 0
     if chosen == "json":
         result = {"groups": [
