@@ -14,6 +14,7 @@ night, works out sky positions, times and airmass, and edits headers, for one im
 :doc:`start` installs it and takes you through a first image. :doc:`overview` explains what to expect from it, above all
 when it changes your files. :doc:`notebooks/index` do whole tasks in Python, from raw images to a light curve.
 :doc:`gui/index` is a guide to the window, :doc:`cli/index` describes every command, and :doc:`api/index` every method.
+:doc:`llms` is a short guide for LLMs that work with MYRaf for you.
 
 If you used MYRaf 3, which is discontinued, :doc:`migration` shows what to change in your scripts, and :doc:`changelog` what
 is new.
@@ -30,5 +31,6 @@ also `report a problem <https://github.com/myrafproject/myrafproject/issues>`_.
    gui/index
    cli/index
    api/index
+   llms
    migration
    changelog

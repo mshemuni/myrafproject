@@ -1,3 +1,6 @@
+.. meta::
+   :description: Installing MYRaf, and a first image in Python, on the command line and in the window
+
 Getting started
 ===============
 

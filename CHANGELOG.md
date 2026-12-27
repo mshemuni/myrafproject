@@ -36,11 +36,12 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
 - The window remembers the options of every tool. Align, Shift and Rotate share theirs, so *As IRAF* is ticked once for all
   three, there or in Settings. An image window saves what it shows as a PNG, JPEG or PDF file.
 - New documentation, with example notebooks.
+- A short guide for LLMs that work with MYRaf comes with it: `myraf guide` prints it.
 
 ### Changed
 
 - An operation changes the image and its file, unless `save_to` names a folder for a changed copy. `output` and
-  `override` are gone.
+  `override` are gone, and the error for them says what to use.
 - Tables are astropy `QTable`s, not pandas `DataFrame`s, and `image` is a column, not the index.
 - The commands print tables; JSON needs `--format json`.
 - `rotate` takes degrees, not radians, and turns counter-clockwise with row 0 at the bottom.

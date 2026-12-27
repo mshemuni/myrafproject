@@ -1,3 +1,6 @@
+.. meta::
+   :description: What to change in scripts for MYRaf 3: old and new names side by side
+
 From MYRaf 3 to 4
 =================
 

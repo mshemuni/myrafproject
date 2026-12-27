@@ -22,8 +22,8 @@ from typing import TYPE_CHECKING
 
 from myraflib import version_string
 from myrafcli import (
-    _common, analyze, arith, astrometry, calibration, completion, config, convert, detection, geometry, gui, header,
-    photometry, view,
+    _common, analyze, arith, astrometry, calibration, completion, config, convert, detection, geometry, gui, guide,
+    header, photometry, view,
 )
 from myrafcli._complete import LOG_LEVELS
 
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 __all__ = ["build_parser", "main"]
 
 MODULES = (header, arith, view, geometry, calibration, detection, photometry, astrometry, convert, config, analyze,
-           completion, gui)
+           completion, guide, gui)
 WORDS = {  # for the advice of an error; the other arguments and methods have the name of their option or command
     "save_to": "--output-dir",
     "xs": "--xy",
@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="myraf",
         description="MYRaf command line interface: astronomical image reduction and photometry.",
         epilog="Run 'myraf COMMAND --help' for a command's options. Pixel positions count from 0 "
-               "(--one-based for IRAF/DS9's count from 1).",
+               "(--one-based for IRAF/DS9's count from 1). LLMs: run 'myraf guide' first.",
     )
     parser.add_argument("--version", action="version", version=f"MYRaf {version_string()}")
     parser.add_argument("--log-level", choices=LOG_LEVELS, default="WARNING", type=str.upper,

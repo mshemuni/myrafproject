@@ -41,6 +41,14 @@ eval "$(myraf completion zsh)"    # zsh, in ~/.zshrc, below compinit
 myraf completion fish | source    # fish, in ~/.config/fish/config.fish
 ```
 
+### With an LLM
+
+MYRaf comes with a short guide for LLMs, for the version that is installed. Tell yours to run this first:
+
+```bash
+myraf guide
+```
+
 ## Documentation
 
 - [Getting started](https://myraf.readthedocs.io/en/latest/start.html): a first image in Python, on the

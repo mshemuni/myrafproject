@@ -54,6 +54,7 @@ The examples use images like the sample that comes with MYRaf. This makes it:
    observatory
    analyze
    completion
+   guide
    gui
 
 Headers
@@ -99,4 +100,4 @@ Making other files
 MYRaf itself
 ------------
 
-.. commands:: config observatory analyze completion gui
+.. commands:: config observatory analyze completion guide gui

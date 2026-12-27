@@ -83,7 +83,7 @@ where = ["src"]
 include = ["myraflib*", "myrafcli*", "myrafgui*"]
 
 [tool.setuptools.package-data]
-myraflib = ["py.typed", "sample.fits"]
+myraflib = ["py.typed", "guide.md", "sample.fits"]
 myrafcli = ["py.typed"]
 myrafgui = ["py.typed", "assets/*", "ui/*.ui"]
 

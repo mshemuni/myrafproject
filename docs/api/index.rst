@@ -27,4 +27,6 @@ nothing else of it. Modules whose names begin with ``_`` can change in any versi
 
 .. currentmodule:: myraflib
 
+.. autofunction:: guide
+
 .. autofunction:: version_string

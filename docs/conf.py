@@ -6,7 +6,7 @@ from pathlib import Path
 
 from myraflib import __version__
 
-sys.path.insert(0, str(Path(__file__).parent))  # for commands.py
+sys.path.insert(0, str(Path(__file__).parent))  # for commands.py and llms.py
 
 project = "MYRaf"
 author = "Mohammad S.Niaei and Yücel KILIÇ"
@@ -20,6 +20,7 @@ extensions = [
     "sphinx.ext.viewcode",
     "sphinx_copybutton",
     "commands",  # the pages of the myraf commands, made from their parser
+    "llms",  # llms.txt, which tells LLMs what to read
     "myst_nb",  # the example notebooks
 ]
 templates_path = ["_templates"]
@@ -77,6 +78,7 @@ nb_output_stderr = "warn"  # a message from a cell is a fault
 html_theme = "furo"
 html_title = f"MYRaf {release}"
 html_logo = html_favicon = "../src/myrafgui/assets/myraf.png"
+html_extra_path = ["../src/myraflib/guide.md"]  # the guide for LLMs as it is, which llms.txt names
 
 copybutton_prompt_text = r">>> |\.\.\. |\$ "  # the copy button leaves the prompts and the output out
 copybutton_prompt_is_regexp = True

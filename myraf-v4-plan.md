@@ -44,6 +44,7 @@ src/myraflib/
   errors.py          exceptions (from error.py)
   _storage.py        lazy loading path -> CCDData, unit from BUNIT else ADU, WCS keywords put back into the header, save() and dtype choice
   _extensions.py     files with several images: finding them, changing some in place, writing copies as given (issue #177)
+  guide.md           the guide for LLMs, at most 3500 characters; `myraflib.guide()` returns it (issue #206)
   choices.py         what the options of the operations can be, and their defaults; imports nothing, so the command line and Tab completion read them from here (issue #138)
   positions.py       public door to the functions for positions: coordinates as text, in tables, pixels <-> sky, the star next to a pixel (issue #138)
   files.py           public door to the functions for files: their names, what a video, a cube or an ADV file holds, replacing files safely (issue #138)
@@ -278,6 +279,7 @@ src/myrafcli/
   config.py       config (show/get/set/reset), observatory (list/add/remove)
   analyze.py      analyze: list leftover temporary sessions; --batches <id> (what one holds), --restore <id> --output-dir (writes the finished frames), --delete <id>|--all
   completion.py   completion bash|zsh|fish: prints the shell setup script
+  guide.py        guide: prints the guide for LLMs, `myraflib/guide.md`
 ```
 
 #### Parity: library and GUI -> CLI
@@ -307,6 +309,7 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 | Settings form | `myraf config` |
 | Observatories form | `myraf observatory` |
 | About form | `myraf --version` |
+| `myraflib.guide()` | `myraf guide` |
 | The GUI itself | `myraf gui` |
 | Log form | GUI only (it shows the GUI's own log) |
 
@@ -613,8 +616,15 @@ src/myrafgui/
      - The migration page states the pixel origin: positions stay 0-based, as in v3; IRAF, DS9 and WCSTools positions are MYRaf's plus 1, and the CLI's `--one-based` flag uses theirs.
      - `docs/migration.rst` has tables with v3 on the left and v4 on the right: files, one image, many images, columns, header keywords, errors, commands. It was written from the source of v3.1.5. It warns of what could do harm without an error: operations change the files now, `rotate` turns the other way (v3 had row 0 at the top), and v4 does not see v3's `MY-ZERO`, `MY-DARK` and `MY-FLAT`, so it would correct such an image twice.
      - `CHANGELOG.md` is at the root, and `docs/changelog.md` includes it, so there is one text. It lists the faults of v3 that are fixed.
-     - The README has the completion line of each shell and links to the pages of the docs, at `https://myraf.readthedocs.io`. That address has to exist before the release.
+     - The README has the completion line of each shell and links to the pages of the docs, at `https://myraf.readthedocs.io`. That address has to exist before the release; until then the docs of v4 are a version of their own there (v0.0.158).
      - `tests/test_migration.py` runs all the Python on the right of the tables, parses the commands, and compares the columns and keywords with the results. It fails when a name that v3 had and v4 has not is missing on the page, when the changelog does not begin with this version, and when a link in the README leads to no page.
+   - **8e.** For LLMs, on the branch `v4-llm-redesign` (overview in issue #199).
+     - The guide (#206): `src/myraflib/guide.md`, part of the package, so it fits the version that is installed. It has what an LLM gets wrong without it, and the way from raw images to a light curve, in Python and on the command line. It has 3500 characters at most (about 1000 tokens): an LLM knows astropy by heart but has to read about MYRaf, and that cost more than it saved.
+     - It is read with `myraf guide`, with `myraflib.guide()`, as a file, or as a page of the docs, which includes the file. `myraf --help` and `help(myraflib)` name it, so an LLM finds it by itself.
+     - `docs/llms.py`, a small Sphinx extension of our own, writes `llms.txt` with every build of the docs: links to the pages, with the first sentence of each. The guide is there as `guide.md`, too. Read the Docs serves the file of the default version at the top of the site.
+     - An argument of MYRaf 3 that is gone, `output` or `override`, is still a `TypeError`, but one that says what to use now.
+     - `AGENTS.md` at the root is for another reader: an LLM that works on MYRaf's own code.
+     - `tests/test_guide.py`: the size, every method and argument that the guide names, and its recipes, which run on a simulated night in both ways.
 9. **Comparison with IRAF and published results** (issue #100), on real data, before 4.0.0a1. Do the package, the CLI and the GUI give the same calibration, photometry and light curve, are these the same as IRAF's, and do they agree with the literature? The outputs of IRAF saved so far (phase 0) are for the geometry only; this does not replace the rest of that set.
    - Data, local and not in the repository: HU Aqr, 26 July 2014 (70 raw frames of 25 s, with 5 bias, 5 dark of 2 s and 8 flat images), for the calibration; NSVS 14256825, 24 July 2014 (333 frames, nearly all of 5 s, over about 3 h 15 min, calibrated already as it seems), for the light curve. The files are only read.
    - MYRaf is run three ways, with the package, the CLI and the GUI (since v0.0.132), each from the original files to its own results, with the same options written out in full and with clean settings, as the forms remember what was used last. The GUI is used as a user does: files imported, forms filled in and run, tables exported.
@@ -753,12 +763,17 @@ Decide these before writing code. Each one names the place in this plan it affec
 94. ~~**How the very large classes are split**~~ Decided in v0.0.155 ([#136](https://github.com/mshemuni/myrafproject/issues/136)): `Fits` and `FitsArray` must be able to do the same as before, and the same as each other. So every public method stays in them, with its arguments and its text; whoever wants to know what they can do reads one file. What moves out is how they work: `Fits` is built on `StoredImage` (`_image.py`: one image and its file) and `FitsArray` on `Batch` (`_batch.py`: the list, and one method for every image). Both have their operators from `Operators` (`_operation.py`), which stood in each of them. These three have no public names, and a test sees to that. The names of the files that a batch writes and the places they go to are in `_output.py`. The viewer gives four jobs away, each to a class of its own that knows the viewer, as `Room` does: `Player`, `Mouse`, `Panels` and `PickerHost`. The colours and limits stay in the viewer, because Compare changes how the limits are found.
 95. ~~**The window that hung**~~ Decided in v0.0.156 ([#166](https://github.com/mshemuni/myrafproject/issues/166)): Python collects garbage on whichever thread makes the next object, so also on the thread of a job or of the frames read ahead. Where the garbage holds something that a signal is connected to, PySide disconnects it: it takes Qt's lock for connections, then waits for Python's lock (the GIL). The main thread may hold that one and wait for Qt's, for example while it opens a form, and both wait for ever. This was reproduced on Linux with the same C++ stacks each time: 7 times in 10 with collections forced on these threads, and 2 in 5 when they only left garbage and Python collected by itself; with the change, never in 10. It is a fault of PySide (6.12.1), and known there in other forms, but MYRaf can avoid it, as other programs do: automatic collection is switched off when the window is made, and a timer collects on the main thread. It collects the new objects (5 to 60 ms) and, after ten such rounds, all of them. The step in between is left out: Python 3.14.0 to 3.14.4 find next to nothing with it, and 3.14.5 went back to the collector of 3.13. What is loaded when the window opens is set aside (`gc.freeze`), so that collecting all takes 30 to 70 ms and not 200 to 300. With automatic collection off, no Qt object ended on another thread in 19 test files of the window. In Python 3.14.2, photometry of 24 images needs less memory than before, 409 MB at most in place of 627, as its garbage is found now.
 96. ~~**What is left of a finished job**~~ Decided in v0.0.157 ([#191](https://github.com/mshemuni/myrafproject/issues/191)): next to nothing. Every job stayed in memory with all its function was given: its signals were connected to functions that hold the job, and PySide keeps these where Python's collector cannot see them. Now the main thread disconnects the signals of a job and drops its function as soon as the job has ended, was cancelled, or was dropped because the window closes. Holding on to a job, as a form or a dialog does, holds nothing more. The empty job itself (10 KB) stays, because PySide's `QThreadPool` keeps a reference to it; that is accepted, and it also means that no job ends on its own thread. The Group by dialog is deleted when it closes: it kept the headers of all images, 2.4 MB for 120. All other windows were measured and are freed; the progress dialogs of Import, Group by and Hedit stay (0.1 MB each).
+97. ~~**Where the docs of v4 are until the release**~~ Decided in v0.0.158 ([#193](https://github.com/mshemuni/myrafproject/issues/193)): in the project `myraf` on Read the Docs, as a version of its own, `v4-redesign`. That project builds `myrafproject/myrafproject`, so the branch `v4-redesign` is there as well since 2026-12-27; work goes on in the fork. `latest` and `stable` stay MYRaf 3 until 4.0.0 is released.
+
+98. ~~**How an LLM learns MYRaf**~~ Decided in v0.0.159 ([#206](https://github.com/mshemuni/myrafproject/issues/206)): from a guide of at most 3500 characters in the package. It is read with the command `myraf guide` or from the file (`myraflib.guide()`), without the internet. The errors for `output=` and `override=` of MYRaf 3 name what took their place, in all methods with `save_to` that had them; this helps people with old scripts, too. The repository gets an `AGENTS.md` for LLMs that work on the code.
 
 ## Version
-The document is at **v0.0.157**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.159**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.159 | 2026-12-27 | A guide for LLMs in the package, read with `myraf guide` or `myraflib.guide()`, with a limit of 3500 characters (question 98, issue #206); `llms.txt` from the docs build, errors that name what took the place of `output` and `override`, and `AGENTS.md`. |
+| v0.0.158 | 2026-12-27 | Until the release, the docs of v4 are a version of their own on Read the Docs, `v4-redesign`, beside those of MYRaf 3 (issue #193). The branch is in `myrafproject/myrafproject` too, which Read the Docs builds. |
 | v0.0.157 | 2026-12-27 | A job of the window that has ended frees what it was given, and the Group by dialog the headers it showed (issue #191). |
 | v0.0.156 | 2026-12-27 | The cause of the window that hung once on Windows (issue #166): garbage collected on the thread of a job, against the main thread that opens a form. Only the main thread collects garbage now (`garbage.py`). |
 | v0.0.155 | 2026-12-27 | The three very large classes are split (issue #136). `Fits` and `FitsArray` can do what they could: every public method stays in them, and only how they work moves to `_image`, `_batch` and `_output`. The viewer has classes of their own for playing, the mouse, the panels and picking. |
