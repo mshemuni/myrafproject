@@ -117,6 +117,23 @@ take a table from ``--save`` for more work, and the compact one to read:
    10,7.94,116,258654
    11,186.53,123.93,77653.3
 
+Three options choose what is printed, in every format. ``--columns`` takes the names of the columns, in the order you want;
+:kbd:`Tab` completes them. ``--sort`` sorts by a column, and with a ``-`` before its name the largest comes first. ``--limit``
+prints so many rows at most, after sorting. The three brightest stars:
+
+.. code-block:: console
+
+   $ myraf daofind night1.fits --fwhm 5 --threshold 10 --columns id peak flux --sort -flux --limit 3
+   # rows: 3 of 11, largest flux first; --save FILE writes all
+    id        peak               flux
+   --- ------------------ ------------------
+     5 13294.243200088991  360893.2233800189
+     7  14080.69406089434 264749.11667541595
+    10 14740.665272227483 258654.44691345535
+
+When rows are left out, the first line says how many there are, and JSON has their number in ``total_rows``. A missing value
+comes last. The file of ``--save`` is the whole table, whatever is printed.
+
 To have a format without writing it each time, set ``MYRAF_FORMAT`` in the shell, or the setting ``format`` for all your
 terminals. ``--format`` goes before both, and ``MYRAF_FORMAT`` before the setting:
 

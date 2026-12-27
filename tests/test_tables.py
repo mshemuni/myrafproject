@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -10,8 +11,8 @@ from astropy.coordinates import EarthLocation, SkyCoord
 from astropy.table import QTable
 from astropy.time import Time
 
-from myraflib import Fits
-from myraflib.choices import TABLE_FILES, TABLE_FORMATS
+from myraflib import Fits, FitsArray
+from myraflib.choices import TABLE_COLUMNS, TABLE_FILES, TABLE_FORMATS
 from myraflib.errors import OverwriteError
 from myraflib.tables import (
     compact, json_value, moved_positions, origin_note, plain_table, position_columns, read_table, short_names,
@@ -173,6 +174,8 @@ def test_compact_with_columns_and_an_order(stars: QTable) -> None:
                     "# flux in adu", "id,flux", "30,29003.6", "29,28003.5"]
     said = lines(compact(stars, columns=["id"], sort="mag", limit=None))
     assert said[0] == "# rows: 30; columns: 1 of 10" and said[-1] == "4"  # it has no magnitude
+    with pytest.raises(ValueError, match="limit=0: at least 1 row is shown"):
+        compact(stars, limit=0)
     for options in ({"columns": ["nope"]}, {"sort": "-nope"}):
         with pytest.raises(ValueError, match="column='nope' is not valid"):
             compact(stars, **options)  # type: ignore[arg-type]
@@ -236,7 +239,7 @@ def test_every_format(stars: QTable) -> None:
     assert said[0] == note and said[2].split(",")[2] == "1.123456" and len(said) == 32
     values = json.loads(table_text(stars, "json", origin=1))
     assert values["pixel_origin"] == 1 and values["rows"][0]["x_centroid"] == 1.123456
-    short = {"origin": 1, "limit": 2, "rest": "more"}
+    short = {"origin": 1, "limit": 2, "rest": "more", "columns": ["id", "flux"], "sort": "-flux"}
     assert table_text(stars, "compact", **short) == compact(stars, **short)  # type: ignore[arg-type]
     assert table_text(QTable(names=["image"], dtype=[str])) == "(no rows)"
     with pytest.raises(ValueError, match="format='xml' is not valid; use one of 'table', 'csv', 'json', 'compact'"):
@@ -264,3 +267,62 @@ def test_a_table_is_not_written_to_other_kinds_of_files(stars: QTable, tmp_path:
     with pytest.raises(ValueError, match=r"a table can be written to \.ecsv, \.csv, \.fits, \.vot"):
         write_table(stars, tmp_path / "stars.txt")
     assert not list(tmp_path.iterdir())
+
+
+CHOICE: dict[str, Any] = {"columns": ["id", "mag"], "sort": "-mag", "limit": 2}
+
+
+def test_columns_order_and_rows_in_every_format(stars: QTable) -> None:
+    said = "# rows: 2 of 30, largest mag first; more"
+    assert lines(table_text(stars, "csv", rest="more", **CHOICE)) == [said, "id,mag", "1,20.000004", "2,19.900004"]
+    shown = lines(table_text(stars, rest="more", **CHOICE))
+    assert shown[0] == said and shown[1].split() == ["id", "mag"] and shown[-1].split() == ["2", "19.900004"]
+    assert json.loads(table_text(stars, "json", rest="more", **CHOICE)) == {
+        "rows": [{"id": 1, "mag": 20.000004}, {"id": 2, "mag": 19.900004}], "total_rows": 30}
+    assert lines(table_text(stars, "compact", **CHOICE))[-2:] == ["1,20", "2,19.9"]
+
+
+@pytest.mark.parametrize("format", TABLE_FORMATS)
+def test_missing_values_come_last(format: str, stars: QTable) -> None:
+    for sort, first in (("mag", 30), ("-mag", 1)):
+        shown = table_text(stars, format, columns=["id"], sort=sort, limit=30)
+        ids = [row["id"] for row in json.loads(shown)["rows"]] if format == "json" else \
+            [int(line) for line in lines(shown)[-30:]]
+        assert ids[0] == first and ids[-1] == 4 and len(ids) == 30
+
+
+def test_a_table_that_is_not_cut_says_nothing_of_its_rows(stars: QTable) -> None:
+    columns = ["id", "x_centroid", "id"]
+    shown = lines(table_text(stars, "csv", columns, sort="-x_centroid", limit=30, rest="more"))
+    assert shown[:2] == ["# pixel positions count from 0 (add 1 for IRAF/DS9)", "id,x_centroid"] and len(shown) == 32
+    assert "total_rows" not in table_text(stars, "json", limit=30)
+
+
+def test_a_chosen_row_keeps_its_types_and_position() -> None:
+    table = QTable({"image": ["a", "b", "c"], "sky": SkyCoord([1, 2, 3], [4, 5, 6], unit="deg")})
+    table["value"] = np.array([True, "V", 30], dtype=object)
+    rows = json.loads(table_text(table, "json", columns=["value", "ra"], sort="-dec", limit=2))["rows"]
+    assert rows == [{"value": 30, "ra": 3.0}, {"value": "V", "ra": 2.0}] and list(rows[0]) == ["value", "ra"]
+
+
+@pytest.mark.parametrize("format", TABLE_FORMATS)
+def test_a_choice_that_cannot_be(format: str, stars: QTable) -> None:
+    for options in ({"columns": ["nope"]}, {"sort": "nope"}, {"limit": 0}, {"limit": -1}):
+        with pytest.raises(ValueError):
+            table_text(stars, format, **options)  # type: ignore[arg-type]
+
+
+def test_the_columns_of_every_result() -> None:
+    """``TABLE_COLUMNS`` is what the commands complete and check names with before the work."""
+    images = FitsArray([Fits.sample().crop(60, 100, 200, 150)] * 2)
+    results = {
+        "background_level": images.background_level(), "daofind": images.daofind(5, 10), "extract": images.extract(),
+        "header": images.header(), "history": images.history(), "hselect": images.hselect(["FILTER"]),
+        "imstat": images.imstat(), "photometry": images.photometry([[20, 20]]),
+        "timing": timing_table(images.labels(), images.timing(target="85.25 -2.45", location=(36.8, 30.3, 2500))),
+        "value": images.value([1], [2]), "pixels_to_skys": images.pixels_to_skys([1], [2]),
+        "skys_to_pixels": images.skys_to_pixels("85.25 -2.45"),
+    }
+    for name, table in results.items():
+        assert tuple(plain_table(table).colnames) == TABLE_COLUMNS[name], name
+    assert set(TABLE_COLUMNS) == {*results, "map_to_sky"}  # which asks Simbad: see test_astrometry

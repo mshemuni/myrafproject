@@ -59,14 +59,18 @@ def read_table(path: str | Path) -> QTable:
         return QTable.read(file, format="ascii")
 
 
-def table_text(table: Any, format: str = "table", origin: int = 0, limit: int | None = COMPACT_ROWS,
-               rest: str = "") -> str:
+def table_text(table: Any, format: str = "table", columns: Sequence[str] | None = None, sort: str | None = None,
+               limit: int | None = None, origin: int = 0, rest: str = "") -> str:
     """Return ``table`` as text in ``format``, one of :data:`~myraflib.choices.TABLE_FORMATS`, as the commands print it.
 
     - ``table``: columns side by side, to read;
-    - ``csv``: every column and row with all digits, for a spreadsheet or another program;
+    - ``csv``: with all digits, for a spreadsheet or another program;
     - ``json``: the same, with the rows in ``rows``;
-    - ``compact``: what one needs first, in few characters; see :func:`compact`, also for ``limit`` and ``rest``.
+    - ``compact``: what one needs first, in few characters; see :func:`compact`.
+
+    ``columns``, ``sort`` and ``limit`` choose what is shown, as in :func:`compact`. Without them it is every column
+    and row, but for ``compact``, which has its own columns and :data:`COMPACT_ROWS` rows. When rows are left out, the
+    first line says how many there are, and what ``rest`` says; ``json`` has their number in ``total_rows``.
 
     With ``origin=1`` the pixel positions count from 1, as in IRAF and DS9. All formats say where they count from:
     ``json`` in ``pixel_origin``, the others in a line that begins with ``#``.
@@ -75,13 +79,18 @@ def table_text(table: Any, format: str = "table", origin: int = 0, limit: int | 
 
     Checker.choice("format", format, TABLE_FORMATS)
     if format == "compact":
-        return compact(table, limit=limit, origin=origin, rest=rest)
-    note = origin_note(table, origin)
-    if note and origin:
+        return compact(table, columns, sort, COMPACT_ROWS if limit is None else limit, origin, rest)
+    if origin:
         table = moved_positions(table, origin)
+    plain = plain_table(table)
+    names, rows, said = _chosen(plain, columns or plain.colnames, sort, limit)
+    note = origin_note(plain[names], origin)
     if format == "json":
-        return json.dumps({"rows": _json_rows(table), **({"pixel_origin": origin} if note else {})}, indent=2)
-    plain, lines = plain_table(table), [f"# {note}"] if note else []
+        result = {"rows": _json_rows(table[rows], names), **({"pixel_origin": origin} if note else {}),
+                  **({"total_rows": len(plain)} if said else {})}
+        return json.dumps(result, indent=2)
+    plain = plain[names][rows]
+    lines = [f"# {line}" for line in ("; ".join([said, *([rest] if rest else [])]) if said else "", note) if line]
     if format == "csv":
         return "\n".join([*lines, _csv(plain).removesuffix("\n")])
     lines += plain.pformat(max_lines=-1, max_width=-1) if len(plain) else ["(no rows)"]
@@ -100,7 +109,7 @@ def compact(table: Any, columns: Sequence[str] | None = None, sort: str | None =
     - ``sort``: the column to sort by; with ``-`` before its name, from the largest value. Missing values come last.
       Without it the rows keep their order, but of the stars of one image the brightest are shown if there
       are more than ``limit``.
-    - ``limit``: how many rows to show at most; ``None`` shows all.
+    - ``limit``: how many rows to show at most, after sorting; ``None`` shows all.
     - ``origin``: 1 counts pixel positions from 1, as IRAF and DS9 do.
     - ``rest``: what to add when rows or columns are left out, such as where all of them are.
 
@@ -117,18 +126,11 @@ def compact(table: Any, columns: Sequence[str] | None = None, sort: str | None =
     96,340.34,345.01,380850
     92,318.79,320.21,371359
     """
-    from myraflib.utils import Checker
-
     known = plain_table(moved_positions(table, origin) if origin else table)
-    names, brightest = _main_columns(known)
-    names = names if columns is None else list(columns)
-    for name in (*names, *([sort.removeprefix("-")] if sort else [])):
-        Checker.choice("column", name, known.colnames)
-    count, one_image = len(known), all(_is_same(known[name]) for name in _FILE_COLUMNS if name in known.colnames)
-    cut = limit is not None and count > limit
-    by = sort or (brightest if cut and one_image else "")
-    rows = _sorted_rows(known[by.removeprefix("-")], by.startswith("-")) if by else np.arange(count)
-    rows = rows[:limit]
+    main, brightest = _main_columns(known)
+    one_image = all(_is_same(known[name]) for name in _FILE_COLUMNS if name in known.colnames)
+    names, rows, said_rows = _chosen(known, columns or main, sort, limit, brightest if one_image else "")
+    count = len(known)
 
     exact = {name for name in table.colnames if getattr(table[name], "dtype", None) == object}
     cells = {name: _texts(known[name], rows, name in exact) for name in names}
@@ -140,11 +142,10 @@ def compact(table: Any, columns: Sequence[str] | None = None, sort: str | None =
     same = [name for name in names if count > 1 and _is_same(known[name])]
     shown = [name for name in names if name not in same] or names[:1]
 
-    # not "# 20 of 162 rows": astropy takes a comment that begins with a number for the header of a SExtractor file
-    parts = [f"rows: {len(rows)} of {count}, {_which(by, sort)}" if cut else f"rows: {count}"]
+    parts = [said_rows or f"rows: {count}"]
     if len(names) < len(known.colnames):
         parts.append(f"columns: {len(names)} of {len(known.colnames)}")
-    lines = ["; ".join([*parts, *([rest] if rest and (cut or len(parts) > 1) else [])])]
+    lines = ["; ".join([*parts, *([rest] if rest and (said_rows or len(parts) > 1) else [])])]
     said = [*([f"folder={folder}"] if folder else []), *(f"{name}={cells[name][0] or '\"\"'}" for name in same)]
     if "cier" in known.colnames:
         said += [f"{name}={_number(known.meta[name])}" for name in _OPTIONS if name in known.meta]
@@ -284,15 +285,18 @@ def json_value(value: Any) -> Any:
     return value
 
 
-def _json_rows(table: Any) -> list[dict[str, Any]]:
-    """Return ``table``'s rows as JSON objects; header values keep their own types (``30``, ``'V'``, ``True``)."""
+def _json_rows(table: Any, names: Sequence[str]) -> list[dict[str, Any]]:
+    """Return the rows of ``table`` as JSON objects with the columns ``names``.
+
+    Header values keep their own types (``30``, ``'V'``, ``True``).
+    """
     plain = plain_table(table)
     objects = {name for name in plain.colnames
                if name in table.colnames and getattr(table[name], "dtype", None) == object}
     result = []
     for index, row in enumerate(plain):
         item = {}
-        for name in plain.colnames:
+        for name in names:
             if name in objects:
                 missing = np.ma.getmaskarray(table[name])[index]
                 item[name] = None if missing else json_value(table[name][index])
@@ -347,13 +351,28 @@ def _is_position(name: str) -> bool:
     return any(name in pair for pair in POSITION_COLUMNS)
 
 
-def _which(by: str, sort: str | None) -> str:
-    """Return in words which rows of a longer table are shown."""
-    if not by:
-        return "the first"
-    if not sort:
-        return "the brightest"
-    return f"{'largest' if by.startswith('-') else 'smallest'} {by.removeprefix('-')} first"
+def _chosen(plain: Any, columns: Sequence[str], sort: str | None, limit: int | None,
+            brightest: str = "") -> tuple[list[str], Any, str]:
+    """Return the columns and the numbers of the rows to show, and in words which rows, when some are left out.
+
+    ``brightest`` is how to sort the rows when some are left out and ``sort`` does not say how.
+    """
+    from myraflib.utils import Checker
+
+    names, count = list(dict.fromkeys(columns)), len(plain)
+    for name in (*names, *([sort.removeprefix("-")] if sort else [])):
+        Checker.choice("column", name, plain.colnames)
+    if limit is not None and limit < 1:
+        raise ValueError(f"limit={limit}: at least 1 row is shown")
+    cut = limit is not None and count > limit
+    by = sort or (brightest if cut else "")
+    rows = _sorted_rows(plain[by.removeprefix("-")], by.startswith("-")) if by else np.arange(count)
+    if not cut:
+        return names, rows, ""
+    which = "the first" if not by else "the brightest" if not sort else (
+        f"{'largest' if by.startswith('-') else 'smallest'} {by.removeprefix('-')} first")
+    # not "10 of 162 rows": astropy takes a comment that begins with a number for the header of a SExtractor file
+    return names, rows[:limit], f"rows: {limit} of {count}, {which}"
 
 
 def _texts(column: Any, rows: Any, exact: bool) -> list[str]:

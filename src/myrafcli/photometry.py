@@ -50,7 +50,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--reference", "-r", default="0", metavar="N|FILE",
                         help="with --track, the reference: a position among FILE (from 0) or an image file "
                              "(default: 0)")
-    _common.add_format(parser)
+    _common.add_format(parser, "photometry")
 
 
 def run_phot(args: argparse.Namespace) -> int:

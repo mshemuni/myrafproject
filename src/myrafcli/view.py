@@ -34,13 +34,13 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--xy", nargs=2, type=int, action="append", required=True, metavar=("X", "Y"),
                         help="a pixel: column X, row Y (repeat for more)")
     _common.add_origin(parser)
-    _common.add_format(parser)
+    _common.add_format(parser, "value")
 
     parser = _common.add_command(subparsers, "stat", run_stat,
                                  "Print image statistics (npix, mean, stddev, min, max), like IRAF imstatistics.",
                                  covers=("imstat",))
     _common.add_files(parser)
-    _common.add_format(parser)
+    _common.add_format(parser, "imstat")
 
 
 def run_show(args: argparse.Namespace) -> int:

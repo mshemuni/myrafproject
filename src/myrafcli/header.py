@@ -15,7 +15,7 @@ def register(subparsers: Any) -> None:
     parser = _common.add_command(subparsers, "header", run_header, "Print the headers of FITS files.",
                                  covers=("header", "pure_header"))
     _common.add_files(parser)
-    _common.add_format(parser)
+    _common.add_format(parser, "header")
     parser.add_argument("--cards", action="store_true",
                         help="print each header as its FITS cards instead of a table")
 
@@ -40,7 +40,7 @@ def register(subparsers: Any) -> None:
     _common.add_files(parser)
     attach(parser.add_argument("--keys", "-k", nargs="+", action="extend", required=True, metavar="KEY",
                                help="the keywords (-k A B or -k A -k B)"), header_keys)
-    _common.add_format(parser)
+    _common.add_format(parser, "hselect")
 
     parser = _common.add_command(subparsers, "group", run_group,
                                  "Group FITS files by the values of header keywords (e.g. FILTER).",
@@ -48,13 +48,13 @@ def register(subparsers: Any) -> None:
     _common.add_files(parser)
     attach(parser.add_argument("--keys", "-k", nargs="+", action="extend", required=True, metavar="KEY",
                                help="the keywords to group by (-k A B or -k A -k B)"), header_keys)
-    _common.add_format(parser, save=False)
+    _common.add_format(parser)
 
     parser = _common.add_command(subparsers, "history", run_history, "Print the operations recorded in headers.",
                                  covers=("history",))
     _common.add_files(parser)
     parser.add_argument("--all", action="store_true", help="every HISTORY card, not only MYRaf's entries")
-    _common.add_format(parser)
+    _common.add_format(parser, "history")
 
     parser = _common.add_command(subparsers, "hcalc", run_hcalc,
                                  "Header calculator: shift times, or compute JD, HJD, BJD and airmass.",
@@ -103,12 +103,12 @@ def register(subparsers: Any) -> None:
                         help="write IRAF's JD, HJD and AIRMASS keywords instead of MY-*")
     timing.add_argument("--dry-run", action="store_true", help="only print the values; change no file")
     _common.add_output(timing)
-    _common.add_format(timing)
+    _common.add_format(timing, "timing")
 
 
 def run_header(args: argparse.Namespace) -> int:
-    if args.cards and args.save:
-        raise _common.UsageError("--cards prints no table: it takes no --save")
+    if args.cards:
+        _common.refuse_table_options(args, "--cards prints no table")
     images = _common.load(args)
     if args.cards:
         for label, card_header in zip(images.labels(), images.pure_header(), strict=True):
