@@ -190,7 +190,7 @@ LISTS = {"Operator": "OPERATORS", "Interpolant": "INTERPOLANTS", "Boundary": "BO
          "AlignMethod": "ALIGN_METHODS", "CombineMethod": "COMBINE_METHODS", "Rejection": "REJECTIONS",
          "Scaling": "SCALINGS", "CleanType": "CLEAN_TYPES", "FsMode": "FS_MODES", "PsfModel": "PSF_MODELS",
          "CenterAlgorithm": "CENTER_ALGORITHMS", "SkyAlgorithm": "SKY_ALGORITHMS", "AirmassType": "AIRMASS_TYPES",
-         "FileKind": "FILE_KINDS", "TableFormat": "TABLE_FORMATS"}
+         "FileKind": "FILE_KINDS", "PictureKind": "PICTURE_KINDS", "TableFormat": "TABLE_FORMATS"}
 """The list that each type of ``choices`` names the values of."""
 
 ANYTHING = {("hedit", "values")}

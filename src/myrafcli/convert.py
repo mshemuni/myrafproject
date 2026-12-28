@@ -6,7 +6,7 @@ import argparse
 from typing import Any
 
 from myrafcli import _common
-from myraflib.choices import FILE_KINDS
+from myraflib.choices import FILE_KINDS, MOVIE_KINDS, PICTURE_KINDS
 
 
 def register(subparsers: Any) -> None:
@@ -57,22 +57,25 @@ def register(subparsers: Any) -> None:
     _common.add_examples(parser, "myraf from-adv night.adv -o frames")
 
     parser = _common.add_command(subparsers, "convert", run_convert,
-                                 "Write images as another kind of file: one FITS file, a cube, a video or ADV.",
+                                 "Write images as pictures, a video, one FITS file, a cube or ADV.",
                                  covers=("save",))
     _common.add_files(parser)
     parser.add_argument("--to", required=True, choices=tuple(FILE_KINDS),
-                        help="single: one FITS file for each image; multi: one FITS file with all images; cube: a FITS "
-                             "cube; mp4, gif: a video; adv: Astronomical Digital Video")
+                        help="png, jpg, tiff: a picture of each image, pixel by pixel; mp4, gif: a video; single: one "
+                             "FITS file for each image; multi: one FITS file with all images; cube: a FITS cube; adv: "
+                             "Astronomical Digital Video")
     parser.add_argument("--output", required=True, metavar="PATH",
-                        help="the file to write; for --to single the folder for the files")
+                        help="the file to write; for --to single and pictures the folder for the files, or for one "
+                             "image the picture itself")
     parser.add_argument("--overwrite", action="store_true", help="replace files that exist")
     parser.add_argument("--limits", nargs=2, type=float, metavar=("LOW", "HIGH"),
-                        help="the values that are black and white in mp4 and gif (default: from the first image)")
+                        help="the values that are black and white in a video or picture (default: IRAF's zscale of "
+                             "the first image of a video, or of each picture)")
     parser.add_argument("--fps", type=float, metavar="N", help="frames per second of mp4 and gif (default: 10)")
     _common.add_files_format(parser)
     _common.add_examples(
         parser,
-        'myraf convert "reduced/*.fits" --to cube --output cube.fits',
+        "myraf convert image.fits --to png --output image.png",
         'myraf convert "reduced/*.fits" --to mp4 --fps 5 --output night.mp4',
     )
 
@@ -126,13 +129,18 @@ def run_convert(args: argparse.Namespace) -> int:
     from pathlib import Path
 
     options: dict[str, Any] = {}
-    for name in ("limits", "fps"):
+    for name, kinds in (("limits", (*MOVIE_KINDS, *PICTURE_KINDS)), ("fps", MOVIE_KINDS)):
         if (value := getattr(args, name)) is not None:
-            if args.to not in ("mp4", "gif"):
-                raise _common.UsageError(f"--{name} is for --to mp4 and --to gif only")
+            if args.to not in kinds:
+                raise _common.UsageError(f"--{name} is only for --to {', '.join(kinds)}")
             options[name] = tuple(value) if name == "limits" else value
     images = _common.load(args)
     written = images.save(Path(args.output).expanduser(), overwrite=args.overwrite, save_as=args.to, **options)
-    files = [written] if isinstance(written, Path) else written.files()  # it may have got its ending only now
+    files: list[Path | None]
+    if isinstance(written, Path):
+        files = [written]  # it may have got its ending only now
+    else:
+        files = list(written) if isinstance(written, list) else written.files()
+    in_folder = args.to == "single" or args.to in PICTURE_KINDS and Path(args.output).expanduser().is_dir()
     return _common.print_files(
-        args, files, f"wrote {len(images)} image(s) to {args.output if args.to == 'single' else files[0]}")
+        args, files, f"wrote {len(images)} image(s) to {args.output if in_folder else files[0]}")

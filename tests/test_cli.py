@@ -786,15 +786,30 @@ def test_convert(capsys: pytest.CaptureFixture[str], two_files: list[Path], tmp_
     output = tmp_path / "new" / "all"
     command = ["convert", *map(str, two_files), "--to", kind, "--output", str(output)]
     code, out, err = run(capsys, *command)
-    written = output if kind == "single" else output.with_name(f"all{ending}")
+    in_folder = kind == "single" or kind in choices.PICTURE_KINDS
+    written = output if in_folder else output.with_name(f"all{ending}")
     assert (code, out, err.strip()) == (0, "", f"wrote 2 image(s) to {written}")
-    if kind == "single":
-        assert sorted(path.name for path in output.iterdir()) == ["a.fits", "b.fits"]
+    if in_folder:
+        assert sorted(path.name for path in output.iterdir()) == [f"a{ending}", f"b{ending}"]
     else:
         assert written.is_file()
     code, _, err = run(capsys, *command)
     assert code == 1 and "--overwrite" in err
     assert run(capsys, *command, "--overwrite", "--quiet") == (0, "", "")
+
+
+def test_convert_to_one_picture(capsys: pytest.CaptureFixture[str], two_files: list[Path], tmp_path: Path) -> None:
+    """The name of the picture is what one would give first, and it comes back as it was."""
+    command = ["convert", str(two_files[0]), "--to", "png", "--output", str(tmp_path / "a.png"), "--limits", "0", "255"]
+    code, out, err = run(capsys, *command, "--format", "json")
+    assert code == 0 and json.loads(out)["files"] == [str(tmp_path / "a.png")]
+    assert err.strip() == f"wrote 1 image(s) to {tmp_path / 'a.png'}"
+    assert run(capsys, "from-image", str(tmp_path / "a.png"), "-o", str(tmp_path / "back"))[0] == 0
+    pixels = fits.getdata(two_files[0], memmap=False)
+    np.testing.assert_array_equal(fits.getdata(tmp_path / "back" / "a.fits", memmap=False),
+                                  np.round(np.clip(pixels, 0, 255)))
+    code, _, err = run(capsys, "convert", *map(str, two_files), "--to", "png", "--output", str(tmp_path / "all.png"))
+    assert code == 1 and "2 pictures need a folder" in err
 
 
 def test_convert_there_and_back(capsys: pytest.CaptureFixture[str], two_files: list[Path], tmp_path: Path) -> None:
@@ -817,9 +832,10 @@ def test_convert_to_a_video(capsys: pytest.CaptureFixture[str], two_files: list[
     files, output = [str(path) for path in two_files], str(tmp_path / "all.mp4")
     code, _, err = run(capsys, "convert", *files, "--to", "mp4", "--output", output, "--fps", "2", "--limits", "0", "9")
     assert code == 0 and _readers.video_info(tmp_path / "all.mp4")[:2] == (2, 2.0)
-    for option in (["--fps", "2"], ["--limits", "0", "9"]):
-        code, _, err = run(capsys, "convert", *files, "--to", "cube", "--output", str(tmp_path / "all"), *option)
-        assert code == 2 and f"{option[0]} is for --to mp4 and --to gif only" in err
+    for kind, option, kinds in (("cube", ["--fps", "2"], "mp4, gif"), ("png", ["--fps", "2"], "mp4, gif"),
+                                ("cube", ["--limits", "0", "9"], "mp4, gif, png, jpg, tiff")):
+        code, _, err = run(capsys, "convert", *files, "--to", kind, "--output", str(tmp_path / "all"), *option)
+        assert code == 2 and f"{option[0]} is only for --to {kinds}" in err
 
 
 # ----- settings, observatories, temporary sessions, completion --------------------------

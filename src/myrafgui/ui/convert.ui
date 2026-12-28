@@ -66,6 +66,21 @@
        <string>ADV (Astronomical Digital Video)</string>
       </property>
      </item>
+     <item>
+      <property name="text">
+       <string>PNG pictures, one for each image</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>JPEG pictures, one for each image</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>TIFF pictures, one for each image</string>
+      </property>
+     </item>
     </widget>
    </item>
    <item row="1" column="0">
@@ -110,10 +125,10 @@
    <item row="2" column="1">
     <widget class="QLineEdit" name="low">
      <property name="toolTip">
-      <string>The value that is black in every image. Empty: from the first image, as in a new viewer</string>
+      <string>The value that is black in every image. Empty: as in a new viewer, from the first image of a video, or from each image for pictures</string>
      </property>
      <property name="placeholderText">
-      <string>from the first image</string>
+      <string>from the images</string>
      </property>
     </widget>
    </item>
@@ -130,10 +145,10 @@
    <item row="3" column="1">
     <widget class="QLineEdit" name="high">
      <property name="toolTip">
-      <string>The value that is white in every image. Empty: from the first image, as in a new viewer</string>
+      <string>The value that is white in every image. Empty: as in a new viewer, from the first image of a video, or from each image for pictures</string>
      </property>
      <property name="placeholderText">
-      <string>from the first image</string>
+      <string>from the images</string>
      </property>
     </widget>
    </item>

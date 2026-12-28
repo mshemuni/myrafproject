@@ -83,6 +83,19 @@ def test_from_video_frames_and_headers(video: Path) -> None:
     assert frames[1].history()[0].startswith("from_video(path=") and "frame=1" in frames[1].history()[0]
 
 
+def test_the_bottom_row_is_row_0(tmp_path: Path) -> None:
+    """Pictures and videos are the way up in which other programs show them (question 111 of the plan)."""
+    frame = np.zeros((16, 16, 3), np.uint8)
+    frame[8:] = 200  # bright at the bottom
+    writer = cv2.VideoWriter(str(tmp_path / "a.avi"), cv2.VideoWriter.fourcc(*"MJPG"), 10.0, (16, 16))
+    writer.write(frame)
+    writer.release()
+    cv2.imwrite(str(tmp_path / "a.png"), frame)
+    for image in (FitsArray.from_video(tmp_path / "a.avi")[0], Fits.from_image(tmp_path / "a.png"),
+                  FitsArray.from_images([tmp_path / "a.png"])[0]):
+        assert image.data()[:7].min() > 150 and image.data()[9:].max() < 50
+
+
 def test_from_video_start_time(video: Path) -> None:
     for start in ("2020-01-01T00:00:00", Time("2020-01-01T00:00:00", scale="utc"), 2458849.5):
         frames = FitsArray.from_video(video, start_time=start)

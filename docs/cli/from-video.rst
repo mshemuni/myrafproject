@@ -32,4 +32,7 @@ Examples
 
 The time of each frame is worked out from the start and the frames per second. Many videos have no reliable date, so give
 ``--start-time`` (UTC) if the times matter. A video that knows the time of each frame is an ADV file: read it with
-:doc:`from-adv`. In the window: :menuselection:`Tools --> Import pictures, video or cube`.
+:doc:`from-adv`.
+
+The bottom row of a frame is row 0, so that MYRaf shows it the same way up. In the window:
+:menuselection:`Tools --> Import pictures, video or cube`.

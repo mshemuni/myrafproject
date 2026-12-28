@@ -9,7 +9,8 @@ and where the results go in ``_output``.
 from __future__ import annotations
 
 import glob
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal, Unpack, overload
@@ -27,9 +28,9 @@ from myraflib._batch import Batch, stack
 from myraflib._operation import Operators, makes_file, makes_images
 from myraflib._output import Name, Output, file_stem, picture_names, single_names
 from myraflib.choices import (
-    COMBINE_PRESETS, FILE_KINDS, FITS_KINDS, MINREPLACE, MOVIE_KINDS, STATISTICS, TIMING_KEYS, AirmassType,
-    AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, CombineMethod, CombineOptions, FileKind, FsMode,
-    Interpolant, Operator, PsfModel, Rejection, Scaling, SkyAlgorithm,
+    COMBINE_PRESETS, FILE_KINDS, FITS_KINDS, MINREPLACE, MOVIE_KINDS, PICTURE_KINDS, STATISTICS, TIMING_KEYS,
+    AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, CombineMethod, CombineOptions, FileKind,
+    FsMode, Interpolant, Operator, PictureKind, PsfModel, Rejection, Scaling, SkyAlgorithm,
 )
 from myraflib.errors import (
     Advice, ArgumentError, HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError,
@@ -214,7 +215,8 @@ class FitsArray(Batch, Operators):
         - What the file says about the telescope, the camera and the place is in the usual keywords
           (``TELESCOP``, ``CAMERA``, ``SITELAT``...), and so is what it says for each frame, such as
           ``GAIN``. Anything else is a comment, or has a keyword made from its name.
-        - Frames in colour become grey. The top row of a frame becomes row 0, as in :meth:`from_video`.
+        - Frames in colour become grey. The first row of the file is row 0. Most programs show it at
+          the top, so :meth:`show` draws the image the other way up than they do.
         - A file that :meth:`save` wrote gives the images back with their own headers.
 
         Files of version 1 (AAV) and frames that are compressed are refused. The images are named
@@ -429,12 +431,17 @@ class FitsArray(Batch, Operators):
              fps: float = _convert.FPS) -> Path: ...
 
     @overload
+    def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None, *,
+             save_as: PictureKind, limits: tuple[float, float] | None = None) -> list[Path]: ...
+
+    @overload
     def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None, *, save_as: FileKind,
-             limits: tuple[float, float] | None = None, fps: float = _convert.FPS) -> FitsArray | Path: ...
+             limits: tuple[float, float] | None = None,
+             fps: float = _convert.FPS) -> FitsArray | Path | list[Path]: ...
 
     def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None,
              save_as: FileKind | None = None, limits: tuple[float, float] | None = None,
-             fps: float = _convert.FPS) -> FitsArray | Path:
+             fps: float = _convert.FPS) -> FitsArray | Path | list[Path]:
         """Write every image into the folder ``path`` and return a ``FitsArray`` of the new files.
 
         An image keeps the name of the file it came from, whatever was done to it; one that never
@@ -444,8 +451,9 @@ class FitsArray(Batch, Operators):
         ``overwrite``; then nothing is written. ``dtype`` is as for :meth:`Fits.save`.
 
         ``save_as`` writes another kind of file. Then ``path`` is the file to write, but for
-        ``"single"``; without an ending it gets the usual one. A ``FitsArray`` of the new images is
-        returned for the first two, and the path of the file for the others:
+        ``"single"`` and pictures; without an ending it gets the usual one. A ``FitsArray`` of the
+        new images is returned for the first two, the path of the file for the others, and for
+        pictures a list of paths:
 
         - ``"single"``: one FITS file for each image in the folder ``path``. The images of
           ``mosaic.fits`` are ``mosaic_1.fits``, ``mosaic_2.fits`` and so on.
@@ -461,6 +469,9 @@ class FitsArray(Batch, Operators):
         - ``"adv"``: an Astronomical Digital Video, with the time and the exposure of each image and
           its header, which :meth:`from_adv` reads. The format holds whole numbers from 0 to 65535;
           images with other values are scaled, all alike, and :meth:`from_adv` undoes it.
+        - ``"png"``, ``"jpg"`` or ``"tiff"``: a picture of each image in the folder ``path``, one pixel
+          for each pixel, in 256 grey levels. For one image ``path`` may also be the picture. Without
+          ``limits`` each has its own black and white, as in :meth:`show`.
 
         A cube, a video and an ADV file hold no masks and no uncertainties; a warning says so.
 
@@ -484,31 +495,22 @@ class FitsArray(Batch, Operators):
 
     @_log.one_batch
     def _convert(self, path: str | Path, kind: FileKind, overwrite: bool, dtype: npt.DTypeLike | None,
-                 limits: tuple[float, float] | None, fps: float) -> FitsArray | Path:
+                 limits: tuple[float, float] | None, fps: float) -> FitsArray | Path | list[Path]:
         """Write the images as another kind of file (see :meth:`save`)."""
         Checker.choice("save_as", kind, tuple(FILE_KINDS))
         if not self._images:
             raise ValueError("there are no images to write")
-        if kind not in MOVIE_KINDS and limits is not None:
-            raise ValueError(f"limits are for a video or a GIF, not for save_as={kind!r}")
+        if kind not in (*MOVIE_KINDS, *PICTURE_KINDS) and limits is not None:
+            raise ValueError(f"limits are for a video or a picture, not for save_as={kind!r}")
         if kind not in FITS_KINDS and dtype is not None:
             raise ValueError(f"dtype is for FITS files, not for save_as={kind!r}")
-        if limits is not None:
-            for limit in limits:
-                Checker.finite(limit, "limits")
-            if not limits[0] < limits[1]:
-                raise ValueError(f"limits={limits!r}: the first is black and must be below the second, which is white")
+        _convert.check_limits(limits)
         Checker.positive(fps, "fps")
+        if kind in PICTURE_KINDS:
+            return self._save_pictures(path, kind, overwrite, limits)
         names = single_names(self)
         output = Output.in_folder(path, names, overwrite) if kind == "single" else None
-        bar = _worker.open_progress(self.progress, "save", [len(self._images) * _convert.PASSES.get(kind, 1)])
-
-        def step() -> None:
-            _worker.check_cancel(self.cancel)
-            if bar is not None:
-                bar.advance(0)
-
-        try:
+        with self._steps(_convert.PASSES.get(kind, 1)) as step:
             if output is not None:
                 saved = []
                 for index, image in enumerate(self._images):
@@ -519,11 +521,43 @@ class FitsArray(Batch, Operators):
                 return self._new(saved)
             file = _convert.output_file(path, kind)
             _convert.write(kind, file, self._images, names, step, overwrite, dtype, limits, fps)
+        return self._new([Fits(path=file, hdu=number) for number in range(1, len(self._images) + 1)]
+                         ) if kind == "multi" else file
+
+    def _save_pictures(self, path: str | Path, kind: PictureKind, overwrite: bool,
+                       limits: tuple[float, float] | None) -> list[Path]:
+        """Write a picture of each image into the folder ``path``, or that of the only image to the file ``path``."""
+        target, count = Path(path), len(self._images)
+        if _convert.names_a_file(target) and not target.is_dir():
+            if count > 1:
+                raise ValueError(f"{target.name}: {count} pictures need a folder, and this is the name of a file")
+            files = [_convert.output_file(target, kind)]
+            Checker.overwrite(files, overwrite)
+        else:
+            names = single_names(self, kind)
+            Output.in_folder(target, names, overwrite)  # refuses names that are there twice or already
+            files = [target / name for name in names]
+        with self._steps() as step:
+            for image, file in zip(self._images, files, strict=True):
+                step()
+                _convert.write_picture(kind, file, image, overwrite, limits)
+        return files
+
+    @contextmanager
+    def _steps(self, passes: int = 1) -> Iterator[Callable[[], None]]:
+        """Give what to call for each image that is saved: it reports the progress, and raises after a cancel."""
+        bar = _worker.open_progress(self.progress, "save", [len(self._images) * passes])
+
+        def step() -> None:
+            _worker.check_cancel(self.cancel)
+            if bar is not None:
+                bar.advance(0)
+
+        try:
+            yield step
         finally:
             if bar is not None:
                 bar.close()
-        return self._new([Fits(path=file, hdu=number) for number in range(1, len(self._images) + 1)]
-                         ) if kind == "multi" else file
 
     # ----- header and arithmetic ----------------------------------------
 
@@ -1052,8 +1086,19 @@ class FitsArray(Batch, Operators):
         return self._images_of("set_timing", save_to, *options, iraf_keys, each={"values": values})
 
 
-def replace_files(folder: str | Path, write: Callable[[Path], FitsArray], images: FitsArray | None = None) -> FitsArray:
-    """Return the images that ``write`` makes, in ``folder``, where they replace the files with their names.
+@overload
+def replace_files(folder: str | Path, write: Callable[[Path], FitsArray],
+                  images: FitsArray | None = None) -> FitsArray: ...
+
+
+@overload
+def replace_files(folder: str | Path, write: Callable[[Path], list[Path]],
+                  images: FitsArray | None = None) -> list[Path]: ...
+
+
+def replace_files(folder: str | Path, write: Callable[[Path], FitsArray | list[Path]],
+                  images: FitsArray | None = None) -> FitsArray | list[Path]:
+    """Return the images or pictures that ``write`` makes, in ``folder``, where they replace the files with their names.
 
     ``write`` gets a hidden folder there to write them to, and they are moved when all of them are
     ready. After an error, a cancel or Ctrl+C the files in ``folder`` are as they were. ``images`` are
@@ -1068,6 +1113,9 @@ def replace_files(folder: str | Path, write: Callable[[Path], FitsArray], images
     target.mkdir(parents=True, exist_ok=True)
     with _writing.hidden_folder(target) as ready:
         made = write(ready)
-        for path in dict.fromkeys(path for path in made.files() if path is not None):
+        for path in dict.fromkeys(path for path in (made if isinstance(made, list) else made.files())
+                                  if path is not None):
             _writing.move(path, target / path.name)
+    if isinstance(made, list):
+        return [target / path.name for path in made]
     return made._new([Fits(path=target / image.path.name, hdu=image._hdu) for image in made if image.path is not None])

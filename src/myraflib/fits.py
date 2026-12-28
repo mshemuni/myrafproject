@@ -16,7 +16,7 @@ from importlib import resources
 from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import numpy as np
 import numpy.typing as npt
@@ -29,15 +29,15 @@ from astropy.time import Time
 from photutils.background import Background2D
 
 from myraflib import (
-    _arith, _astrometry, _calibration, _detection, _extensions, _geometry, _header, _info, _log, _photometry,
-    _plotting, _storage, _timing,
+    _arith, _astrometry, _calibration, _convert, _detection, _extensions, _geometry, _header, _info, _log,
+    _photometry, _plotting, _storage, _timing,
 )
 from myraflib._ccd import ccd_like
 from myraflib._image import StoredImage
 from myraflib._operation import Operators, makes_image
 from myraflib.choices import (
-    IRAF_TIMING_KEYS, TIMING_KEYS, AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, FsMode,
-    Interpolant, Operator, PsfModel, SkyAlgorithm,
+    IRAF_TIMING_KEYS, PICTURE_KINDS, TIMING_KEYS, AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm,
+    CleanType, FsMode, Interpolant, Operator, PictureKind, PsfModel, SkyAlgorithm,
 )
 from myraflib.errors import FileFormatError, HeaderKeyError, MYRafError, SolveError
 from myraflib.inputs import Angles, Location, Pixels, Positions, SkyPositions, Target
@@ -129,7 +129,7 @@ class Fits(StoredImage, Operators):
     def from_image(cls, path: str | Path) -> Fits:
         """Return an image in memory read from a picture (PNG, JPEG, TIFF...), converted to grey.
 
-        The picture's top row becomes row 0, which :meth:`show` draws at the bottom.
+        The bottom row of the picture becomes row 0, so :meth:`show` draws it the same way up.
         """
         import cv2
 
@@ -144,7 +144,7 @@ class Fits(StoredImage, Operators):
             picture = cv2.cvtColor(picture, code)
         header = fits.Header()
         _header.add_entry(header, _header.make_entry("from_image", {"path": str(file.resolve())}))
-        return cls(ccd=CCDData(picture, unit=_storage.DEFAULT_UNIT, meta=header))
+        return cls(ccd=CCDData(np.ascontiguousarray(picture[::-1]), unit=_storage.DEFAULT_UNIT, meta=header))
 
     @classmethod
     def sample(cls) -> Fits:
@@ -346,7 +346,15 @@ class Fits(StoredImage, Operators):
 
     # ----- writing ------------------------------------------------------
 
-    def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None) -> Fits:
+    @overload
+    def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None) -> Fits: ...
+
+    @overload
+    def save(self, path: str | Path, overwrite: bool = False, *, save_as: PictureKind,
+             limits: tuple[float, float] | None = None) -> Path: ...
+
+    def save(self, path: str | Path, overwrite: bool = False, dtype: npt.DTypeLike | None = None,
+             save_as: PictureKind | None = None, limits: tuple[float, float] | None = None) -> Fits | Path:
         """Write the image to the file ``path`` and return the image of that file.
 
         The folder is made if needed, and a file that is there already is refused unless
@@ -366,7 +374,25 @@ class Fits(StoredImage, Operators):
 
         >>> Fits.sample().bin(2).save("small/sample.fits")
         Fits('/data/small/sample.fits')
+
+        ``save_as`` ``"png"``, ``"jpg"`` or ``"tiff"`` writes a picture instead and returns its path:
+        one pixel for each pixel, in 256 grey levels, row 0 at the bottom. ``limits`` are the values
+        that are black and white; without them they are those of :meth:`show`. :meth:`from_image`
+        reads a picture.
+
+        >>> Fits.sample().save("horsehead.png", save_as="png")
+        PosixPath('horsehead.png')
         """
+        if save_as is not None:
+            Checker.choice("save_as", save_as, PICTURE_KINDS)
+            if dtype is not None:
+                raise ValueError(f"dtype is for FITS files, not for save_as={save_as!r}")
+            _convert.check_limits(limits)
+            picture = _convert.output_file(path, save_as)
+            _convert.write_picture(save_as, picture, self, overwrite, limits)
+            return picture
+        if limits is not None:
+            raise ValueError("limits are for a picture, and this would be a FITS file")
         file = Path(path)
         _storage.save(self._loaded(), file, overwrite=overwrite, dtype=dtype)
         return Fits(path=file)

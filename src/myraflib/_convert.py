@@ -1,4 +1,4 @@
-"""Writing images as another kind of file: one FITS file with all, a cube, an MP4 or GIF, or ADV.
+"""Writing images as another kind of file: one FITS file with all, a cube, an MP4 or GIF, ADV, or pictures.
 
 A cube and an ADV file have one header for all their images. ``Headers`` finds what all images
 say alike, which goes there. The rest is kept beside each image, so that ``from_cube`` and
@@ -28,7 +28,7 @@ from astropy.time import Time
 
 from myraflib import _adv, _extensions, _log, _planes, _plotting, _storage, _timing, _writing
 from myraflib._version import __version__
-from myraflib.choices import FILE_KINDS, FITS_ENDINGS, FITS_KINDS, PACKED_ENDINGS, FileKind
+from myraflib.choices import FILE_KINDS, FITS_ENDINGS, FITS_KINDS, PACKED_ENDINGS, FileKind, PictureKind
 from myraflib.errors import HeaderKeyError
 from myraflib.utils import STORAGE_KEYWORDS, Checker
 
@@ -41,6 +41,7 @@ FPS = 10.0
 PASSES = {"cube": 2, "adv": 2}  # how often ``write`` goes through all images; once for the other kinds
 _IS_FITS = re.compile(f"({'|'.join(FITS_ENDINGS)})({'|'.join(PACKED_ENDINGS)})?$".replace(".", r"\."), re.IGNORECASE)
 _OTHER_ENDINGS = (".mp4", ".gif", ".adv", ".avi", ".mov", ".mkv", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".pdf")
+_ALSO = {".jpeg": ".jpg", ".tif": ".tiff"}  # other endings of the same kind
 
 Step = Callable[[], None]  # called for each image: it reports the progress, and raises when the user cancels
 
@@ -51,16 +52,32 @@ def output_file(path: str | Path, kind: FileKind) -> Path:
     if file.is_dir():
         raise ValueError(f"{file} is a folder: give the name of the file to write")
     is_fits = _IS_FITS.search(file.name) is not None
-    if kind in FITS_KINDS and is_fits or file.suffix.lower() == usual:
+    ending = file.suffix.lower()
+    if kind in FITS_KINDS and is_fits or _ALSO.get(ending, ending) == usual:
         return file
-    if is_fits or file.suffix.lower() in _OTHER_ENDINGS:
+    if names_a_file(file):
         raise ValueError(f"{file.name}: the name of this kind of file ends in {usual}")
     return file.with_name(file.name + usual)
 
 
+def names_a_file(path: Path) -> bool:
+    """Return whether ``path`` has the ending of a file that holds images, so that it can hardly mean a folder."""
+    return _IS_FITS.search(path.name) is not None or path.suffix.lower() in _OTHER_ENDINGS
+
+
+def check_limits(limits: tuple[float, float] | None) -> None:
+    """Refuse ``limits`` that are not two numbers, black below white."""
+    if limits is None:
+        return
+    for limit in limits:
+        Checker.finite(limit, "limits")
+    if not limits[0] < limits[1]:
+        raise ValueError(f"limits={limits!r}: the first is black and must be below the second, which is white")
+
+
 def write(kind: FileKind, file: Path, images: Sequence[Fits], names: Sequence[str], step: Step, overwrite: bool = False,
           dtype: npt.DTypeLike | None = None, limits: tuple[float, float] | None = None, fps: float = FPS) -> None:
-    """Write ``images`` to one ``file`` of the ``kind``, any of :data:`choices.FILE_KINDS` but ``single``.
+    """Write ``images`` to one ``file`` of the ``kind``, any of :data:`choices.FILE_KINDS` but ``single`` and pictures.
 
     ``names`` are the names of the files with one image each. ``step`` is called for each image, and for
     some kinds twice (:data:`PASSES`).
@@ -337,9 +354,14 @@ def _grey_frames(images: Sequence[Fits], limits: tuple[float, float] | None,
         if limits is None:
             limits = _plotting.limits(data)
             logger.info("black is %g and white %g, as in the first image", *limits)
-        low, high = limits
-        grey = np.nan_to_num((data - low) * (255 / (high - low)), nan=0.0, posinf=255.0, neginf=0.0)
-        yield np.round(np.clip(grey, 0, 255)).astype(np.uint8)[::-1]
+        yield _grey(data, limits)
+
+
+def _grey(data: npt.NDArray[np.float64], limits: tuple[float, float]) -> npt.NDArray[np.uint8]:
+    """Return ``data`` as 256 grey levels from black to white, the first row at the bottom; NaN is black."""
+    low, high = limits
+    grey = np.nan_to_num((data - low) * (255 / (high - low)), nan=0.0, posinf=255.0, neginf=0.0)
+    return np.ascontiguousarray(np.round(np.clip(grey, 0, 255)).astype(np.uint8)[::-1])
 
 
 def _write_mp4(new: Path, frames: Iterator[npt.NDArray[np.uint8]], fps: float) -> None:
@@ -352,7 +374,8 @@ def _write_mp4(new: Path, frames: Iterator[npt.NDArray[np.uint8]], fps: float) -
     try:
         for grey in frames:
             height, width = grey.shape
-            even = np.pad(grey, ((0, height % 2), (0, width % 2)), mode="edge")  # a video has even sizes
+            # A video has even sizes. The row more is at the top, the last one here, so that each pixel keeps its y.
+            even = np.pad(grey, ((height % 2, 0), (0, width % 2)), mode="edge")
             if video is None:
                 video = cv2.VideoWriter(str(new), cv2.CAP_FFMPEG, cv2.VideoWriter.fourcc(*"mp4v"), fps,
                                         (even.shape[1], even.shape[0]), False)
@@ -386,6 +409,35 @@ def _write_gif(new: Path, frames: Iterator[npt.NDArray[np.uint8]], fps: float) -
             for piece in GifImagePlugin.getdata(Image.fromarray(grey)):
                 out.write(piece)
         out.write(b";")
+
+
+# ----- pictures ------------------------------------------------------------------------
+
+
+def write_picture(kind: PictureKind, file: Path, image: Fits, overwrite: bool = False,
+                  limits: tuple[float, float] | None = None) -> None:
+    """Write ``image`` to the picture ``file``, one pixel for each pixel.
+
+    Without ``limits`` black and white are those of ``show``: pictures are looked at one by one, unlike the
+    frames of a video.
+    """
+    import cv2
+
+    Checker.overwrite([file], overwrite)
+    data = np.asarray(pixels_once(image).data, dtype=np.float64)
+    grey = _grey(data, _plotting.limits(data) if limits is None else limits)
+    try:
+        done, coded = cv2.imencode(FILE_KINDS[kind], grey)
+    except cv2.error:
+        done = False
+    if not done:
+        raise ValueError(f"{file.name}: this kind of picture cannot have {grey.shape[1]} × {grey.shape[0]} pixels; "
+                         "bin the image, or choose another kind")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with _writing.replacing(file) as new:
+        new.write_bytes(coded.tobytes())
+        Checker.overwrite([file], overwrite)  # one that came in the meantime
+    logger.debug("saved %s", file)
 
 
 # ----- ADV -----------------------------------------------------------------------------

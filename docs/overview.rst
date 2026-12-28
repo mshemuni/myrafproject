@@ -248,6 +248,8 @@ PosixPath('again.fits')
      - A video in 256 grey levels, to look at or to show. ``fps`` is the number of images per second.
    * - ``"adv"``
      - An Astronomical Digital Video, as programs for occultations use it, with the time of each image.
+   * - ``"png"``, ``"jpg"``, ``"tiff"``
+     - A picture of each image in 256 grey levels, in the folder you name: one pixel for each pixel, with nothing around it.
 
 **Headers.** Neither a cube nor an ADV file has a header for each image. MYRaf keeps them nevertheless. The header of a cube
 has what is the same in all images, and a table with the name ``PLANES`` in the same file has the rest: one row for each
@@ -256,11 +258,19 @@ every image its own header back. IRAF and other programs read the cube and pass 
 equal steps, the third axis of the cube has their times, for these programs too.
 
 **Grey levels.** Black and white in a video are those of the first image, as :meth:`~myraflib.FitsArray.show` finds them, for
-all images alike. So you see when something gets brighter or fainter. ``limits=(100, 2500)`` sets them yourself.
+all images alike. So you see when something gets brighter or fainter. Each picture has its own black and white.
+``limits=(100, 2500)`` sets them yourself, for a video and for pictures.
 
-A video is for the eye, not for measuring. It shows row 0 at the bottom, as MYRaf's window does, but
-:meth:`~myraflib.FitsArray.from_video` makes the top row of any video row 0: the images of your own video come back upside
-down. A GIF counts in hundredths of a second, so 30 images per second become 33.
+Videos and pictures are for the eye, not for measuring. They show row 0 at the bottom, as MYRaf's window does, and
+:meth:`~myraflib.FitsArray.from_video` and :meth:`~myraflib.FitsArray.from_images` read them the same way up. A GIF counts in
+hundredths of a second, so 30 images per second become 33.
+
+A ``Fits`` writes its picture, too. Then you name the file:
+
+>>> Fits.sample().save("horsehead.png", save_as="png")
+PosixPath('horsehead.png')
+
+:meth:`~myraflib.Fits.show` draws a figure instead, with axes, and with circles around stars if you want.
 
 **Whole numbers.** ADV holds whole numbers from 0 to 65535. The images of a camera fit as they are. Images with other
 values, such as calibrated ones, are scaled, all by the same factor. The factor is in the file, and

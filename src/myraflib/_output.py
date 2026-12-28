@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Self
 import numpy.typing as npt
 
 from myraflib import _extensions, _log, _storage, _writing, temp
-from myraflib.choices import PACKED_ENDINGS
+from myraflib.choices import FILE_KINDS, PACKED_ENDINGS, FileKind
 from myraflib.config import config
 from myraflib.fits import Fits
 from myraflib.utils import Checker
@@ -52,9 +52,10 @@ def picture_names(paths: Sequence[str | Path]) -> list[str]:
     return [f"{file_stem(Path(path))}.fits" for path in paths]
 
 
-def single_names(images: FitsArray) -> list[str]:
-    """Return the file names of images that are written to a file each (``save_as="single"``)."""
-    return [name.alone for name in images._names]
+def single_names(images: FitsArray, kind: FileKind = "single") -> list[str]:
+    """Return the names of the files when each image gets one of its own: a FITS file, or a picture of that ``kind``."""
+    names = [name.alone for name in images._names]
+    return names if kind == "single" else [f"{file_stem(Path(name))}{FILE_KINDS[kind]}" for name in names]
 
 
 class Name(NamedTuple):

@@ -1,8 +1,8 @@
 """The convert form: the files chosen as another kind of file (``FitsArray.save(save_as=...)``).
 
-For one FITS file for each image the form asks for a folder ("Save to"), for every other kind for
-the file to write ("Save as"). New FITS images become a new group in the tree; a cube, a video and an
-ADV file cannot be shown there.
+For one FITS file or one picture for each image the form asks for a folder ("Save to"), for every other
+kind for the file to write ("Save as"). New FITS images become a new group in the tree; pictures, a cube,
+a video and an ADV file cannot be shown there.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from myrafgui import style
 from myrafgui.forms.base import BaseForm, Operation, name_entries, read_number
 from myrafgui.ui.ui_convert import Ui_Convert
 from myrafgui.widgets import FITS_FILES
-from myraflib.choices import FILE_KINDS, MOVIE_KINDS, FileKind
+from myraflib.choices import FILE_KINDS, MOVIE_KINDS, PICTURE_KINDS, FileKind
 from myraflib.files import single_names
 from myraflib.fitsarray import FitsArray
 
@@ -28,7 +28,7 @@ NOTES = {
     "mp4": "for looking at: 256 grey levels, without the headers",
     "gif": "for looking at: 256 grey levels, without the headers",
     "adv": "with the time and the header of each image, which Import reads again",
-}
+} | dict.fromkeys(PICTURE_KINDS, "for looking at: 256 grey levels, one pixel for each pixel, without the headers")
 FILTERS = {"mp4": "Videos (*.mp4)", "gif": "GIF pictures (*.gif)", "adv": "ADV files (*.adv)"}
 
 
@@ -57,13 +57,14 @@ class ConvertForm(BaseForm):
     def _show_kind(self) -> None:
         """Show what the kind chosen needs: a folder or a file, and for a video its speed and grey levels."""
         kind = self.kind
-        self.one_file = kind != "single"
+        self.one_file = kind not in ("single", *PICTURE_KINDS)
         self.file_kind, self.file_filter = kind, FILTERS.get(kind, FITS_FILES)
         self.ui.folderLabel.setText("Save as" if self.one_file else "Save to")
         self.ui.folder.setPlaceholderText(f"e.g. night{FILE_KINDS[kind]} (next to the images)" if self.one_file
                                           else "a folder for the new files")
-        for widget in (self.form.fps, self.form.low, self.form.high):
-            widget.setEnabled(kind in MOVIE_KINDS)
+        self.form.fps.setEnabled(kind in MOVIE_KINDS)
+        for line in (self.form.low, self.form.high):
+            line.setEnabled(kind in (*MOVIE_KINDS, *PICTURE_KINDS))
         self.form.note.setText(NOTES[kind])
 
     # ----- running ------------------------------------------------------------
@@ -71,7 +72,7 @@ class ConvertForm(BaseForm):
     def outputs(self, save_to: Path, paths: Sequence[Path]) -> list[Path]:
         if self.one_file:
             return [save_to]
-        return [save_to / name for name in single_names(FitsArray.from_paths(paths))]
+        return [save_to / name for name in single_names(FitsArray.from_paths(paths), self.kind)]
 
     def operation(self) -> Operation:
         kind = self.kind
@@ -82,6 +83,7 @@ class ConvertForm(BaseForm):
             raise ValueError("choose a folder for the new files in \"Save to\"")
         if kind in MOVIE_KINDS:
             options["fps"] = self.form.fps.value()
+        if self.form.low.isEnabled():
             low, high = (line.text().strip() for line in (self.form.low, self.form.high))
             if low or high:
                 options["limits"] = limits = read_number(low, "value of black"), read_number(high, "value of white")
@@ -91,6 +93,8 @@ class ConvertForm(BaseForm):
 
     def done(self, result: Any) -> None:
         if self.save_to is not None and self.save_to.is_dir():  # another kind may have been chosen by now
+            if isinstance(result, list):
+                self.main.show_message(f"{self.title}: wrote to {self.save_to.name}: {len(result)} picture(s)")
             super().done(result)
         else:
             self.show_file()

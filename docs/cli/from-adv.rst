@@ -34,4 +34,5 @@ that was recorded while the GPS had no fix gets no ``DATE-OBS``, and a warning s
 Files of version 1 (their names end in ``.aav``) and files with compressed frames cannot be read. The program Tangra can
 export these to FITS.
 
-In the window an ADV file is a video: :menuselection:`Tools --> Import pictures, video or cube`.
+The rows stay in the order of the file. Most programs show the first one at the top and MYRaf at the bottom, so there the
+image is the other way up. In the window an ADV file is a video: :menuselection:`Tools --> Import pictures, video or cube`.

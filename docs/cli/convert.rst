@@ -35,6 +35,19 @@ fainter. ``--limits`` sets them yourself:
    $ myraf convert "m51-*.fits" --to gif --output m51 --limits 1480 1520
    wrote 3 image(s) to m51.gif
 
+``png``, ``jpg`` and ``tiff`` make a picture of each image, one pixel for each pixel. ``--output`` is a folder for them.
+For one image it can also be the name of the picture:
+
+.. code-block:: console
+
+   $ myraf convert "m51-*.fits" --to jpg --output pictures
+   wrote 3 image(s) to pictures
+   $ myraf convert m51-0.fits --to png --output m51.png
+   wrote 1 image(s) to m51.png
+
+Each picture has its own black and white, as :doc:`show` finds them. Give ``--limits`` if you want to compare them.
+:doc:`from-image` makes FITS images from pictures.
+
 A cube and an ADV file keep the headers of all images, so that :doc:`from-cube` and :doc:`from-adv` give them back:
 
 .. code-block:: console

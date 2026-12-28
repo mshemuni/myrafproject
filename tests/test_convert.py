@@ -346,8 +346,8 @@ def test_mp4(ramp: FitsArray, tmp_path: Path) -> None:
     path = ramp.save(tmp_path / "ramp", save_as="mp4", limits=(0, 1000), fps=12.5)
     assert _readers.video_info(path) == (4, 12.5, 46, 32)  # even sizes: the last column and row are there twice
     for number, frame in enumerate(_readers.video_frames(path)):
-        wanted = np.round(ramp[number].data() * 255 / 1000)[::-1]
-        assert np.abs(frame[:31, :45].astype(float) - wanted).mean() < 3
+        wanted = np.round(ramp[number].data() * 255 / 1000)
+        assert np.abs(frame[:31, :45].astype(float) - wanted).mean() < 3  # each pixel at its place, y too
 
 
 def test_the_first_image_sets_the_grey_levels(ramp: FitsArray, tmp_path: Path) -> None:
@@ -372,6 +372,111 @@ def test_nan_is_black(tmp_path: Path) -> None:
     with Image.open(path) as picture:
         got = np.asarray(picture.convert("L"))[::-1]
     assert (got[3, 4], got[5, 6], got[0, 0]) == (0, 255, 128)
+
+
+# ----- pictures ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["png", "tiff", "jpg"])
+def test_a_picture_and_back(tmp_path: Path, kind: str) -> None:
+    """One pixel for each pixel, row 0 at the bottom, and the same image again when it is read."""
+    from PIL import Image
+
+    pixels = np.add.outer(np.arange(31), 3 * np.arange(45)).astype(np.uint8)
+    path = Fits.from_data_header(pixels).save(tmp_path / "new" / "a", save_as=kind, limits=(0, 255))  # type: ignore
+    assert path == tmp_path / "new" / f"a{choices.FILE_KINDS[kind]}"  # type: ignore[index]
+    with Image.open(path) as picture:
+        assert picture.size == (45, 31) and picture.mode == "L"
+        shown = np.asarray(picture).astype(int)
+    back = Fits.from_image(path).data()
+    assert np.abs(shown[::-1] - pixels).max() <= (4 if kind == "jpg" else 0)
+    np.testing.assert_array_equal(back, shown[::-1])
+
+
+def test_each_picture_has_its_own_grey_levels(ramp: FitsArray, tmp_path: Path) -> None:
+    """As in ``show``, and unlike a video; ``limits`` make them alike."""
+    from myraflib._plotting import limits
+
+    files = ramp.save(tmp_path / "own", save_as="png")
+    assert files == [tmp_path / "own" / f"{image.label}.png" for image in ramp]
+    for image, file in zip(ramp, files, strict=True):
+        low, high = limits(image.data())
+        wanted = np.clip((image.data() - low) / (high - low) * 255, 0, 255)
+        np.testing.assert_allclose(Fits.from_image(file).data(), wanted, atol=0.501)
+    alike = [Fits.from_image(file).data() for file in ramp.save(tmp_path / "alike", save_as="png", limits=(0, 1000))]
+    np.testing.assert_array_equal(alike[3], np.round(ramp[3].data() * 255 / 1000))
+
+
+def test_pictures_of_nan_and_of_nothing_else(tmp_path: Path) -> None:
+    pixels = np.full(SIZE, 5.0)
+    pixels[3, 4], pixels[5, 6] = np.nan, np.inf
+    got = Fits.from_image(Fits.from_data_header(pixels).save(tmp_path / "a", save_as="png", limits=(0, 10))).data()
+    assert (got[3, 4], got[5, 6], got[0, 0]) == (0, 255, 128)
+    empty = Fits.from_data_header(np.full(SIZE, np.nan)).save(tmp_path / "b", save_as="png")
+    assert not Fits.from_image(empty).data().any()
+
+
+def test_names_of_pictures(images: FitsArray, tmp_path: Path) -> None:
+    mosaic = images.save(tmp_path / "mosaic.fits.gz", save_as="multi")
+    files = mosaic.save(tmp_path / "pictures", save_as="jpg")
+    assert [file.name for file in files] == [f"mosaic_{number}.jpg" for number in (1, 2, 3)]
+    assert not any(image._is_loaded() for image in mosaic)
+    fits.PrimaryHDU(np.zeros(SIZE)).writeto(tmp_path / "x.fits")
+    fits.PrimaryHDU(np.zeros(SIZE)).writeto(tmp_path / "x.fits.gz")
+    with pytest.raises(ValueError, match="x.png"):
+        FitsArray.from_paths([tmp_path / "x.fits", tmp_path / "x.fits.gz"]).save(tmp_path / "twice", save_as="png")
+    assert not (tmp_path / "twice").exists()
+
+
+def test_the_name_of_one_picture(images: FitsArray, tmp_path: Path) -> None:
+    """One image may be given the name of its picture; for several it would be a strange folder."""
+    assert images[:1].save(tmp_path / "a.png", save_as="png") == [tmp_path / "a.png"]
+    assert images[0].save(tmp_path / "a.JPEG", save_as="jpg") == tmp_path / "a.JPEG"
+    assert images[:1].save(tmp_path / "a", save_as="tiff") == [tmp_path / "a" / "im0.tiff"]
+    before = sorted(tmp_path.iterdir())
+    with pytest.raises(ValueError, match="3 pictures need a folder"):
+        images.save(tmp_path / "all.png", save_as="png")
+    for wrong in ("b.jpg", "b.fits"):
+        with pytest.raises(ValueError, match="ends in .png"):
+            images[:1].save(tmp_path / wrong, save_as="png")
+        with pytest.raises(ValueError, match="ends in .png"):
+            images[0].save(tmp_path / wrong, save_as="png")
+    assert sorted(tmp_path.iterdir()) == before
+
+
+def test_pictures_that_are_there(images: FitsArray, tmp_path: Path) -> None:
+    """All names are looked at before the first picture is written."""
+    folder = tmp_path / "pictures"
+    folder.mkdir()
+    (folder / "im2.png").write_text("old")
+    with pytest.raises(FileExistsError):
+        images.save(folder, save_as="png")
+    with pytest.raises(FileExistsError):
+        images[2].save(folder / "im2.png", save_as="png")
+    assert [path.name for path in folder.iterdir()] == ["im2.png"] and (folder / "im2.png").read_text() == "old"
+    assert len(images.save(folder, save_as="png", overwrite=True)) == 3
+    assert Fits.from_image(folder / "im2.png").data().shape == images[2].data().shape
+    images.cancel = threading.Event()
+    images.cancel.set()
+    with pytest.raises(Cancelled):
+        images.save(tmp_path / "none", save_as="png")
+    assert not list((tmp_path / "none").iterdir())
+
+
+def test_a_picture_that_is_too_large(tmp_path: Path) -> None:
+    long = Fits.from_data_header(np.zeros((1, 65600), np.uint8))
+    with pytest.raises(ValueError, match="65600 × 1 pixels"):
+        long.save(tmp_path / "a", save_as="jpg")
+    assert not list(tmp_path.iterdir())
+    assert Fits.from_image(long.save(tmp_path / "a", save_as="png")).data().shape == (1, 65600)
+
+
+@pytest.mark.parametrize("options", [
+    {"save_as": "gif"}, {"save_as": "png", "dtype": "i2"}, {"save_as": "png", "limits": (5, 5)}, {"limits": (0, 1)}])
+def test_options_of_one_image_that_are_refused(tmp_path: Path, options: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        Fits.from_data_header(np.zeros(SIZE)).save(tmp_path / "a", **options)
+    assert not list(tmp_path.iterdir())
 
 
 # ----- what all kinds have in common ------------------------------------------------------------------------
@@ -452,13 +557,14 @@ def test_no_images(tmp_path: Path) -> None:
 
 
 def test_other_programs_read_the_mp4(ramp: FitsArray, tmp_path: Path) -> None:
-    """What MYRaf reads back is upside down, because a picture's top row becomes row 0."""
+    """They have row 0 at the bottom, and so has MYRaf when it reads the video again."""
     path = ramp.save(tmp_path / "ramp", save_as="mp4", limits=(0, 1000))
     capture = cv2.VideoCapture(str(path))
     found, frame = capture.read()
     capture.release()
-    assert found and frame.shape == (32, 46, 3) and frame[30].mean() < 5 < frame[0].mean()
-    assert FitsArray.from_video(path)[0].data()[30].mean() < 5
+    assert found and frame.shape == (32, 46, 3) and frame[31].mean() < 5 < frame[0].mean()
+    back = FitsArray.from_video(path)[0].data()
+    assert back[0].mean() < 5 < back[31].mean()
 
 
 def test_a_cube_is_still_no_image(images: FitsArray, tmp_path: Path) -> None:

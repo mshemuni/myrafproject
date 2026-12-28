@@ -50,7 +50,7 @@ Import pictures, video or cube
 :menuselection:`Tools --> Import pictures, video or cube` makes FITS files from something else. Choose in *From* what you
 have:
 
-- *pictures*, such as PNG, JPEG and TIFF: each makes one image, in grey. :guilabel:`Add…` chooses them.
+- *pictures*, such as PNG, JPEG and TIFF: each makes one image, in grey and the same way up. :guilabel:`Add…` chooses them.
 - *a video*: each frame makes one image, with its own time in the header. *Starts at* is the time of the first frame, in
   UTC. If it is empty, MYRaf takes the time it shows there in grey: the date in the video or, without one, when the file was
   last changed. An ADV file, as programs for occultations write it, has the time of every frame, so there is nothing to
@@ -78,8 +78,11 @@ Convert
   the values that are black and white in every image. If they are empty, they come from the first image, so you see what
   gets brighter or fainter.
 - *ADV (Astronomical Digital Video)* is for programs that work on occultations. It has the time of each image.
+- *PNG pictures, one for each image*, and the same as JPEG and TIFF, are for looking at, too. A picture has one pixel for
+  each pixel of the image. *Save to* is the folder for them. If *Black at* and *White at* are empty, each picture has its
+  own.
 
-For all but the first, *Save as* is the name of the file. A name alone puts it next to the images, and it gets the right
+For the others *Save as* is the name of the file. A name alone puts it next to the images, and it gets the right
 ending. New FITS images appear in the list as a new group.
 
 :ref:`other-kinds` has more about each kind. On the command line: :doc:`/cli/convert`.

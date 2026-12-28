@@ -154,14 +154,19 @@ FITS_ENDINGS = (".fits", ".fit", ".fts")
 #: The endings of packed files, after one of :data:`FITS_ENDINGS` or alone.
 PACKED_ENDINGS = (".gz", ".bz2", ".fz")
 #: One of :data:`FILE_KINDS`.
-FileKind = Literal["single", "multi", "cube", "mp4", "gif", "adv"]
+FileKind = Literal["single", "multi", "cube", "mp4", "gif", "adv", "png", "jpg", "tiff"]
 #: The kinds of files that ``save`` can write (``save_as``), with the usual ending of each.
 FILE_KINDS: dict[FileKind, str] = {
-    "single": ".fits", "multi": ".fits", "cube": ".fits", "mp4": ".mp4", "gif": ".gif", "adv": ".adv"}
+    "single": ".fits", "multi": ".fits", "cube": ".fits", "mp4": ".mp4", "gif": ".gif", "adv": ".adv",
+    "png": ".png", "jpg": ".jpg", "tiff": ".tiff"}
 #: Those of :data:`FILE_KINDS` that are FITS files.
 FITS_KINDS: tuple[FileKind, ...] = ("single", "multi", "cube")
 #: Those of :data:`FILE_KINDS` that are videos, with grey levels (``limits``) and a speed (``fps``).
 MOVIE_KINDS: tuple[FileKind, ...] = ("mp4", "gif")
+#: One of :data:`PICTURE_KINDS`.
+PictureKind = Literal["png", "jpg", "tiff"]
+#: Those of :data:`FILE_KINDS` that are pictures, one for each image, with grey levels (``limits``).
+PICTURE_KINDS: tuple[PictureKind, ...] = get_args(PictureKind)
 
 # ----- result tables ---------------------------------------------------------------
 

@@ -148,7 +148,7 @@ def video_info(path: Path) -> tuple[int, float | None, int, int]:
 
 
 def video_frames(path: Path) -> Iterator[npt.NDArray[Any]]:
-    """Yield the frames of a video, in order, as grey 2-D arrays."""
+    """Yield the frames of a video, in order, as grey 2-D arrays; the bottom row of a frame is row 0."""
     import cv2
 
     capture = _open_video(path)
@@ -160,7 +160,7 @@ def video_frames(path: Path) -> Iterator[npt.NDArray[Any]]:
             if frame.ndim == 3:
                 code = cv2.COLOR_BGRA2GRAY if frame.shape[2] == 4 else cv2.COLOR_BGR2GRAY
                 frame = cv2.cvtColor(frame, code)
-            yield frame
+            yield np.ascontiguousarray(frame[::-1])
     finally:
         capture.release()
 

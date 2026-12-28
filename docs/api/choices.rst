@@ -71,6 +71,8 @@ Files
 .. autodata:: FileKind
 .. autodata:: FITS_KINDS
 .. autodata:: MOVIE_KINDS
+.. autodata:: PICTURE_KINDS
+.. autodata:: PictureKind
 
 Result tables
 -------------

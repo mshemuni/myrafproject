@@ -31,6 +31,8 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
 - Images can be written as another kind of file, and `myraf convert` and the window's *Convert* do the same: one FITS file
   with all images, one for each, a FITS cube, an MP4 or GIF video, or ADV (Astronomical Digital Video). A cube and an ADV
   file keep the header of every image. ADV files, as SharpCap records them for occultations, can be read, too.
+- Images become pictures, too: `myraf convert image.fits --to png --output image.png`, or `jpg` and `tiff`, with one pixel
+  for each pixel. `save(..., save_as="png")` and the window's *Convert* do the same.
 - Shift, rotate and bin can give the same pixels as IRAF; they are compared with the output of IRAF 2.18.1.
 - One set of settings and observatories for the library, the command line and the window.
 - The window remembers the options of every tool. Align, Shift and Rotate share theirs, so *As IRAF* is ticked once for all
@@ -63,6 +65,8 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
 - Tables are astropy `QTable`s, not pandas `DataFrame`s, and `image` is a column, not the index.
 - The commands print tables; JSON needs `--format json`.
 - `rotate` takes degrees, not radians, and turns counter-clockwise with row 0 at the bottom.
+- Pictures and videos are read the way up they look, as in IRAF: the bottom row is row 0. It was the top row, so `y` counts
+  from the other side.
 - The defaults are IRAF's, or SExtractor's for `extract`. Master zeros, darks and flats are averages with rejection, not
   medians, and a dark is scaled to the exposure. Only flats differ from IRAF: they are scaled by their median, as IRAF's
   estimate of the mode can be several percent off where the corners are darker. `scale="mode"` gives IRAF's master flat.

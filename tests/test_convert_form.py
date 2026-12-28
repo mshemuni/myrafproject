@@ -105,6 +105,29 @@ def test_single_files(window: MainWindow, qtbot: Any, files: list[Path], monkeyp
     assert fits.getval(folder / "mosaic_2.fits", "OBJECT") == "old"
 
 
+@pytest.mark.parametrize("kind", choices.PICTURE_KINDS)
+def test_pictures(window: MainWindow, qtbot: Any, files: list[Path], monkeypatch: pytest.MonkeyPatch,
+                  kind: choices.PictureKind) -> None:
+    """They go to a folder. The tree cannot show them, and those that are there are replaced only after asking."""
+    folder, answers = files[0].parent.parent / "pictures", [False, True]
+    form = _form(window, qtbot, kind, str(folder))
+    assert form.ui.folderLabel.text() == "Save to" and form.form.low.isEnabled() and not form.form.fps.isEnabled()
+    form.form.low.setText("0")
+    form.form.high.setText("1500")
+    _run(form, qtbot)
+    names = [f"{stem}{choices.FILE_KINDS[kind]}" for stem in ("a", "mosaic_1", "mosaic_2")]
+    assert sorted(path.name for path in folder.iterdir()) == names and len(_names(window)) == 1
+    assert "Convert: wrote to pictures: 3 picture(s)" in _messages(window)
+    assert abs(int(Fits.from_image(folder / names[0]).data()[29, 39]) - round(1199 * 255 / 1500)) < 4
+    monkeypatch.setattr(form, "ask", lambda question: answers.pop(0))
+    (folder / names[1]).write_text("old")
+    _run(form, qtbot)
+    assert (folder / names[1]).read_text() == "old"
+    _run(form, qtbot)
+    assert Fits.from_image(folder / names[1]).data().shape == (30, 40) and not answers
+    assert sorted(path.name for path in folder.iterdir()) == names
+
+
 def test_another_kind_while_it_runs(window: MainWindow, qtbot: Any, files: list[Path]) -> None:
     form = _form(window, qtbot, "single", str(files[0].parent.parent / "singles"))
     form.ui.runButton.click()
@@ -194,11 +217,12 @@ def test_browse_offers_files_of_the_kind(window: MainWindow, qtbot: Any, monkeyp
         return "/night/all", ""
 
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", choose)
-    for kind in KINDS[1:]:
+    kinds = [kind for kind in KINDS if kind != "single" and kind not in choices.PICTURE_KINDS]
+    for kind in kinds:
         form = _form(window, qtbot, kind, "")
         form.ui.browseButton.click()
         assert Path(form.ui.folder.text()) == Path("/night/all")
-    assert dict(zip(KINDS[1:], offered, strict=True)) == {
+    assert dict(zip(kinds, offered, strict=True)) == {
         "multi": "FITS files", "cube": "FITS files", "mp4": "Videos", "gif": "GIF pictures", "adv": "ADV files"}
 
 
