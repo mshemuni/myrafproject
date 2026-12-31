@@ -22,5 +22,6 @@ much.
    $ myraf clean night1.fits --gain 1.6 --readnoise 5 --output-dir cleaned
    wrote 1 image(s) to cleaned
 
-The result is in electrons, unless you give ``--no-gain-apply``. If cosmic rays remain, lower ``--sigclip``. If the centres of
-stars are taken for cosmic rays, raise ``--objlim``. In the window: :menuselection:`Calibrate --> Cosmic clean`.
+The result is in electrons, unless you give ``--no-gain-apply``. Only the pixels that a cosmic ray has hit get new
+values. If cosmic rays remain, lower ``--sigclip``. If the centres of stars are taken for cosmic rays, raise ``--objlim``. In
+the window: :menuselection:`Calibrate --> Cosmic clean`.
