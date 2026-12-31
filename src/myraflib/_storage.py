@@ -71,8 +71,14 @@ _NOT_INHERITED = {*STORAGE_KEYWORDS, "", "COMMENT", "HISTORY", "DATE", "ORIGIN",
 WCS_KEYWORD = re.compile(
     r"^(WCSAXES|CTYPE\d+|CUNIT\d+|CRPIX\d+|CRVAL\d+|CDELT\d+|CROTA\d+|CD\d+_\d+|PC\d+_\d+|PV\d+_\d+|PS\d+_\d+"
     r"|CQDIS\d+|CQERR\d+|DQ\d+(\..+)?|LONPOLE|LATPOLE|RADESYS|EQUINOX|EPOCH|WCSNAME|CRDER\d+|CSYER\d+"
-    r"|A_ORDER|B_ORDER|AP_ORDER|BP_ORDER|A_DMAX|B_DMAX|A_\d+_\d+|B_\d+_\d+|AP_\d+_\d+|BP_\d+_\d+)[A-Z]?$"
+    r"|A_ORDER|B_ORDER|AP_ORDER|BP_ORDER|A_DMAX|B_DMAX|A_\d+_\d+|B_\d+_\d+|AP_\d+_\d+|BP_\d+_\d+|WAT[012]_\d+)[A-Z]?$"
 )
+
+# IRAF's attributes of a WCS (0) and of its first two axes; those of a third axis stay with that axis.
+# The polynomial of TNX and ZPX is in them, which astropy writes as DQi, with PVi_m for ZPX.
+_WAT_KEYWORD = re.compile(r"^WAT[012]_\d+$")
+_POLYNOMIAL_KEYWORD = re.compile(r"^(CQDIS|DQ)\d+(\..+)?$")
+_FROM_WAT = re.compile(r"^(CQDIS\d+|DQ\d+(\..+)?|PV\d+_\d+)$")
 
 # The keywords of the single axes, with their numbers.
 _AXIS_KEYWORD = re.compile(r"^(?:(?:CTYPE|CUNIT|CRPIX|CRVAL|CDELT|CROTA|CNAME|CRDER|CSYER)(\d+)|(?:PV|PS)(\d+)_\d+"
@@ -332,7 +338,7 @@ def update_header(path: Path, hdu: int | str | None, change: Callable[[fits.Head
         primary = hdul[0].header.copy() if item is not hdul[0] else None
     whole = header.copy()
     whole.extend(inherited(header, primary).cards)
-    edited, inherits = own_cards(change(whole), header, primary)
+    edited, inherits = own_cards(_with_one_polynomial(change(whole)), header, primary)
     inherit = {"INHERIT": False} if inherits is False else {}
     _take_cards(header, edited)
     header.update(inherit)
@@ -421,22 +427,41 @@ def stored_size(path: Path, hdu: int | str | None = None) -> tuple[int, int]:
     return math.prod(shape), size
 
 
-def _safe_wcs_header(header: fits.Header) -> fits.Header:
-    """Return ``header`` without DSS plate keywords unless the full set is there.
+def safe_wcs_header(header: fits.Header) -> fits.Header:
+    """Return ``header`` without the cards that make astropy's wcslib corrupt memory and crash the process.
 
-    An incomplete DSS plate solution (e.g. a lone ``AMDX1``) makes astropy's
-    wcslib corrupt memory and crash the process, so it is never passed on.
+    These are the keywords of an incomplete DSS plate solution (e.g. a lone ``AMDX1``), and ``WATi_nnn`` next to
+    ``DQi`` (see :func:`_wat_beside_polynomial`).
     """
-    if all(keyword in header for keyword in _DSS_REQUIRED):
+    left_out = _wat_beside_polynomial(header)
+    if not all(keyword in header for keyword in _DSS_REQUIRED):
+        if incomplete := [key for key in header if DSS_KEYWORD.match(key)]:
+            logger.warning("incomplete DSS plate solution in header; ignoring its keywords for the WCS")
+            left_out += incomplete
+    if not left_out:
         return header
-    present = [key for key in header if DSS_KEYWORD.match(key)]
-    if not present:
-        return header
-    logger.warning("incomplete DSS plate solution in header; ignoring its keywords for the WCS")
     safe = header.copy()
-    for keyword in present:
+    for keyword in left_out:
         safe.remove(keyword, ignore_missing=True, remove_all=True)
     return safe
+
+
+def _wat_beside_polynomial(header: fits.Header) -> list[str]:
+    """Return the ``WATi_nnn`` keywords of a header that has a polynomial in ``DQi``.
+
+    wcslib cannot read both. With ``wtype=tnx`` or ``zpx`` in ``WATi`` it crashes, with another one it forgets the
+    polynomial. ``DQi`` are right: astropy writes them, and up to 4.0.0.dev41 MYRaf left the old ``WATi`` there.
+    """
+    if not any(_POLYNOMIAL_KEYWORD.match(key) for key in header):
+        return []
+    return [key for key in header if _WAT_KEYWORD.match(key)]
+
+
+def _with_one_polynomial(header: fits.Header) -> fits.Header:
+    """Remove ``WATi_nnn`` next to ``DQi`` from ``header`` (changed in place), so that no such file is written."""
+    for keyword in _wat_beside_polynomial(header):
+        header.remove(keyword, ignore_missing=True, remove_all=True)
+    return header
 
 
 def last_axis(key: str) -> int:
@@ -534,7 +559,7 @@ def wcs_from_header(header: fits.Header, hdul: fits.HDUList | None = None, warn:
     """
     import warnings
 
-    safe = two_axes(_safe_wcs_header(header))
+    safe = two_axes(safe_wcs_header(header))
     if lookup_keywords(safe) and hdul is None:
         if warn:
             logger.warning("header names lookup-table distortions (CPDIS/D2IM) but not their tables; "
@@ -647,10 +672,13 @@ def _header_with(header: fits.Header, wcs: WCS | None, unit: u.UnitBase) -> fits
         # keywords next to new ones crashes astropy's wcslib on reading.
         cards = _wcs_cards(wcs)
         further = further_axes(header, "CDELT{0}" if "CDELT1" in cards else "CD{0}_{0}")
+        beside_wat = _cards_beside_wat(header, cards, wcs)
         for keyword in [key for key in header if WCS_KEYWORD.match(key) or DSS_KEYWORD.match(key)]:
-            header.remove(keyword, ignore_missing=True, remove_all=True)
-        header.update(cards)
+            if beside_wat is None or not _WAT_KEYWORD.match(keyword):
+                header.remove(keyword, ignore_missing=True, remove_all=True)
+        header.update(cards if beside_wat is None else beside_wat)
         header.update(further)
+    _with_one_polynomial(header)
     # Lookup-table keywords always follow the WCS object (to_header leaves them out).
     for keyword in lookup_keywords(header):
         header.remove(keyword, ignore_missing=True, remove_all=True)
@@ -682,6 +710,27 @@ def _wcs_cards(wcs: WCS) -> fits.Header:
         if value:
             written[f"CD{row + 1}_{column + 1}"] = (float(value), "Coordinate transformation matrix element")
     return written
+
+
+def _cards_beside_wat(header: fits.Header, cards: fits.Header, wcs: WCS) -> fits.Header | None:
+    """Return the new ``cards`` of ``wcs`` as they stand next to the ``WATi_nnn`` cards that ``header`` has.
+
+    ``None`` when there are none, or when they do not hold for the new WCS. IRAF leaves them as they are when pixels
+    are moved, also those of ``TNX`` and ``ZPX``: their polynomial works after the matrix. astropy writes it as
+    ``DQi`` with ``TAN`` and ``ZPN``, which IRAF would read without the polynomial.
+    """
+    if "CTYPE1" not in header or "CTYPE2" not in header or not any(_WAT_KEYWORD.match(key) for key in header):
+        return None
+    beside = cards.copy()  # not only a new list of the same cards, which would change with these
+    for key in [key for key in cards if _FROM_WAT.match(key) and key not in header]:
+        beside.remove(key, ignore_missing=True, remove_all=True)
+    for key in ("CTYPE1", "CTYPE2"):
+        beside[key] = (header[key], header.comments[key])
+    if any(_POLYNOMIAL_KEYWORD.match(key) for key in beside):
+        return None
+    whole = beside.copy()
+    whole.extend([card for card in header.cards if _WAT_KEYWORD.match(card.keyword)])
+    return beside if _same_wcs(wcs, wcs_from_header(whole, warn=False)) else None
 
 
 def _has_polynomial(cards: fits.Header) -> bool:
