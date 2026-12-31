@@ -904,7 +904,7 @@ def _same_wcs(new: WCS, old: WCS | None) -> bool:
     return True
 
 
-def smallest_dtype(data: npt.NDArray[np.generic]) -> np.dtype[np.generic]:
+def smallest_dtype(data: npt.NDArray[Any]) -> np.dtype[Any]:
     """Return the smallest type that stores ``data`` without loss.
 
     Whole numbers get the smallest FITS integer type that fits; anything with
