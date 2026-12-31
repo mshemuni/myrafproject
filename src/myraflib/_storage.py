@@ -84,6 +84,7 @@ _CORRECTION = re.compile(r'((?:lngcor|latcor)\s*=\s*")([^"]*)')  # the polynomia
 _BEFORE_COEFFICIENTS = 8  # numbers of a polynomial: its kind, two orders and cross terms, and four limits
 _ZERO = re.compile(r"[+-]?(0+\.?0*|\.0+)([DE][+-]?\d+)?", re.IGNORECASE)
 _NOT_QUITE_ZERO = "1e-99"
+_HALF_CROSS_TERMS = 2  # the kinds of cross terms: 0 for none, 1 for all, 2 for x^i y^j with i + j < the higher order
 _POLYNOMIAL_KEYWORD = re.compile(r"^(CQDIS|DQ)\d+(\..+)?$")
 _FROM_WAT = re.compile(r"^(CQDIS\d+|DQ\d+(\..+)?|PV\d+_\d+)$")
 
@@ -462,22 +463,67 @@ def _wat_for_wcslib(header: fits.Header) -> dict[str, str]:
 
     wcslib drops the blanks at the end of a piece, but expects 68 characters in each one before the last: its text
     ends at a piece that ended with a blank. IRAF puts a blank after a piece that is too short (``iw_gbigfits``).
-    So the text is cut at other places then, and also when a coefficient is 0 (see :func:`_without_zeros`).
+    So the text is cut at other places then, and also when the polynomials are written in another way (see
+    :func:`_with_equal_orders` and :func:`_without_zeros`).
     """
     try:
         values = {key: str(header[key]).rstrip() for key in sorted(set(header)) if _WAT_OF_AXIS.match(key)}
     except VerifyError:  # a damaged card costs the WCS, not the image
         return {}
-    texts, wrong = {}, False
+    texts, short = {}, False
     for axis in "12":
         pieces = [value for key, value in values.items() if key[3] == axis]
-        text = "".join(piece if len(piece) >= _WAT_PIECE else f"{piece} " for piece in pieces)
-        texts[axis] = _without_zeros(text)
-        wrong = wrong or texts[axis] != text or any(len(piece) < _WAT_PIECE for piece in pieces[:-1])
-    if not wrong:
+        texts[axis] = "".join(piece if len(piece) >= _WAT_PIECE else f"{piece} " for piece in pieces)
+        short = short or any(len(piece) < _WAT_PIECE for piece in pieces[:-1])
+    written = {axis: _without_zeros(text) for axis, text in _with_equal_orders(texts).items()}
+    if not short and written == texts:
         return {}
-    return {f"WAT{axis}_{number:03d}": piece for axis, text in texts.items()
+    return {f"WAT{axis}_{number:03d}": piece for axis, text in written.items()
             for number, piece in enumerate(_pieces(text), start=1)}
+
+
+def _with_equal_orders(texts: dict[str, str]) -> dict[str, str]:
+    """Give the polynomials of both axes the same higher order, if that of the first one has half cross terms.
+
+    wcslib finds the terms of the first axis with the higher order of the second one: the positions are wrong, or it
+    reads on after the last term, fails and may corrupt the memory. IRAF uses the orders of each axis
+    (``wf_gseval``). The order in y is raised, with 0 for the new terms: x runs first, so most of them come after
+    all others, where wcslib leaves them out. The functions of x and y are the same for each order.
+    """
+    found = {axis: match for axis, text in texts.items() if (match := _CORRECTION.search(text))}
+    numbers = {axis: match[2].split() for axis, match in found.items()}
+    shapes = {axis: shape for axis, words in numbers.items() if (shape := _shape(words))}
+    if len(shapes) < 2 or shapes["1"][2] != _HALF_CROSS_TERMS:
+        return texts
+    orders = {axis: max(columns, rows) for axis, (columns, rows, _) in shapes.items()}
+    if orders["1"] == orders["2"]:
+        return texts
+    axis = min(orders, key=lambda one: orders[one])
+    columns, rows, cross = shapes[axis]
+    head, coefficients = numbers[axis][:_BEFORE_COEFFICIENTS], numbers[axis][_BEFORE_COEFFICIENTS:]
+    known, higher = dict(zip(_terms(columns, rows, cross), coefficients)), max(orders.values())
+    head[2] = f"{higher}."
+    words = " ".join(head + [known.get(term, "0.") for term in _terms(columns, higher, cross)])
+    start, end = found[axis].span(2)
+    return texts | {axis: f"{texts[axis][:start]}{words} {texts[axis][end:]}"}
+
+
+def _shape(numbers: list[str]) -> tuple[int, int, int] | None:
+    """Return the orders in x and y and the kind of cross terms of a polynomial; None if it is not whole."""
+    try:
+        columns, rows, cross = (int(float(number)) for number in numbers[1:4])
+    except (ValueError, OverflowError):
+        return None
+    count = len(numbers) - _BEFORE_COEFFICIENTS
+    if min(columns, rows) < 1 or columns + rows - 1 > count or len(_terms(columns, rows, cross)) > count:
+        return None
+    return columns, rows, cross
+
+
+def _terms(columns: int, rows: int, cross: int) -> list[tuple[int, int]]:
+    """Return the powers of x and y for each coefficient of a polynomial, in the order of IRAF."""
+    return [(i, j) for j in range(rows) for i in range(columns) if not (cross == 0 and i and j)
+            and not (cross == _HALF_CROSS_TERMS and i + j >= max(columns, rows))]
 
 
 def _without_zeros(text: str) -> str:
