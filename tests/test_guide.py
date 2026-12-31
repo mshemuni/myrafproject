@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from astropy.table import QTable
+from astropy.time import Time
 from astropy.wcs import WCS
 
 import myraflib
@@ -130,6 +131,8 @@ def test_the_guide_from_top_to_bottom(night: Path, capsys: pytest.CaptureFixture
     assert abs(np.median(corrected[:20]) - np.median(corrected[65:85])) < 5  # as bright at the edge as in the middle
     assert np.array_equal(corrected, Fits.from_path("one/object-00.fits").data())  # the commands do what Python does
     assert fits.getheader("utc/object-00.fits")["SITE"] == "TUG"
+    local, utc = (Time(fits.getheader(f"{folder}/object-00.fits")["DATE-OBS"]) for folder in ("edited", "utc"))
+    assert (local - utc).to_value("h") == pytest.approx(3)
 
     assert [float(value) for value in said("daofind")[0][1:3]] == pytest.approx((80, 82), abs=0.1)
     assert [float(value) for value in said("phot sum.fits")[0][1:3]] == pytest.approx((80, 82), abs=0.1)
