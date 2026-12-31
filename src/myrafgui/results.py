@@ -191,8 +191,9 @@ class TableModel(QtCore.QAbstractTableModel):
             cells, wanted = self.numbers[column], float(value)  # a text is neither less, equal nor greater
         else:
             cells = np.char.lower(cells.astype(str))
-        compare = {"<": np.less, "<=": np.less_equal, ">": np.greater, ">=": np.greater_equal,
-                   "!=": np.not_equal}.get(operator, np.equal)
+        comparisons: dict[str, np.ufunc] = {"<": np.less, "<=": np.less_equal, ">": np.greater,
+                                            ">=": np.greater_equal, "!=": np.not_equal}
+        compare = comparisons.get(operator, np.equal)
         result: npt.NDArray[np.bool_] = compare(cells, wanted) & ~self.absent[column]
         return result
 
