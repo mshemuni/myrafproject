@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from PySide6 import QtCore
+from shiboken6 import Shiboken
 
 from myraflib.errors import Cancelled
 
@@ -64,6 +65,19 @@ def warnings_of_the_library() -> Iterator[list[str]]:
         library.removeHandler(listener)
 
 
+def _emit(source: QtCore.QObject, name: str, *values: object) -> None:
+    """Emit the signal ``name`` of ``source``, or do nothing when Qt has deleted it.
+
+    Closing the window waits only some seconds for a job. One that takes longer still runs while MYRaf ends, and by
+    then there is nobody to tell (issue #234).
+    """
+    try:
+        getattr(source, name).emit(*values)
+    except RuntimeError:
+        if Shiboken.isValid(source):
+            raise
+
+
 class Reporter(QtCore.QObject):
     """A ``Progress`` for ``FitsArray(progress=...)`` that emits Qt signals (safe from any thread)."""
 
@@ -72,21 +86,21 @@ class Reporter(QtCore.QObject):
     closed = QtCore.Signal()
 
     def start(self, desc: str, sizes: Sequence[int]) -> None:
-        self.started.emit(desc, list(sizes))
+        _emit(self, "started", desc, list(sizes))
 
     def advance(self, segment: int) -> None:
-        self.advanced.emit(segment)
+        _emit(self, "advanced", segment)
 
     def close(self) -> None:
-        self.closed.emit()
+        _emit(self, "closed")
 
 
 class _Signals(QtCore.QObject):
-    begun = QtCore.Signal()
+    begun = QtCore.Signal(object)  # the Job
     result = QtCore.Signal(object)
     error = QtCore.Signal(object)
     cancelled = QtCore.Signal()
-    finished = QtCore.Signal()
+    finished = QtCore.Signal(object)  # the Job
 
 
 class Job(QtCore.QRunnable):
@@ -103,23 +117,23 @@ class Job(QtCore.QRunnable):
 
     def run(self) -> None:
         assert self.fn is not None  # only a job that has ended, or was taken back, has none
-        self.signals.begun.emit()
+        _emit(self.signals, "begun", self)
         try:
             result = self.fn(self.reporter, self.cancel)
         except Cancelled:
             self.stopped()
         except Exception as exc:
             logger.exception("%s failed", self.desc)
-            self.signals.error.emit(exc)
+            _emit(self.signals, "error", exc)
         else:
-            self.signals.result.emit(result)
+            _emit(self.signals, "result", result)
         finally:
-            self.signals.finished.emit()
+            _emit(self.signals, "finished", self)
 
     def stopped(self) -> None:
         """Tell that it was cancelled."""
         logger.info("%s: cancelled", self.desc)
-        self.signals.cancelled.emit()
+        _emit(self.signals, "cancelled")
 
     def release(self) -> None:
         """Let go of all it was given, once it has ended or will never begin; on the main thread (see ``garbage``).
@@ -160,8 +174,8 @@ class Jobs(QtCore.QObject):
         job = Job(desc, fn)
         if prepare is not None:
             prepare(job)
-        job.signals.begun.connect(lambda: self._begun(job))
-        job.signals.finished.connect(lambda: self._finished(job))
+        job.signals.begun.connect(self._begun)  # methods of this object: Qt calls them only while it is there
+        job.signals.finished.connect(self._finished)
         if on_result is not None:
             job.signals.result.connect(on_result)
         if on_error is not None:
@@ -196,7 +210,7 @@ class Jobs(QtCore.QObject):
         job.cancel.set()
         if self.pool.tryTake(job):  # it had not begun
             job.stopped()
-            job.signals.finished.emit()
+            job.signals.finished.emit(job)
 
     def stop_all(self) -> None:
         """Drop the jobs that have not started and ask the running one to stop (when the window closes)."""

@@ -1,6 +1,7 @@
 """Shared fixtures."""
 
 import gc
+import socket
 import sys
 import tempfile
 import threading
@@ -14,7 +15,8 @@ import matplotlib
 import numpy as np
 import pytest
 from astropy import units as u
-from astropy.coordinates import SkyCoord
+from astropy.coordinates import EarthLocation, SkyCoord
+from astropy.coordinates.sites import SiteRegistry
 from astropy.io import fits
 from astropy.table import MaskedColumn, QTable
 from astropy.utils.masked import Masked
@@ -64,6 +66,35 @@ def system_temp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
         patch.setattr(temp, "_session", None)
         patch.setattr(temp, "_leftovers_checked", False)
         yield folder
+
+
+@pytest.fixture(autouse=True)
+def known_observatories() -> Iterator[None]:
+    """Give astropy a short list of observatories: it has none of its own and would download it (issue #234)."""
+    sites = SiteRegistry()
+    sites.add_site(["Roque de los Muchachos", "lapalma"],
+                   EarthLocation.from_geodetic(-17.8792 * u.deg, 28.7583 * u.deg, 2327 * u.m))
+    sites.add_site(["TUG"], EarthLocation.from_geodetic(30.335555 * u.deg, 36.824166 * u.deg, 2500 * u.m))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(EarthLocation, "_site_registry", sites)
+        yield
+
+
+@pytest.fixture(autouse=True)
+def no_network() -> Iterator[None]:
+    """Let no test reach another computer: it could fail when that one is slow. A test that looks for one fails."""
+    look_up, asked = socket.getaddrinfo, []
+
+    def getaddrinfo(host: Any, *args: Any, **options: Any) -> Any:
+        if host not in (None, "", "localhost", "127.0.0.1", "::1"):
+            asked.append(host)
+            raise socket.gaierror(f"tests use no network, and this one looks for {host}")
+        return look_up(host, *args, **options)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(socket, "getaddrinfo", getaddrinfo)
+        yield
+    assert not asked, f"tests use no network, and this one looked for {', '.join(map(str, asked))}"
 
 
 @pytest.fixture

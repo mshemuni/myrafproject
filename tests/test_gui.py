@@ -19,10 +19,11 @@ from astropy.io import fits
 
 pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
+from shiboken6 import Shiboken  # noqa: E402
 
 from myrafgui import app, filetree, groupby, importing, settings, style  # noqa: E402
 from myrafgui.filetree import STATS, Imported, format_value  # noqa: E402
-from myrafgui.jobs import Job, for_each  # noqa: E402
+from myrafgui.jobs import Job, Jobs, for_each  # noqa: E402
 from myrafgui.main_window import MainWindow, icon  # noqa: E402
 from myrafgui.widgets import FITS_FILES, Toaster  # noqa: E402
 from myraflib.config import config  # noqa: E402
@@ -789,6 +790,34 @@ def test_closing_stops_a_running_job(qtbot: Any, request: pytest.FixtureRequest,
         main.jobs.submit("wait", wait)
     assert main.close() and main.jobs.wait(0)
     assert bool(config.get("gui.geometry")) is stored and ("layout is not stored" in caplog.text) is not stored
+
+
+@pytest.mark.parametrize("ending", ["done", "failed", "cancelled"])
+def test_a_job_may_outlast_what_it_tells(ending: str, qapp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """MYRaf ends 10 seconds after its window is closed, and deletes the signals of a job that runs (issue #234)."""
+    monkeypatch.setattr(logging.getLogger("myrafgui.jobs"), "disabled", True)  # pytest keeps the errors in the log
+    done = []
+
+    def work(progress: Any, cancel: threading.Event) -> None:
+        for sender in (job.signals, job.reporter):
+            Shiboken.delete(sender)
+        assert not for_each("Working", [1, 2], done.append, progress, cancel)
+        if ending != "done":
+            raise Cancelled("stopped") if ending == "cancelled" else ValueError("bad value")
+
+    job = Job("work", work)
+    job.run()  # as its thread does
+    assert done == [1, 2]
+
+
+def test_a_job_that_ends_as_its_window_is_deleted(qapp: Any) -> None:
+    """What it has told waits for the main thread, which then has no window to tell (issue #234)."""
+    jobs, told = Jobs(), []
+    jobs.submit("work", lambda progress, cancel: "result", told.append)
+    assert jobs.wait(10000) and jobs.busy() and not told
+    Shiboken.delete(jobs)
+    qapp.processEvents()  # pytest-qt makes the test fail when something that is called here raises
+    assert told == ["result"]
 
 
 # ----- widgets, icon and generated modules --------------------------------------------
