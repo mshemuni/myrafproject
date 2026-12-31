@@ -1,4 +1,4 @@
-"""Images with a ``TNX`` or ``ZPX`` WCS, as KPNO and IRAF's ``mscred`` write them (issue #229).
+"""Images with a ``TNX`` or ``ZPX`` WCS, as KPNO and IRAF's ``mscred`` write them (issues #229 and #230).
 
 Their polynomial is in the ``WATi_nnn`` cards. astropy writes it as ``DQi``, and wcslib corrupts the memory when a
 header has both. So a file is first read in a process of its own: a crash there fails the test, and not all of them.
@@ -65,6 +65,15 @@ def iraf(kind: str, first: str = LNGCOR, second: str = LATCOR) -> dict[str, Any]
     return cards
 
 
+def blank(kind: str, *ends: int) -> dict[str, Any]:
+    """Return the WCS of ``iraf(kind)``, with zeros after a number that move the first cut of these axes to a blank."""
+    functions = {1: LNGCOR, 2: LATCOR}
+    for axis in ends:
+        longer = [functions[axis].replace('"3.', '"3.' + "0" * zeros, 1) for zeros in range(12)]
+        functions[axis] = next(text for text in longer if iraf(kind, text, text)[f"WAT{axis}_001"].endswith(" "))
+    return iraf(kind, functions[1], functions[2])
+
+
 def make(path: Path, *cards: dict[str, Any]) -> Fits:
     header = fits.Header()
     for some in cards:
@@ -84,6 +93,13 @@ def read(path: Path | None, places: npt.NDArray[np.float64] = PLACES) -> npt.NDA
 
 def wat(header: fits.Header) -> list[str]:
     return [card.image for card in header.cards if card.keyword.startswith("WAT")]
+
+
+def stored(path: Path | None) -> list[bytes]:
+    """Return the ``WATi_nnn`` cards as they are in a file: astropy leaves out the blanks at the end of a value."""
+    assert path is not None
+    content = path.read_bytes()
+    return [content[at:at + 80] for at in range(0, 2 * 2880, 80) if content[at:at + 3] == b"WAT"]
 
 
 def polynomial(header: fits.Header) -> bool:
@@ -258,3 +274,149 @@ def test_the_keywords_of_a_wcs() -> None:
     assert _storage.safe_wcs_header(header) is header
     assert all(_storage.is_wcs_keyword(key) for key in header)
     assert not _storage.is_wcs_keyword("WAT3_001") and not _storage.is_wcs_keyword("WATER")
+
+
+# ----- a blank at the end of a piece (issue #230): wcslib drops it, and the text ends there -----
+
+ENDS = [(1,), (2,), (1, 2)]
+
+
+def found(image: Fits) -> npt.NDArray[np.float64]:
+    """Return the positions that MYRaf finds: astropy alone cannot read these files."""
+    wcs = image.ccd().wcs
+    assert wcs is not None
+    places: npt.NDArray[np.float64] = wcs.all_pix2world(PLACES, 0)
+    return places
+
+
+@pytest.mark.parametrize("ends", ENDS)
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_a_blank_at_the_end_of_a_piece(tmp_path: Path, kind: str, ends: tuple[int, ...]) -> None:
+    image = make(tmp_path / "a.fits", blank(kind, *ends), MATRICES["skewed cd"])
+    assert [card[10:].startswith(b"'") and card[78:] == b" '" for card in stored(image.path) if b"_001" in card[:8]
+            ] == [False, 1 in ends, 2 in ends]
+    wanted = read(make(tmp_path / "other.fits", iraf(kind), MATRICES["skewed cd"]).path)
+    same(found(image), wanted)
+    # A program that writes the value again leaves out the blank. IRAF puts one after a piece that is too short.
+    again = make(tmp_path / "again.fits", dict(fits.getheader(image.path)))
+    assert stored(again.path) != stored(image.path)
+    for path in (image.path, again.path):
+        same(found(Fits.from_path(path)), wanted)
+        sky = celestial_wcs(fits.getheader(path))
+        assert sky is not None
+        same(sky.all_pix2world(PLACES, 0), wanted)
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("ends", ENDS)
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_a_blank_and_moved_pixels(tmp_path: Path, kind: str, ends: tuple[int, ...], change: str) -> None:
+    image = make(tmp_path / "a.fits", blank(kind, *ends), MATRICES["cd"])
+    other = make(tmp_path / "other.fits", iraf(kind), MATRICES["cd"])
+    result, wanted = (CHANGES[change](one, tmp_path / "out") for one in (image, other))
+    same(found(result), read(wanted.path))
+    assert stored(result.path) == stored(image.path)
+    old, new = fits.getheader(wanted.path), fits.getheader(result.path)
+    for key in ("CTYPE1", "CTYPE2", "CRPIX1", "CRPIX2", "CD1_1", "CD2_2"):
+        assert new[key] == (old[key] if isinstance(old[key], str) else pytest.approx(old[key], rel=1e-12))
+    assert not polynomial(new)
+
+
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_a_blank_and_align(tmp_path: Path, kind: str) -> None:
+    """The cards stay when the reference has the same polynomial, also when it is cut elsewhere."""
+    image = make(tmp_path / "a.fits", blank(kind, 1, 2), MATRICES["cd"])
+    for name, cards in {"alike": blank(kind, 1, 2), "elsewhere": iraf(kind), "plain": axes("TAN")}.items():
+        reference = make(tmp_path / name / "reference.fits", cards, MATRICES["cd"], {"CRPIX1": 62.0})
+        first, second = FitsArray([reference, image]).align(0, method="wcs", save_to=tmp_path / name / "out")
+        same(found(second), found(reference))
+        assert stored(first.path) == stored(reference.path)
+        assert stored(second.path) == ([] if name == "plain" else stored(image.path))
+
+
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_a_blank_and_headers_that_are_written_anew(tmp_path: Path, kind: str) -> None:
+    """In place, after ``hedit`` of the polynomial, in an extension, in a cube, and after plate solving."""
+    image = make(tmp_path / "a.fits", blank(kind, 1, 2), MATRICES["cd"])
+    wanted, cards = read(make(tmp_path / "other.fits", iraf(kind), MATRICES["cd"]).path), stored(image.path)
+    image.hedit("OBJECT", "M 44")
+    assert stored(image.path) == cards
+    same(found(image), wanted)
+
+    path = FitsArray([image, make(tmp_path / "b.fits", blank(kind, 1), MATRICES["cd"])]).save(
+        tmp_path / "cube.fits", save_as="cube")
+    for plane in FitsArray.from_cube(path):
+        plane.save(tmp_path / "plane.fits", overwrite=True)
+        same(found(Fits.from_path(tmp_path / "plane.fits")), wanted)
+
+    edited = make(tmp_path / "c.fits", iraf(kind, OTHER, OTHER), MATRICES["cd"])
+    new = {key: value for key, value in blank(kind, 1, 2).items() if key.startswith("WAT")}
+    edited.hedit(list(new), list(new.values()))
+    same(found(edited), wanted)
+
+    primary = fits.PrimaryHDU(header=fits.getheader(image.path))
+    fits.HDUList([primary, fits.ImageHDU(image.data(), fits.Header({"INHERIT": True}))]).writeto(tmp_path / "e.fits")
+    extension = Fits.from_path(tmp_path / "e.fits", hdu=1)
+    same(found(extension), wanted)
+    extension.hedit("OBJECT", delete=True)  # it takes over nothing any more, and has the cards itself
+    assert "WAT1_001" in fits.getheader(tmp_path / "e.fits", 1)
+    same(found(extension), wanted)
+
+    solution = fits.Header(axes("TAN") | MATRICES["skewed cd"])
+    Fits(ccd=_astrometry._with_wcs(image.ccd(), solution)).save(tmp_path / "solved.fits")
+    same(read(tmp_path / "solved.fits"), WCS(solution).all_pix2world(PLACES, 0))
+    assert not stored(tmp_path / "solved.fits")
+
+
+def test_pieces_for_wcslib() -> None:
+    """Each piece has 68 characters and does not end with a blank, and the numbers are the same."""
+    random = np.random.default_rng(230)
+    changed = 0
+    for _ in range(300):
+        kind = str(random.choice(["tnx", "zpx"]))
+        functions = ['"3. 4. 4. 2. {} "'.format(" ".join(f"{number:.{random.integers(2, 17)}g}" for number in
+                                                         [-0.3, 0.3, -0.2, 0.2, *random.normal(0, 1e-3, 10)]))
+                     for _ in range(2)]
+        header = fits.Header(iraf(kind, *functions) | MATRICES["cd"])
+        before = header.tostring()
+        safe = _storage.safe_wcs_header(header)
+        assert header.tostring() == before
+        for axis in "12":
+            old, new = ([one[key] for key in sorted(one) if key.startswith(f"WAT{axis}")] for one in (header, safe))
+            assert all(len(piece) == 68 and piece[-1] != " " for piece in new[:-1])
+            words, others = ("".join(piece.ljust(68) for piece in pieces).split() for pieces in (old, new))
+            assert len(words) == len(others)
+            assert all(one == two or float(one) == float(two) for one, two in zip(words, others, strict=True))
+        assert (safe is header) == all(len(str(header[f"WAT{axis}_{number:03d}"])) == 68 for axis in "12"
+                                       for number in range(1, 9) if f"WAT{axis}_{number + 1:03d}" in header)
+        changed += safe is not header
+        # The coefficients that wcslib finds are the ones of the text.
+        for axis, function in enumerate(functions, start=1):
+            wcs = _storage.wcs_from_header(header)
+            assert wcs is not None and f"DQ{axis}.TPD.FWD.0" in wcs.to_header(relax=True)
+    assert 50 < changed < 300
+
+
+def test_words_that_are_no_numbers_move_whole() -> None:
+    """A cut after ``lngcor`` or ``projp3=220.``: blanks between the attributes say nothing."""
+    good = _storage.wcs_from_header(fits.Header(iraf("zpx") | MATRICES["cd"]))
+    assert good is not None
+    for blanks in range(1, 60):
+        cards = axes("ZPX") | MATRICES["cd"]
+        for axis, (name, function) in enumerate((("ra", f"lngcor = {LNGCOR}"), ("dec", f"latcor = {LATCOR}")), start=1):
+            text = f"wtype=zpx{' ' * blanks}axtype={name} projp1=1. projp3=220. {function}"
+            cards |= {f"WAT{axis}_{n // 68 + 1:03d}": text[n:n + 68] for n in range(0, len(text), 68)}
+        wcs = _storage.wcs_from_header(fits.Header(cards))
+        assert wcs is not None
+        same(wcs.all_pix2world(PLACES, 0), good.all_pix2world(PLACES, 0))
+
+
+def test_a_damaged_card(tmp_path: Path) -> None:
+    """A card without the quote at its end costs the WCS, not the image."""
+    path = make(tmp_path / "a.fits", blank("tnx", 1), MATRICES["cd"]).path
+    assert path is not None
+    content = path.read_bytes()
+    at = content.index(b"WAT1_002")
+    path.write_bytes(content[:at] + b"WAT1_002= '1.0E-5 2.0E-3".ljust(80) + content[at + 80:])
+    image = Fits.from_path(path)
+    assert image.ccd().wcs is None and image.data().shape == (100, 120)

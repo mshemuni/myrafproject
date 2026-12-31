@@ -35,6 +35,7 @@ import numpy as np
 import numpy.typing as npt
 from astropy import units as u
 from astropy.io import fits
+from astropy.io.fits.verify import VerifyError
 from astropy.nddata import (
     CCDData,
     InverseVariance,
@@ -77,6 +78,8 @@ WCS_KEYWORD = re.compile(
 # IRAF's attributes of a WCS (0) and of its first two axes; those of a third axis stay with that axis.
 # The polynomial of TNX and ZPX is in them, which astropy writes as DQi, with PVi_m for ZPX.
 _WAT_KEYWORD = re.compile(r"^WAT[012]_\d+$")
+_WAT_OF_AXIS = re.compile(r"^WAT[12]_\d{3}$")
+_WAT_PIECE = 68  # characters in a card: IRAF cuts the text of an axis there, also after a blank
 _POLYNOMIAL_KEYWORD = re.compile(r"^(CQDIS|DQ)\d+(\..+)?$")
 _FROM_WAT = re.compile(r"^(CQDIS\d+|DQ\d+(\..+)?|PV\d+_\d+)$")
 
@@ -428,12 +431,15 @@ def stored_size(path: Path, hdu: int | str | None = None) -> tuple[int, int]:
 
 
 def safe_wcs_header(header: fits.Header) -> fits.Header:
-    """Return ``header`` without the cards that make astropy's wcslib corrupt memory and crash the process.
+    """Return ``header`` as astropy's wcslib can read it; ``header`` itself stays as it is.
 
-    These are the keywords of an incomplete DSS plate solution (e.g. a lone ``AMDX1``), and ``WATi_nnn`` next to
-    ``DQi`` (see :func:`_wat_beside_polynomial`).
+    Some cards make wcslib corrupt memory and crash the process, and are left out: the keywords of an incomplete
+    DSS plate solution (e.g. a lone ``AMDX1``), and ``WATi_nnn`` next to ``DQi`` (see :func:`_wat_beside_polynomial`).
+    ``WATi_nnn`` that it cannot join are cut at other places (see :func:`_wat_for_wcslib`).
     """
-    left_out = _wat_beside_polynomial(header)
+    left_out, pieces = _wat_beside_polynomial(header), {}
+    if not left_out and (pieces := _wat_for_wcslib(header)):
+        left_out = [key for key in header if _WAT_OF_AXIS.match(key)]
     if not all(keyword in header for keyword in _DSS_REQUIRED):
         if incomplete := [key for key in header if DSS_KEYWORD.match(key)]:
             logger.warning("incomplete DSS plate solution in header; ignoring its keywords for the WCS")
@@ -443,7 +449,46 @@ def safe_wcs_header(header: fits.Header) -> fits.Header:
     safe = header.copy()
     for keyword in left_out:
         safe.remove(keyword, ignore_missing=True, remove_all=True)
+    safe.update(pieces)
     return safe
+
+
+def _wat_for_wcslib(header: fits.Header) -> dict[str, str]:
+    """Return ``WAT1_nnn`` and ``WAT2_nnn`` cut at other places, if wcslib cannot join those of ``header``; else none.
+
+    wcslib drops the blanks at the end of a piece, but expects 68 characters in each one before the last: its text
+    ends at a piece that ended with a blank. IRAF puts a blank after a piece that is too short (``iw_gbigfits``).
+    """
+    try:
+        values = {key: str(header[key]).rstrip() for key in sorted(set(header)) if _WAT_OF_AXIS.match(key)}
+    except VerifyError:  # a damaged card costs the WCS, not the image
+        return {}
+    texts, short = {}, False
+    for axis in "12":
+        pieces = [value for key, value in values.items() if key[3] == axis]
+        texts[axis] = "".join(piece if len(piece) >= _WAT_PIECE else f"{piece} " for piece in pieces)
+        short = short or any(len(piece) < _WAT_PIECE for piece in pieces[:-1])
+    if not short:
+        return {}
+    return {f"WAT{axis}_{number:03d}": piece for axis, text in texts.items()
+            for number, piece in enumerate(_pieces(text), start=1)}
+
+
+def _pieces(text: str) -> list[str]:
+    """Cut the attributes of an axis into pieces of 68 characters, none of which ends with a blank.
+
+    A word that would end just before a cut gets one character more. In the quotes that is a zero before a number,
+    because wcslib counts each blank there as the end of a number; between the attributes it is a blank.
+    """
+    whole, quoted = "", False
+    for word in text.split():
+        if (len(whole) + len(word)) % _WAT_PIECE == _WAT_PIECE - 1:
+            number = re.fullmatch(r"([+-]?)([\d.].*)", word) if quoted else None
+            word = f"{number[1]}0{number[2]}" if number else f" {word}"
+        whole += f"{word} "
+        quoted ^= word.count('"') % 2 == 1
+    whole = whole.rstrip()
+    return [whole[at:at + _WAT_PIECE] for at in range(0, len(whole), _WAT_PIECE)]
 
 
 def _wat_beside_polynomial(header: fits.Header) -> list[str]:
