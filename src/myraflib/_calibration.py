@@ -36,6 +36,7 @@ logger = _log.logger(__name__)
 
 ZERO_KEY, DARK_KEY, FLAT_KEY = "ZEROCOR", "DARKCOR", "FLATCOR"
 EXPOSURE_KEYS = ("DARKTIME", "EXPTIME")
+MARGIN = 20  # pixels added on every side while cosmic rays are cleaned; more give the same result
 
 Outline = tuple[Mapping[str, Any], tuple[int, ...], u.UnitBase]  # an image's header, shape and unit
 
@@ -156,24 +157,34 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
     leave them out, and the stars that were hit would be too faint. A gain that
     is not above 0 and a PSF with an even side are refused: the pixels would be
     lost, or moved by half a pixel.
+    astroscrappy does not clean the outer 2 pixels, and takes sharp stars near
+    them for cosmic rays, as its medians end there. So the outer pixels are
+    repeated on every side first, as IRAF's filters do, and cut off afterwards.
+    Only the pixels that it found are changed.
     With ``gain_apply`` the pixels and the uncertainty are multiplied by the
     gain and are in electrons; without it both stay as they are.
     """
     if not params.get("gain", 1.0) > 0:
         raise ValueError(f"gain={params['gain']} must be above 0")
-    psfk = params.get("psfk")
+    psfk, margin = params.get("psfk"), MARGIN
     if params.get("fsmode") == "convolve":
         sides = (params.get("psfsize", 7),) if psfk is None else np.shape(psfk)
         if len(sides) != (1 if psfk is None else 2) or any(side % 2 == 0 for side in sides):
             raise ValueError(f"the PSF must be an image with odd sides, not {' x '.join(map(str, sides))}")
-    result = ccdproc.cosmicray_lacosmic(_as_float(ccd), **params)
+        margin += max(sides) // 2
+    data, mask = np.asarray(ccd.data, dtype=np.float64), None if ccd.mask is None else np.array(ccd.mask, dtype=bool)
+    larger = CCDData(np.pad(data, margin, mode="edge"), unit=ccd.unit,
+                     mask=None if mask is None else np.pad(mask, margin, mode="edge"))
+    result = ccdproc.cosmicray_lacosmic(larger, **params)
+    inside = (slice(margin, -margin),) * data.ndim
+    hit = result.mask[inside] if mask is None else result.mask[inside] & ~mask
     # The unit and the uncertainty are ours: ccdproc multiplies the unit by the gain's in every case, and
     # leaves the uncertainty as it was.
     applied = params.get("gain_apply", True)
     unit = ccd.unit * u.electron / u.adu if applied and not ccd.unit.is_equivalent(u.electron) else ccd.unit
-    return ccd_like(ccd, np.asarray(result.data, dtype=np.float32), unit=unit,
-                    mask=None if ccd.mask is None else np.array(ccd.mask, dtype=bool),
-                    uncertainty=_scaled(ccd.uncertainty, params.get("gain", 1.0) if applied else 1.0))
+    factor = params.get("gain", 1.0) if applied else 1.0
+    return ccd_like(ccd, np.where(hit, result.data[inside], data * factor).astype(np.float32), unit=unit, mask=mask,
+                    uncertainty=_scaled(ccd.uncertainty, factor))
 
 
 def _scaled(uncertainty: NDUncertainty | None, factor: float) -> NDUncertainty | None:

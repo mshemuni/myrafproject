@@ -214,9 +214,12 @@ def test_uncertainty_is_propagated_as_float32() -> None:
 
 
 def test_cosmic_clean_passes_every_parameter(science: Fits) -> None:
-    fake = CCDData(np.full((10, 10), 7.0), unit="adu", mask=np.eye(10, dtype=bool))
+    def fake(ccd: CCDData, **options: Any) -> CCDData:
+        assert ccd.shape == (50, 50) and np.all(ccd.data == 1000)  # 20 pixels more on every side
+        return CCDData(np.full(ccd.shape, 7.0), unit="adu", mask=np.eye(50, dtype=bool))
+
     kernel = np.ones((3, 3))
-    with mock.patch("ccdproc.cosmicray_lacosmic", return_value=fake) as call:
+    with mock.patch("ccdproc.cosmicray_lacosmic", side_effect=fake) as call:
         out = copy(science).cosmic_clean(sigclip=5.0, objlim=4.0, gain=2.0, readnoise=3.0, psfk=kernel,
                                          gain_apply=False)
     kwargs = call.call_args.kwargs
@@ -227,7 +230,8 @@ def test_cosmic_clean_passes_every_parameter(science: Fits) -> None:
         "sigclip", "sigfrac", "objlim", "gain", "readnoise", "satlevel", "niter", "sepmed",
         "cleantype", "fsmode", "psfmodel", "psffwhm", "psfsize", "psfk", "psfbeta", "gain_apply",
     }
-    assert out.data().dtype == np.float32 and np.all(out.data() == 7)
+    assert out.data().dtype == np.float32
+    assert np.array_equal(out.data(), np.where(np.eye(10), 7, 1000))  # only what was found changes
     assert out.ccd().mask is None  # not the one of ccdproc (issue #167)
     assert out.pure_header()["OBJECT"] == "test"
     assert WCS(out.pure_header()).wcs.crval.tolist() == [10.0, 20.0]
@@ -242,6 +246,49 @@ def test_cosmic_clean_really_runs() -> None:
     out = Fits.from_data_header(data).cosmic_clean(gain_apply=False)
     assert out.data()[20, 20] < 200
     assert out.ccd().mask is None
+
+
+def _sky(random: np.random.Generator, stars: list[tuple[float, float]], gain: float = 1.0) -> np.ndarray:
+    """Return 120 x 100 pixels with a sky of 200 ADU, stars with a FWHM of 3 pixels, and a read noise of 5 electrons."""
+    rows, columns = np.mgrid[:100, :120]
+    light = np.full((100, 120), 200.0)
+    for x, y in stars:
+        light += 40000 / (2 * np.pi * 1.3**2) * np.exp(-((columns - x) ** 2 + (rows - y) ** 2) / (2 * 1.3**2))
+    return ((random.poisson(light * gain) + random.normal(0, 5, light.shape)) / gain).astype(np.float32)
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"cleantype": "idw", "sepmed": False}, {"fsmode": "convolve", "psffwhm": 5.0, "psfsize": 11},
+])
+def test_cosmic_rays_at_the_border_are_cleaned(options: dict[str, Any]) -> None:
+    """astroscrappy alone leaves the outer 2 pixels as they are (issue #238)."""
+    sky = _sky(np.random.default_rng(11), [])
+    hit, rays = sky.copy(), np.zeros(sky.shape, bool)
+    for along in range(8, 95, 12):
+        rays[along, :2] = rays[along, -1] = rays[0, along] = rays[-3:, along] = True
+    hit[rays] += 3000
+    cleaned = Fits.from_data_header(hit).cosmic_clean(readnoise=5.0, **options).data()
+    assert np.all(np.abs(cleaned[rays] - 200) < 100)
+    assert np.count_nonzero((cleaned != hit) & ~rays) < 0.2 * rays.sum()  # next to nothing else
+
+
+def test_stars_near_the_border_are_not_cosmic_rays() -> None:
+    """The medians of astroscrappy end near the border, and 9 of 10 such stars lost light (issue #238)."""
+    sides = [(3.1, 15.2), (2.4, 40.3), (3.8, 65.1), (116.2, 20.4), (115.6, 45.2), (116.9, 70.3),
+             (20.3, 3.2), (45.1, 2.7), (70.4, 3.9), (30.2, 96.1), (55.3, 95.4), (80.2, 96.6)]
+    image = _sky(np.random.default_rng(12), sides)
+    assert np.array_equal(Fits.from_data_header(image).cosmic_clean(readnoise=5.0).data(), image)
+
+
+def test_cosmic_clean_changes_only_the_pixels_that_were_hit() -> None:
+    """The gain was multiplied and divided again, which changed a quarter of all pixels a little (issue #238)."""
+    image = _sky(np.random.default_rng(13), [(60, 50)], gain=1.7)
+    image[20, 30:33] += 4000
+    adu = Fits.from_data_header(image).cosmic_clean(gain=1.7, readnoise=5.0, gain_apply=False).data()
+    changed = np.argwhere(adu != image)
+    assert {(20, 30), (20, 31), (20, 32)} <= set(map(tuple, changed.tolist())) and len(changed) < 8
+    electrons = Fits.from_data_header(image).cosmic_clean(gain=1.7, readnoise=5.0).data()
+    np.testing.assert_allclose(electrons, adu * 1.7, rtol=1e-6)
 
 
 def test_cosmic_clean_keeps_the_mask_it_was_given() -> None:

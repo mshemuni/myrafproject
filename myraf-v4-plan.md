@@ -703,7 +703,7 @@ Decide these before writing code. Each one names the place in this plan it affec
 26. ~~**Parallel batches**~~ Decided in v0.0.39: a process pool, `workers` = half the CPUs by default (parameter, CLI, config, GUI), no shared memory, memory budget split across workers, JDM-style segmented progress bar.
 27. ~~**Photometry defaults**~~ Decided in v0.0.38: IRAF's own defaults (e.g. `calgorithm="none"`, `cbox=5`, `salgorithm="mode"`, `annulus=10`, `dannulus=10`, `apertures=3`, `zmag=25`), checked against IRAF's parameter files in phase 0.
 28. ~~**Interpolation and edges**~~ Decided in v0.0.37: IRAF's interpolants and boundary modes are implemented exactly in `_interp.py`, used with `match_iraf=True`; the default `match_iraf=False` uses scipy / scikit-image (fast).
-29. ~~**Cosmic-ray reference**~~ Decided in v0.0.36: no external reference; cleaning is trusted to astroscrappy via ccdproc. Tests mock the call and check only MYRaf's part: every parameter passed through (including `psfk`), a new `Fits` with header, WCS and `MYRaf:` history, and the original unchanged.
+29. ~~**Cosmic-ray reference**~~ Decided in v0.0.36: no external reference; cleaning is trusted to astroscrappy via ccdproc, except at the border (question 113). Tests mock the call and check only MYRaf's part: every parameter passed through (including `psfk`), a new `Fits` with header, WCS and `MYRaf:` history, and the original unchanged.
 30. ~~**Built-in API key exposure**~~ Decided in v0.0.35: no built-in key; the user's key is required (argument or settings). Solving uploads a source list (compressed image as fallback) and downloads only the WCS.
 31. ~~**`datetime` column**~~ Decided in v0.0.34: `astropy.time.Time` at mid-exposure (`DATE-AVG`, else `DATE-OBS` + exposure/2; `TIME-OBS`/`UT` for date-only headers; scale from `TIMESYS`, else UTC).
 32. ~~**`flag` meaning**~~ Decided in v0.0.33: as IRAF does: `cier`, `sier`, `pier` columns with IRAF's error codes; `flag` keeps only MYRaf's tracking states.
@@ -876,12 +876,18 @@ Decide these before writing code. Each one names the place in this plan it affec
     - **The limit** is 4300 characters, not 3500 (question 98). The issue suggested 5000, but the guide counts in the comparison with astropy, which may be 65% at most (question 102): with the scripts as they are, 5000 would make it 68%, and 4300 stays below. That limit does not change.
     - **The names of files** in the guide are not those of the tasks in `tests/tokens`, or the test would measure how well the guide knows the test.
     - Whether it saves what is estimated, 15 to 25%, shows only when the agent with MYRaf does the tasks again.
+113. ~~**Cosmic rays at the border of an image**~~ Decided in v0.0.177 ([#238](https://github.com/mshemuni/myrafproject/issues/238)): `cosmic_clean` continues the image by 20 pixels on every side before L.A.Cosmic sees it, and cuts them off again. With `fsmode="convolve"` half the side of the PSF comes on top.
+    - **Why:** astroscrappy leaves out the outer 2 pixels, and its median filters keep the original values in the outer 2 or 3. So rays at the border stayed, and sharp stars near it were taken for rays: of those with a FWHM of 3 pixels and their centre 2 to 4 pixels from the border, 9 of 10 lost light or gained some without being hit.
+    - **How it is continued:** the outer pixels are repeated, as by IRAF's `median` and `convolve` (`boundary = nearest`), with which the first L.A.Cosmic was written. A mirrored border finds all rays there instead of 96%, but damages half of the sharp stars 2 pixels from the border, against 2 to 5%.
+    - **What stays difficult:** sharp stars with their centre 1 pixel from the border, pixels beside an empty strip with the value 0, and rays at the border with `fsmode="convolve"` and a PSF of 3 pixels or less, which finds only half of the rays in the middle, too.
+    - **Only the pixels that were found change.** All others stay exactly as they are, or are multiplied by the gain with `gain_apply`. They were multiplied and divided again, which changed a quarter of them by up to 0.0005.
 
 ## Version
-The document is at **v0.0.176**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.177**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.177 | 2027-01-01 | `cosmic_clean` finds cosmic rays at the border, too, and hardly ever takes stars near it for one: the image is continued by its outer pixels while it is cleaned, as by IRAF's filters. Pixels without a ray do not change at all (question 113, issue #238). |
 | v0.0.176 | 2026-12-31 | A `TNX` or `ZPX` WCS with half cross terms is read right when the orders of its two axes differ, as in IRAF (question 89, issue #232). |
 | v0.0.175 | 2026-12-31 | A coefficient of 0 in a `TNX` or `ZPX` WCS does not lose the coefficients after it any more, as in IRAF (question 89, issue #231). |
 | v0.0.174 | 2026-12-31 | A `TNX` or `ZPX` WCS is read, too, when one of its `WATi_nnn` cards ends with a blank, as in IRAF (question 89, issue #230). |
