@@ -702,6 +702,7 @@ class Fits(StoredImage, Operators):
         - ``gain`` (electrons per ADU) and ``readnoise`` (electrons): the camera's, for the noise.
         - ``satlevel``: from this level (electrons) a pixel counts as saturated.
         - ``niter``: how many times to search.
+        - ``cleantype``: how pixels that were hit are filled; ``"median"`` does the same as ``"medmask"``.
 
         The result is in electrons: ``gain_apply=False`` keeps ADU.
 

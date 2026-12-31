@@ -881,12 +881,16 @@ Decide these before writing code. Each one names the place in this plan it affec
     - **How it is continued:** the outer pixels are repeated, as by IRAF's `median` and `convolve` (`boundary = nearest`), with which the first L.A.Cosmic was written. A mirrored border finds all rays there instead of 96%, but damages half of the sharp stars 2 pixels from the border, against 2 to 5%.
     - **What stays difficult:** sharp stars with their centre 1 pixel from the border, pixels beside an empty strip with the value 0, and rays at the border with `fsmode="convolve"` and a PSF of 3 pixels or less, which finds only half of the rays in the middle, too.
     - **Only the pixels that were found change.** All others stay exactly as they are, or are multiplied by the gain with `gain_apply`. They were multiplied and divided again, which changed a quarter of them by up to 0.0005.
+114. ~~**What `cleantype="median"` does**~~ Decided in v0.0.178 ([#239](https://github.com/mshemuni/myrafproject/issues/239)): the same as `medmask`, the median of the 5 x 5 pixels around without those that were hit. astroscrappy 1.3.0 has a typing mistake in its `median`, still there in its source on 2027-01-01, and sets the pixels to about 0.
+    - **Why not an own median:** its values are no closer to those of a corrected astroscrappy. Those of `medmask` differ from them by 1.6 ADU where the noise is at least 12, and are equally close to the truth.
+    - **The choice stays**, as in astroscrappy and ccdproc, and the history of the image names what was asked for. The help and the docstring say what it does.
 
 ## Version
-The document is at **v0.0.177**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.178**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.178 | 2027-01-01 | `cosmic_clean(cleantype="median")` does the same as `medmask`: astroscrappy's own `median` sets the pixels that were hit to about 0 (question 114, issue #239). |
 | v0.0.177 | 2027-01-01 | `cosmic_clean` finds cosmic rays at the border, too, and hardly ever takes stars near it for one: the image is continued by its outer pixels while it is cleaned, as by IRAF's filters. Pixels without a ray do not change at all (question 113, issue #238). |
 | v0.0.176 | 2026-12-31 | A `TNX` or `ZPX` WCS with half cross terms is read right when the orders of its two axes differ, as in IRAF (question 89, issue #232). |
 | v0.0.175 | 2026-12-31 | A coefficient of 0 in a `TNX` or `ZPX` WCS does not lose the coefficients after it any more, as in IRAF (question 89, issue #231). |

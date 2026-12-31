@@ -291,6 +291,20 @@ def test_cosmic_clean_changes_only_the_pixels_that_were_hit() -> None:
     np.testing.assert_allclose(electrons, adu * 1.7, rtol=1e-6)
 
 
+@pytest.mark.parametrize("cleantype", choices.CLEAN_TYPES)
+def test_every_cleantype_fills_with_the_sky(cleantype: choices.CleanType) -> None:
+    """The median of astroscrappy 1.3.0 writes 0, and then changes the pixels around, too (issue #239)."""
+    sky = _sky(np.random.default_rng(14), [])
+    hit, rays = sky.copy(), np.zeros(sky.shape, bool)
+    for along in range(20, 80, 12):
+        rays[along, 30:33] = rays[along, 60] = rays[40:42, along + 10] = True
+    hit[rays] += 3000
+    out = Fits.from_data_header(hit).cosmic_clean(readnoise=5.0, cleantype=cleantype)
+    assert np.all(np.abs(out.data()[rays] - 200) < 30)
+    assert np.count_nonzero((out.data() != hit) & ~rays) < 0.2 * rays.sum()
+    assert f"cleantype={cleantype!r}" in out.history()[-1]  # what was asked for
+
+
 def test_cosmic_clean_keeps_the_mask_it_was_given() -> None:
     data, mask = np.random.default_rng(3).normal(100, 5, (40, 40)), np.zeros((40, 40), bool)
     data[20, 20] = data[10, 10] = 5000.0

@@ -30,7 +30,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--sepmed", action=argparse.BooleanOptionalAction, default=True,
                         help="use the separable median filter (faster; default: yes)")
     parser.add_argument("--cleantype", choices=CLEAN_TYPES, default="meanmask",
-                        help="how cleaned pixels are filled (default: meanmask)")
+                        help="how cleaned pixels are filled; median is the same as medmask (default: meanmask)")
     parser.add_argument("--fsmode", choices=FS_MODES, default="median",
                         help="how the fine structure image is made (default: median)")
     parser.add_argument("--psfmodel", choices=PSF_MODELS, default="gauss",
