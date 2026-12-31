@@ -1,4 +1,4 @@
-"""Images with a ``TNX`` or ``ZPX`` WCS, as KPNO and IRAF's ``mscred`` write them (issues #229 and #230).
+"""Images with a ``TNX`` or ``ZPX`` WCS, as KPNO and IRAF's ``mscred`` write them (issues #229, #230 and #231).
 
 Their polynomial is in the ``WATi_nnn`` cards. astropy writes it as ``DQi``, and wcslib corrupts the memory when a
 header has both. So a file is first read in a process of its own: a crash there fails the test, and not all of them.
@@ -420,3 +420,155 @@ def test_a_damaged_card(tmp_path: Path) -> None:
     path.write_bytes(content[:at] + b"WAT1_002= '1.0E-5 2.0E-3".ljust(80) + content[at + 80:])
     image = Fits.from_path(path)
     assert image.ccd().wcs is None and image.data().shape == (100, 120)
+
+
+# ----- a coefficient of 0 (issue #231): wcslib reads it again for each term after it -----
+
+COEFFICIENTS = ["1.0E-5", "2.0E-3", "1.0E-4", "3.0E-3", "2.0E-5", "1.0E-4"]
+ZEROS = {"first": (0,), "middle": (2,), "several": (0, 2, 3), "all but the last": (0, 1, 2, 3, 4)}
+KEEP = {"last": (5,), "the last three": (3, 4, 5), "all": (0, 1, 2, 3, 4, 5)}  # wcslib reads these right
+
+
+def with_zeros(places: tuple[int, ...]) -> str:
+    """Return a polynomial with a coefficient of 0 at each of ``places``, written in different ways."""
+    zeros = ["0.", "0", "-0.", "0.0E0", ".0", "0.000E+00"]
+    numbers = [zeros[n] if n in places else number for n, number in enumerate(COEFFICIENTS)]
+    return f'"3. 3. 3. 2. -0.01 0.01 -0.01 0.01 {" ".join(numbers)} "'
+
+
+def terms(columns: int, rows: int, cross: int) -> list[tuple[int, int]]:
+    """Return the powers of x and y in the order of IRAF, without cross terms (0), with all (1) or half of them (2)."""
+    return [(i, j) for j in range(rows) for i in range(columns)
+            if cross == 1 or cross == 0 and not i * j or cross == 2 and i + j < max(columns, rows)]
+
+
+def surface(text: str, x: npt.NDArray[np.float64], y: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Evaluate ``lngcor`` or ``latcor`` as IRAF does (``wf_gseval``), without wcslib."""
+    numbers = [float(word) for word in text.strip('" ').split()]
+    kind, columns, rows, cross = (int(number) for number in numbers[:4])
+
+    def powers(values: npt.NDArray[np.float64], low: float, high: float, order: int) -> list[Any]:
+        if kind == 3:
+            return [values ** n for n in range(order)]
+        evaluate = {1: np.polynomial.chebyshev.chebval, 2: np.polynomial.legendre.legval}[kind]
+        return [evaluate((2 * values - high - low) / (high - low), [0] * n + [1]) for n in range(order)]
+
+    in_x, in_y = powers(x, *numbers[4:6], columns), powers(y, *numbers[6:8], rows)
+    places = terms(columns, rows, cross)
+    result: npt.NDArray[np.float64] = sum((number * in_x[i] * in_y[j] for number, (i, j)
+                                           in zip(numbers[8:], places, strict=True)), np.zeros_like(x))
+    return result
+
+
+def evaluated(kind: str, first: str, second: str, places: npt.NDArray[np.float64] = PLACES) -> npt.NDArray[np.float64]:
+    """Return the positions as IRAF finds them (``wf_tnx_fwd``): the polynomial comes after the matrix."""
+    x, y = (places[:, axis] + 1 - PLACE[f"CRPIX{axis + 1}"] for axis in (0, 1))
+    x, y = x * MATRICES["cd"]["CD1_1"], y * MATRICES["cd"]["CD2_2"]
+    x, y = x + surface(first, x, y), y + surface(second, x, y)
+    terms_of_zpn = {"PV2_1": 1.0, "PV2_3": 220.0} if kind == "zpx" else {}
+    sky = WCS(fits.Header(axes("ZPN" if kind == "zpx" else "TAN") | {"CRPIX1": 0.0, "CRPIX2": 0.0} | terms_of_zpn))
+    positions: npt.NDArray[np.float64] = sky.wcs_pix2world(np.column_stack([x, y]), 1)
+    return positions
+
+
+@pytest.mark.parametrize("ends", ENDS)
+@pytest.mark.parametrize("zeros", ZEROS | KEEP)
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_a_coefficient_of_zero(tmp_path: Path, kind: str, zeros: str, ends: tuple[int, ...]) -> None:
+    functions = [with_zeros((ZEROS | KEEP)[zeros]) if axis in ends else other
+                 for axis, other in ((1, LNGCOR), (2, LATCOR))]
+    image = make(tmp_path / "a.fits", iraf(kind, *functions), MATRICES["cd"])
+    cards = stored(image.path)
+    wanted = evaluated(kind, *functions)
+    without = evaluated(kind, *(function if axis not in ends else with_zeros(KEEP["all"])
+                                for axis, function in enumerate(functions, start=1)))
+    assert zeros == "all" or np.abs(wanted - without).max() > 1e-9  # degrees: the coefficients after it are seen
+    same(found(image), wanted)
+    sky = celestial_wcs(fits.getheader(image.path))
+    assert sky is not None
+    same(sky.all_pix2world(PLACES, 0), wanted)
+
+    cropped = image.crop(5, 3, 100, 90, save_to=tmp_path / "out")
+    same(found(cropped), evaluated(kind, *functions, PLACES + [5, 3]))
+    image.hedit("OBJECT", "M 44")
+    same(found(image), wanted)
+    assert stored(image.path) == stored(cropped.path) == cards
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_a_coefficient_of_zero_and_moved_pixels(tmp_path: Path, kind: str, change: str) -> None:
+    functions = with_zeros(ZEROS["first"]), with_zeros(ZEROS["several"])
+    image = make(tmp_path / "a.fits", iraf(kind, *functions), MATRICES["cd"])
+    plain = make(tmp_path / "plain.fits", axes("TAN"), MATRICES["cd"])
+    before = moved(plain, CHANGES[change](plain, tmp_path / "out"))
+    result = CHANGES[change](image, tmp_path / "out")
+    same(found(result), evaluated(kind, *functions, before))
+    assert stored(result.path) == stored(image.path) and not polynomial(fits.getheader(result.path))
+
+
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_a_coefficient_of_zero_and_align(tmp_path: Path, kind: str) -> None:
+    """The result has the whole polynomial of the reference: in the cards of IRAF, or as astropy writes it."""
+    functions = with_zeros(ZEROS["first"]), with_zeros(ZEROS["several"])
+    image = make(tmp_path / "a.fits", iraf(kind, *functions), MATRICES["cd"])
+    other = make(tmp_path / "b.fits", iraf(kind), MATRICES["cd"])
+    reference = make(tmp_path / "reference.fits", iraf(kind, *functions), MATRICES["cd"], {"CRPIX1": 62.0})
+    aligned = FitsArray([reference, image, other]).align(0, method="wcs", save_to=tmp_path / "out")
+    for result in aligned:
+        same(found(result), evaluated(kind, *functions, PLACES - [2, 0]))
+    assert stored(aligned[1].path) == stored(image.path)
+    assert not stored(aligned[2].path) and polynomial(fits.getheader(aligned[2].path))
+
+
+@pytest.mark.parametrize("orders", [(3, 3), (2, 4), (4, 2)])
+@pytest.mark.parametrize("cross", [0, 1, 2])
+@pytest.mark.parametrize("function", [1, 2, 3])
+def test_a_zero_at_each_place(function: int, cross: int, orders: tuple[int, int]) -> None:
+    """For the polynomials of IRAF (Chebyshev, Legendre, powers), with each kind of cross terms.
+
+    Both axes have the same orders: wcslib takes the higher one of the second axis for the first one, too.
+    """
+    count = len(terms(*orders, cross))
+
+    def with_zero_at(place: int | None) -> str:
+        numbers = [f"{(-1) ** n * (n + 2)}.5E-4" if n != place else "0." for n in range(count)]
+        return f'"{function}. {orders[0]}. {orders[1]}. {cross}. 0. 0.01 -0.01 0. {" ".join(numbers)} "'
+
+    for place in range(count):
+        zero, whole = with_zero_at(place), with_zero_at(None)
+        for functions in ((zero, whole), (whole, zero), (zero, zero)):
+            header = fits.Header(iraf("tnx", *functions) | MATRICES["cd"])
+            before = header.tostring()
+            wcs = _storage.wcs_from_header(header)
+            assert wcs is not None and header.tostring() == before
+            same(wcs.all_pix2world(PLACES, 0), evaluated("tnx", *functions))
+
+
+def test_only_coefficients_of_zero_change() -> None:
+    """The control numbers and the limits stay, also when they are 0, and so do zeros at the end."""
+    def words(header: fits.Header, axis: int) -> list[str]:
+        return "".join(str(header[key]).ljust(68) for key in sorted(header) if key.startswith(f"WAT{axis}")).split()
+
+    text = '"3. 3. 3. 0. 0. 0.01 -0.01 0. 0. 0.50 -0.0E+00 0.00 0. "'
+    header = fits.Header(iraf("zpx", text, LATCOR) | MATRICES["cd"])
+    old, new = (words(one, 1) for one in (header, _storage.safe_wcs_header(header)))
+    changed = {n - old.index('"3.'): number for n, number in enumerate(new) if float_or(number) != float_or(old[n])}
+    assert changed == {8: "1e-99"} and len(old) == len(new)
+    assert words(header, 2) == words(_storage.safe_wcs_header(header), 2)
+
+
+def float_or(word: str) -> float | str:
+    try:
+        return float(word)
+    except ValueError:
+        return word
+
+
+def test_zeros_at_the_end_are_no_terms() -> None:
+    """wcslib takes terms up to degree 9: a last coefficient of 0, of degree 10, must not cost the WCS."""
+    numbers = ["0.", *(f"{n}.5E-5" for n in range(1, 35)), "0."]
+    text = f'"3. 6. 6. 1. -0.01 0.01 -0.01 0.01 {" ".join(numbers)} "'
+    wcs = _storage.wcs_from_header(fits.Header(iraf("tnx", text, text) | MATRICES["cd"]))
+    assert wcs is not None
+    same(wcs.all_pix2world(PLACES, 0), evaluated("tnx", text, text))
