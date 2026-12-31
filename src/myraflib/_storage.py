@@ -80,6 +80,10 @@ WCS_KEYWORD = re.compile(
 _WAT_KEYWORD = re.compile(r"^WAT[012]_\d+$")
 _WAT_OF_AXIS = re.compile(r"^WAT[12]_\d{3}$")
 _WAT_PIECE = 68  # characters in a card: IRAF cuts the text of an axis there, also after a blank
+_CORRECTION = re.compile(r'((?:lngcor|latcor)\s*=\s*")([^"]*)')  # the polynomial of TNX and ZPX
+_BEFORE_COEFFICIENTS = 8  # numbers of a polynomial: its kind, two orders and cross terms, and four limits
+_ZERO = re.compile(r"[+-]?(0+\.?0*|\.0+)([DE][+-]?\d+)?", re.IGNORECASE)
+_NOT_QUITE_ZERO = "1e-99"
 _POLYNOMIAL_KEYWORD = re.compile(r"^(CQDIS|DQ)\d+(\..+)?$")
 _FROM_WAT = re.compile(r"^(CQDIS\d+|DQ\d+(\..+)?|PV\d+_\d+)$")
 
@@ -435,7 +439,7 @@ def safe_wcs_header(header: fits.Header) -> fits.Header:
 
     Some cards make wcslib corrupt memory and crash the process, and are left out: the keywords of an incomplete
     DSS plate solution (e.g. a lone ``AMDX1``), and ``WATi_nnn`` next to ``DQi`` (see :func:`_wat_beside_polynomial`).
-    ``WATi_nnn`` that it cannot join are cut at other places (see :func:`_wat_for_wcslib`).
+    ``WATi_nnn`` that it reads wrong are written in another way (see :func:`_wat_for_wcslib`).
     """
     left_out, pieces = _wat_beside_polynomial(header), {}
     if not left_out and (pieces := _wat_for_wcslib(header)):
@@ -454,24 +458,45 @@ def safe_wcs_header(header: fits.Header) -> fits.Header:
 
 
 def _wat_for_wcslib(header: fits.Header) -> dict[str, str]:
-    """Return ``WAT1_nnn`` and ``WAT2_nnn`` cut at other places, if wcslib cannot join those of ``header``; else none.
+    """Return ``WAT1_nnn`` and ``WAT2_nnn`` written for wcslib, if it would read those of ``header`` wrong; else none.
 
     wcslib drops the blanks at the end of a piece, but expects 68 characters in each one before the last: its text
     ends at a piece that ended with a blank. IRAF puts a blank after a piece that is too short (``iw_gbigfits``).
+    So the text is cut at other places then, and also when a coefficient is 0 (see :func:`_without_zeros`).
     """
     try:
         values = {key: str(header[key]).rstrip() for key in sorted(set(header)) if _WAT_OF_AXIS.match(key)}
     except VerifyError:  # a damaged card costs the WCS, not the image
         return {}
-    texts, short = {}, False
+    texts, wrong = {}, False
     for axis in "12":
         pieces = [value for key, value in values.items() if key[3] == axis]
-        texts[axis] = "".join(piece if len(piece) >= _WAT_PIECE else f"{piece} " for piece in pieces)
-        short = short or any(len(piece) < _WAT_PIECE for piece in pieces[:-1])
-    if not short:
+        text = "".join(piece if len(piece) >= _WAT_PIECE else f"{piece} " for piece in pieces)
+        texts[axis] = _without_zeros(text)
+        wrong = wrong or texts[axis] != text or any(len(piece) < _WAT_PIECE for piece in pieces[:-1])
+    if not wrong:
         return {}
     return {f"WAT{axis}_{number:03d}": piece for axis, text in texts.items()
             for number, piece in enumerate(_pieces(text), start=1)}
+
+
+def _without_zeros(text: str) -> str:
+    """Write a coefficient of ``lngcor`` or ``latcor`` that is 0 as 1e-99, if one that is not 0 comes after it.
+
+    wcslib does not go on to the next number after a 0, and reads it again for each term that follows. Zeros at the
+    end lose nothing that way. They stay, because 1e-99 is a term, and wcslib refuses those above degree 9.
+    """
+    def written(found: re.Match[str]) -> str:
+        numbers = found[2].split()
+        last = max((n for n, number in enumerate(numbers) if not _ZERO.fullmatch(number)), default=0)
+        zeros = [n for n in range(_BEFORE_COEFFICIENTS, last) if _ZERO.fullmatch(numbers[n])]
+        if not zeros:
+            return found[0]
+        for n in zeros:
+            numbers[n] = _NOT_QUITE_ZERO
+        return f"{found[1]}{' '.join(numbers)}{found[2][len(found[2].rstrip()):]}"
+
+    return _CORRECTION.sub(written, text)
 
 
 def _pieces(text: str) -> list[str]:

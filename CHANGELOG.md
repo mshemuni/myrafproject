@@ -36,7 +36,8 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
 - Shift, rotate and bin can give the same pixels as IRAF; they are compared with the output of IRAF 2.18.1.
 - Images with a `TNX` or `ZPX` WCS, as those of KPNO and of IRAF's `mscred`, keep it with its polynomial when they are
   cropped, binned, shifted, rotated or aligned, so IRAF and astropy find the same positions. It is also read when a
-  `WAT` card ends with a blank, where astropy alone finds no WCS.
+  `WAT` card ends with a blank, where astropy alone finds no WCS, and with all of its coefficients when one of them is
+  0, where astropy alone loses those after it and gives wrong positions.
 - One set of settings and observatories for the library, the command line and the window.
 - The window remembers the options of every tool. Align, Shift and Rotate share theirs, so *As IRAF* is ticked once for all
   three, there or in Settings. An image window saves what it shows as a PNG, JPEG or PDF file.
