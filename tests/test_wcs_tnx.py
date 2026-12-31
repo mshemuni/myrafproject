@@ -1,4 +1,4 @@
-"""Images with a ``TNX`` or ``ZPX`` WCS, as KPNO and IRAF's ``mscred`` write them (issues #229, #230 and #231).
+"""Images with a ``TNX`` or ``ZPX`` WCS, as KPNO and IRAF's ``mscred`` write them (issues #229 to #232).
 
 Their polynomial is in the ``WATi_nnn`` cards. astropy writes it as ``DQi``, and wcslib corrupts the memory when a
 header has both. So a file is first read in a process of its own: a crash there fails the test, and not all of them.
@@ -7,6 +7,7 @@ header has both. So a file is first read in a process of its own: a crash there 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -521,23 +522,21 @@ def test_a_coefficient_of_zero_and_align(tmp_path: Path, kind: str) -> None:
     assert not stored(aligned[2].path) and polynomial(fits.getheader(aligned[2].path))
 
 
-@pytest.mark.parametrize("orders", [(3, 3), (2, 4), (4, 2)])
+def numbered(function: int, orders: tuple[int, int], cross: int, zero: int | None = None) -> str:
+    """Return a polynomial with another coefficient for each term, and 0 for the one at the place ``zero``."""
+    numbers = [f"{(-1) ** n * (n + 2)}.5E-4" if n != zero else "0." for n in range(len(terms(*orders, cross)))]
+    return f'"{function}. {orders[0]}. {orders[1]}. {cross}. 0. 0.01 -0.01 0. {" ".join(numbers)} "'
+
+
+@pytest.mark.parametrize("orders", [((3, 3), (3, 3)), ((2, 4), (4, 2)), ((4, 2), (3, 3)), ((3, 3), (2, 5))])
 @pytest.mark.parametrize("cross", [0, 1, 2])
 @pytest.mark.parametrize("function", [1, 2, 3])
-def test_a_zero_at_each_place(function: int, cross: int, orders: tuple[int, int]) -> None:
-    """For the polynomials of IRAF (Chebyshev, Legendre, powers), with each kind of cross terms.
-
-    Both axes have the same orders: wcslib takes the higher one of the second axis for the first one, too.
-    """
-    count = len(terms(*orders, cross))
-
-    def with_zero_at(place: int | None) -> str:
-        numbers = [f"{(-1) ** n * (n + 2)}.5E-4" if n != place else "0." for n in range(count)]
-        return f'"{function}. {orders[0]}. {orders[1]}. {cross}. 0. 0.01 -0.01 0. {" ".join(numbers)} "'
-
-    for place in range(count):
-        zero, whole = with_zero_at(place), with_zero_at(None)
-        for functions in ((zero, whole), (whole, zero), (zero, zero)):
+def test_a_zero_at_each_place(function: int, cross: int, orders: tuple[tuple[int, int], tuple[int, int]]) -> None:
+    """For the polynomials of IRAF (Chebyshev, Legendre, powers), with each kind of cross terms."""
+    first, second = (numbered(function, each, cross) for each in orders)
+    for place in range(max(len(terms(*each, cross)) for each in orders)):
+        zero_first, zero_second = (numbered(function, each, cross, place) for each in orders)
+        for functions in ((zero_first, second), (first, zero_second), (zero_first, zero_second)):
             header = fits.Header(iraf("tnx", *functions) | MATRICES["cd"])
             before = header.tostring()
             wcs = _storage.wcs_from_header(header)
@@ -572,3 +571,141 @@ def test_zeros_at_the_end_are_no_terms() -> None:
     wcs = _storage.wcs_from_header(fits.Header(iraf("tnx", text, text) | MATRICES["cd"]))
     assert wcs is not None
     same(wcs.all_pix2world(PLACES, 0), evaluated("tnx", text, text))
+
+
+# ----- half cross terms (issue #232): wcslib takes the higher order of the second axis for the first one, too -----
+
+HIGHER = {"on the first": ((4, 2), (3, 3)), "on the second": ((3, 3), (2, 5)),
+          "on the first, in y": ((2, 5), (2, 2)), "on the second, in x": ((2, 3), (5, 1))}
+READ_WITH_MYRAF = """
+import sys
+from astropy.io import fits
+from myraflib import _storage
+header = fits.getheader(sys.argv[1])
+for _ in range(50):
+    _storage.wcs_from_header(header)
+"""
+
+
+@pytest.mark.parametrize("higher", HIGHER)
+@pytest.mark.parametrize("cross", [0, 1, 2])
+@pytest.mark.parametrize("function", [1, 2, 3])
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_half_cross_terms_and_other_orders(tmp_path: Path, kind: str, function: int, cross: int, higher: str) -> None:
+    """For the polynomials of IRAF (Chebyshev, Legendre, powers), and each kind of cross terms on the second axis."""
+    first, second = HIGHER[higher]
+    functions = numbered(function, first, 2), numbered(function, second, cross)
+    image = make(tmp_path / "a.fits", iraf(kind, *functions), MATRICES["cd"])
+    cards = stored(image.path)
+    wanted = evaluated(kind, *functions)
+    same(found(image), wanted)
+    sky = celestial_wcs(fits.getheader(image.path))
+    assert sky is not None
+    same(sky.all_pix2world(PLACES, 0), wanted)
+
+    cropped = image.crop(5, 3, 100, 90, save_to=tmp_path / "out")
+    same(found(cropped), evaluated(kind, *functions, PLACES + [5, 3]))
+    image.hedit("OBJECT", "M 44")
+    same(found(image), wanted)
+    assert stored(image.path) == stored(cropped.path) == cards
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("higher", ["on the first", "on the second"])
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_half_cross_terms_and_moved_pixels(tmp_path: Path, kind: str, higher: str, change: str) -> None:
+    functions = [numbered(3, orders, 2) for orders in HIGHER[higher]]
+    image = make(tmp_path / "a.fits", iraf(kind, *functions), MATRICES["cd"])
+    plain = make(tmp_path / "plain.fits", axes("TAN"), MATRICES["cd"])
+    before = moved(plain, CHANGES[change](plain, tmp_path / "out"))
+    result = CHANGES[change](image, tmp_path / "out")
+    same(found(result), evaluated(kind, *functions, before))
+    assert stored(result.path) == stored(image.path) and not polynomial(fits.getheader(result.path))
+
+
+@pytest.mark.parametrize("higher", ["on the first", "on the second"])
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_half_cross_terms_and_align(tmp_path: Path, kind: str, higher: str) -> None:
+    """The result has the polynomial of the reference: in the cards of IRAF, or as astropy writes it."""
+    functions = [numbered(3, orders, 2) for orders in HIGHER[higher]]
+    image = make(tmp_path / "a.fits", iraf(kind, *functions), MATRICES["cd"])
+    other = make(tmp_path / "b.fits", iraf(kind), MATRICES["cd"])
+    reference = make(tmp_path / "reference.fits", iraf(kind, *functions), MATRICES["cd"], {"CRPIX1": 62.0})
+    aligned = FitsArray([reference, image, other]).align(0, method="wcs", save_to=tmp_path / "out")
+    for result in aligned:
+        same(found(result), evaluated(kind, *functions, PLACES - [2, 0]))
+    assert stored(aligned[1].path) == stored(image.path)
+    assert not stored(aligned[2].path) and polynomial(fits.getheader(aligned[2].path))
+
+
+@pytest.mark.parametrize("cross", [0, 1, 2])
+@pytest.mark.parametrize("function", [1, 2, 3])
+def test_half_cross_terms_of_many_orders(function: int, cross: int) -> None:
+    """A polynomial is written anew only for wcslib, and only when the higher orders of the axes differ."""
+    orders = [(1, 1), (1, 3), (2, 2), (3, 2), (2, 4), (4, 4), (5, 2)]
+    for first in orders:
+        for second in orders:
+            functions = numbered(function, first, 2), numbered(function, second, cross)
+            header = fits.Header(iraf("tnx", *functions) | MATRICES["cd"])
+            before = header.tostring()
+            wcs = _storage.wcs_from_header(header)
+            assert wcs is not None, (first, second)
+            same(wcs.all_pix2world(PLACES, 0), evaluated("tnx", *functions))
+            assert header.tostring() == before
+            texts = {"1": f"lngcor = {functions[0]}", "2": f"latcor = {functions[1]}"}
+            assert (_storage._with_equal_orders(texts) == texts) == (max(first) == max(second))
+
+
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_half_cross_terms_and_a_full_card(tmp_path: Path, kind: str) -> None:
+    """Nothing stops wcslib after a last card with 68 characters: it looked for more terms and corrupted the memory."""
+    first, second = numbered(3, (2, 5), 2), numbered(3, (6, 7), 2)
+    longer = [iraf(kind, first.replace('"3.', '"3.' + "0" * zeros, 1), second) for zeros in range(4 * 68)]
+    full = [cards for cards in longer if not any(cards[key].endswith(" ") for key in cards if key.startswith("WAT1"))
+            and len(cards[max(key for key in cards if key.startswith("WAT1"))]) == 68]
+    image = make(tmp_path / "a.fits", full[0], MATRICES["cd"])
+    done = subprocess.run([sys.executable, "-c", READ_WITH_MYRAF, str(image.path)], capture_output=True, text=True,
+                          env=os.environ | {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)})
+    assert done.returncode == 0, f"Python crashed or failed ({done.returncode}): {done.stderr}"
+    same(found(image), evaluated(kind, first, second))
+
+
+@pytest.mark.parametrize("cross", [0, 1])
+def test_other_cross_terms_stay_as_they_are(cross: int) -> None:
+    """wcslib reads the first axis right when its cross terms are not half ones, whatever the orders are."""
+    for second in (0, 1, 2):
+        functions = numbered(3, (4, 2), cross), numbered(3, (3, 3), second)
+        header = fits.Header(iraf("tnx", *functions) | MATRICES["cd"])
+        texts = {"1": f"lngcor = {functions[0]}", "2": f"latcor = {functions[1]}"}
+        assert _storage._with_equal_orders(texts) == texts
+        wcs = _storage.wcs_from_header(header)
+        assert wcs is not None
+        same(wcs.all_pix2world(PLACES, 0), evaluated("tnx", *functions))
+
+
+def test_the_terms_that_are_added() -> None:
+    """The order in y gets higher, and the terms keep their coefficients: x runs first, up to i + j < 4 here."""
+    higher = f"latcor = {numbered(3, (4, 2), 2)}"
+    texts = _storage._with_equal_orders({"1": f"wtype=tnx axtype=ra lngcor = {LNGCOR}", "2": higher})
+    assert texts["2"] == higher
+    assert texts["1"] == ('wtype=tnx axtype=ra lngcor = "3. 3. 4. 2. -0.01 0.01 -0.01 0.01 '
+                          '1.0E-5 2.0E-3 1.0E-4 3.0E-3 2.0E-5 0. 1.0E-4 0. 0. "')
+
+
+@pytest.mark.parametrize("orders", [((10, 2), (3, 3), 2), ((2, 3), (1, 10), 0), ((8, 3), (5, 5), 1)])
+def test_added_terms_and_the_highest_degree(orders: tuple[tuple[int, int], tuple[int, int], int]) -> None:
+    """wcslib takes terms up to degree 9: the added ones must not cost the WCS."""
+    first, second, cross = orders
+    functions = numbered(3, first, 2), numbered(3, second, cross)
+    wcs = _storage.wcs_from_header(fits.Header(iraf("tnx", *functions) | MATRICES["cd"]))
+    assert wcs is not None
+    same(wcs.all_pix2world(PLACES, 0), evaluated("tnx", *functions))
+
+
+@pytest.mark.parametrize("damaged", [
+    '"3. 4. 2. 2. -0.01 0.01 -0.01 0.01 2.5E-4 -3.5E-4 "', '"3. 4. "', '""', '"3. four 2. 2. 0. 1. 0. 1. 1.0E-5 "',
+    '"3. 1.0E9 1.0E9 2. 0. 1. 0. 1. 1.0E-5 "', '"3. inf 2. 2. 0. 1. 0. 1. 1.0E-5 "', '"3. nan 2. 2. 0. 1. 0. 1. 1. "'])
+def test_a_polynomial_that_is_not_whole_stays(damaged: str) -> None:
+    for functions in ((damaged, LATCOR), (LNGCOR, damaged)):
+        texts = {"1": f"lngcor = {functions[0]}", "2": f"latcor = {functions[1]}"}
+        assert _storage._with_equal_orders(texts) == texts
