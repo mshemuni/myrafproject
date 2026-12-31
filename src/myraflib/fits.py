@@ -218,7 +218,8 @@ class Fits(StoredImage, Operators):
         It holds the pixels with their unit, the header, the WCS, the mask and the uncertainty,
         and goes straight into other packages, such as ccdproc and photutils.
         """
-        return self._loaded().copy()
+        ccd = self._loaded()
+        return ccd.copy() if self._path is not None else _storage.handed_out(ccd)  # a file is read as it is
 
     def pure_header(self) -> fits.Header:
         """Return a copy of the header as an astropy :class:`~astropy.io.fits.Header`, with the current WCS and unit.

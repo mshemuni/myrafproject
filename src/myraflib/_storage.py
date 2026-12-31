@@ -4,7 +4,10 @@ Rules (see the v4 plan, Core design):
 - The unit comes from ``BUNIT``, otherwise ADU.
 - Pixels keep the file's own type in memory.
 - The header is kept whole. The WCS object is the source of truth for the WCS
-  keywords; :func:`full_header` writes them back so they are never lost.
+  keywords; :func:`full_header` writes them back so they are never lost. astropy's
+  object also has the times, the observer and the spectrum of the image. For these
+  the header counts: see :func:`with_times` for an image that lacks them there, and
+  :func:`handed_out` for one that goes to another package.
 - ``MASK`` and ``UNCERT`` extensions are read and written when present, and so
   are lookup-table distortions (``CPDIS``/``D2IM`` keywords with their
   ``WCSDVARR``/``D2IMARR`` table extensions).
@@ -71,7 +74,7 @@ _NOT_INHERITED = {*STORAGE_KEYWORDS, "", "COMMENT", "HISTORY", "DATE", "ORIGIN",
 # Keywords that describe a WCS (with an optional alternate-WCS letter).
 WCS_KEYWORD = re.compile(
     r"^(WCSAXES|CTYPE\d+|CUNIT\d+|CRPIX\d+|CRVAL\d+|CDELT\d+|CROTA\d+|CD\d+_\d+|PC\d+_\d+|PV\d+_\d+|PS\d+_\d+"
-    r"|CQDIS\d+|CQERR\d+|DQ\d+(\..+)?|LONPOLE|LATPOLE|RADESYS|EQUINOX|EPOCH|WCSNAME|CRDER\d+|CSYER\d+"
+    r"|CQDIS\d+|CQERR\d+|DQ\d+(\..+)?|LONPOLE|LATPOLE|RADESYS|EQUINOX|EPOCH|WCSNAME|CNAME\d+|CRDER\d+|CSYER\d+"
     r"|A_ORDER|B_ORDER|AP_ORDER|BP_ORDER|A_DMAX|B_DMAX|A_\d+_\d+|B_\d+_\d+|AP_\d+_\d+|BP_\d+_\d+|WAT[012]_\d+)[A-Z]?$"
 )
 
@@ -809,14 +812,59 @@ def _header_with(header: fits.Header, wcs: WCS | None, unit: u.UnitBase) -> fits
     return header
 
 
+def with_times(ccd: CCDData) -> CCDData:
+    """Return ``ccd`` with a whole header, when it is one that astropy or a user has made.
+
+    ``CCDData.read`` takes the WCS out of the header, and with it the times, the observer and the spectrum
+    (``TIMESYS``, ``OBSGEO-X``, ``XPOSURE``...). Only the WCS object has them then, and they are written back
+    from there. In a header that has its WCS nothing is missing. ``ccd`` itself is not changed.
+    """
+    if ccd.wcs is None or "CTYPE1" in ccd.meta or "PLTRAH" in ccd.meta:  # the second: a survey plate
+        return ccd
+    header = _header.copied(ccd.meta)
+    there = set(header)
+    if there & {"DATE-OBS", "MJD-OBS"}:  # astropy leaves these two, and its WCS works out the one from the other
+        there |= {"DATE-OBS", "MJD-OBS"}
+    for key, (value, comment) in _other_cards(ccd.wcs).items():
+        if key not in there and (key, value) != ("MJDREF", 0.0):  # which astropy writes when there is none
+            header[key] = (value, comment)
+    return CCDData(ccd.data, unit=ccd.unit, meta=_header_with(header, ccd.wcs, ccd.unit), wcs=ccd.wcs, mask=ccd.mask,
+                   uncertainty=ccd.uncertainty)
+
+
+def handed_out(ccd: CCDData) -> CCDData:
+    """Return a copy of ``ccd`` for other packages, with the times of its header in its WCS object, too.
+
+    After ``hedit``, ``shift_time`` or ``align`` the object still has the old ones, or those of the reference,
+    and ``CCDData.write`` would write them over the header's.
+    """
+    given = ccd.copy()
+    wcs = None if ccd.wcs is None else wcs_from_header(full_header(ccd), warn=False)
+    if wcs is not None and _other_cards(wcs) != _other_cards(ccd.wcs):
+        for name in LOOKUP_TABLES:
+            setattr(wcs, name, getattr(ccd.wcs, name))
+        wcs.pixel_shape = ccd.wcs.pixel_shape
+        given.wcs = wcs
+    return given
+
+
+def _other_cards(wcs: WCS) -> dict[str, tuple[Any, str]]:
+    """Return the values and comments that astropy's object has besides the WCS: times, observer and spectrum."""
+    return {card.keyword: (card.value, card.comment) for card in wcs.to_header(relax=True).cards
+            if not is_wcs_keyword(card.keyword)}
+
+
 def _wcs_cards(wcs: WCS) -> fits.Header:
     """Return the cards of ``wcs`` with its matrix as ``CDi_j``, as IRAF writes it.
 
     astropy writes ``PCi_j`` and ``CDELTi``. IRAF does not know ``PCi_j``, and would take 1 degree per pixel.
     A polynomial between the two (that of a survey plate) is written for degrees. One that cannot be,
     ``TPV`` with a ``CDELT``, keeps astropy's form, because ``CDi_j`` would change the positions.
+
+    Cards that are not of a WCS are left out: astropy also writes ``DATE-OBS``, ``XPOSURE``, ``OBSGEO-X`` and
+    more, as they were when the object was made, or, after an alignment, those of the reference.
     """
-    cards = wcs.to_header(relax=True)
+    cards = fits.Header([card for card in wcs.to_header(relax=True).cards if is_wcs_keyword(card.keyword)])
     if any(cards.get(f"CDELT{axis}", 1.0) != 1.0 for axis in (1, 2)) and _has_polynomial(cards):
         if not _polynomial_in_degrees(cards):
             return cards
