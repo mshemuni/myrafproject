@@ -37,7 +37,7 @@ def celestial_wcs(header: fits.Header) -> WCS | None:
     That is so without a WCS, with a broken one, and for an image of the Sun.
     """
     try:
-        wcs = WCS(_storage.two_axes(header), naxis=2)
+        wcs = WCS(_storage.two_axes(_storage.safe_wcs_header(header)), naxis=2)
         system(wcs)
     except Exception:
         return None

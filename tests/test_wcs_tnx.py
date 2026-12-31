@@ -1,0 +1,260 @@
+"""Images with a ``TNX`` or ``ZPX`` WCS, as KPNO and IRAF's ``mscred`` write them (issue #229).
+
+Their polynomial is in the ``WATi_nnn`` cards. astropy writes it as ``DQi``, and wcslib corrupts the memory when a
+header has both. So a file is first read in a process of its own: a crash there fails the test, and not all of them.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+import pytest
+from astropy.io import fits
+from astropy.nddata import CCDData
+from astropy.wcs import WCS
+
+from myraflib import Fits, FitsArray, _astrometry, _storage
+from myraflib.positions import celestial_wcs
+
+PLACE: dict[str, Any] = {"CRPIX1": 60.0, "CRPIX2": 50.0, "CRVAL1": 150.0, "CRVAL2": 30.0}
+MATRICES: dict[str, dict[str, Any]] = {
+    "cd": {"CD1_1": -1e-4, "CD2_2": 1e-4},
+    "skewed cd": {"CD1_1": -1e-4, "CD1_2": 2e-5, "CD2_1": 3e-5, "CD2_2": 1.2e-4},
+}
+LNGCOR = '"3. 3. 3. 2. -0.01 0.01 -0.01 0.01 1.0E-5 2.0E-3 1.0E-4 3.0E-3 2.0E-5 1.0E-4 "'
+LATCOR = '"3. 3. 3. 2. -0.01 0.01 -0.01 0.01 2.0E-5 1.0E-3 2.0E-4 1.0E-3 3.0E-5 2.0E-4 "'
+OTHER = '"3. 3. 3. 2. -0.01 0.01 -0.01 0.01 3.0E-5 1.0E-3 5.0E-4 2.0E-3 1.0E-5 3.0E-4 "'
+PLAIN = {"WAT0_001": "system=image", "WAT1_001": "wtype=tan axtype=ra", "WAT2_001": "wtype=tan axtype=dec"}
+CHANGES: dict[str, Callable[[Fits, Path], Fits]] = {
+    "crop": lambda image, folder: image.crop(5, 3, 100, 90, save_to=folder),
+    "bin": lambda image, folder: image.bin(2, save_to=folder),
+    "shift": lambda image, folder: image.shift(1.5, -2, save_to=folder),
+    "rotate": lambda image, folder: image.rotate(30, save_to=folder),
+}
+PLACES = np.array([[0.0, 0.0], [30.0, 20.0], [55.0, 44.0]])
+READ = """
+import json, sys, warnings
+from astropy.io import fits
+from astropy.wcs import WCS
+warnings.simplefilter("ignore")
+header = fits.getheader(sys.argv[1])
+for _ in range(50):
+    found = WCS(header).all_pix2world(json.loads(sys.argv[2]), 0)
+print(json.dumps(found.tolist()))
+"""
+
+
+def axes(projection: str) -> dict[str, Any]:
+    return {"CTYPE1": f"RA---{projection}", "CTYPE2": f"DEC--{projection}"} | PLACE
+
+
+def iraf(kind: str, first: str = LNGCOR, second: str = LATCOR) -> dict[str, Any]:
+    """Return a WCS as IRAF writes it: with the attributes in pieces of 68 characters."""
+    terms = "projp1=1. projp3=220. " if kind == "zpx" else ""
+    cards = axes(kind.upper()) | {"WAT0_001": "system=image"}
+    for axis, name, function in ((1, "axtype=ra", f"lngcor = {first}"), (2, "axtype=dec", f"latcor = {second}")):
+        text = f"wtype={kind} {name} {terms}{function}"
+        cards |= {f"WAT{axis}_{n // 68 + 1:03d}": text[n:n + 68] for n in range(0, len(text), 68)}
+    return cards
+
+
+def make(path: Path, *cards: dict[str, Any]) -> Fits:
+    header = fits.Header()
+    for some in cards:
+        header.update(some)
+    path.parent.mkdir(exist_ok=True)
+    fits.PrimaryHDU(np.arange(12000, dtype=np.float32).reshape(100, 120), header).writeto(path)
+    return Fits.from_path(path)
+
+
+def read(path: Path | None, places: npt.NDArray[np.float64] = PLACES) -> npt.NDArray[np.float64]:
+    """Return the positions that astropy finds in a file; it reads the file 50 times, in another process."""
+    done = subprocess.run([sys.executable, "-c", READ, str(path), json.dumps(places.tolist())],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, f"Python crashed or failed ({done.returncode}): {done.stderr}"
+    return np.array(json.loads(done.stdout))
+
+
+def wat(header: fits.Header) -> list[str]:
+    return [card.image for card in header.cards if card.keyword.startswith("WAT")]
+
+
+def polynomial(header: fits.Header) -> bool:
+    return any(key.startswith(("DQ", "CQDIS")) for key in header)
+
+
+def moved(before: Fits, after: Fits) -> npt.NDArray[np.float64]:
+    """Return where the pixels at PLACES were before, from two images with a plain WCS."""
+    old, new = (WCS(fits.getheader(image.path)) for image in (before, after))
+    found: npt.NDArray[np.float64] = old.wcs_world2pix(new.wcs_pix2world(PLACES, 0), 0)
+    return found
+
+
+def same(found: npt.NDArray[np.float64], wanted: npt.NDArray[np.float64], within: float = 1e-10) -> None:
+    np.testing.assert_allclose(found, wanted, rtol=0, atol=within)
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("matrix", MATRICES)
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_the_positions_stay(tmp_path: Path, kind: str, matrix: str, change: str) -> None:
+    image = make(tmp_path / "a.fits", iraf(kind), MATRICES[matrix])
+    plain = make(tmp_path / "plain.fits", axes("TAN"), MATRICES[matrix])
+    before = moved(plain, CHANGES[change](plain, tmp_path / "out"))
+    result = CHANGES[change](image, tmp_path / "out")
+    wanted = read(image.path, before)
+    assert np.abs(wanted - read(plain.path, before)).max() > 1e-5  # degrees: the polynomial is seen
+    same(read(result.path), wanted)
+    same(result.ccd().wcs.all_pix2world(PLACES, 0), wanted)
+    # The header is what IRAF writes: the matrix is new, and the rest is as it was.
+    old, new = fits.getheader(image.path), fits.getheader(result.path)
+    assert new["CTYPE1"] == old["CTYPE1"] and new["CTYPE2"] == old["CTYPE2"]
+    assert wat(new) == wat(old) and not polynomial(new) and "PV2_1" not in new
+
+
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_in_place_and_twice(tmp_path: Path, kind: str) -> None:
+    whole = make(tmp_path / "whole.fits", iraf(kind), MATRICES["cd"])
+    image = make(tmp_path / "a.fits", iraf(kind), MATRICES["cd"])
+    image.crop(5, 3, 100, 90)
+    same(read(image.path), read(whole.path, PLACES + [5, 3]))  # before MYRaf reads it here
+    image.crop(2, 1, 80, 70)
+    same(read(image.path), read(whole.path, PLACES + [7, 4]))
+    header = fits.getheader(image.path)
+    image.hedit("OBJECT", "M 44")  # the WCS is not touched
+    assert wat(fits.getheader(image.path)) == wat(header) and fits.getheader(image.path)["CRPIX1"] == 53
+
+
+@pytest.mark.parametrize("matrix", [{"CDELT1": -1e-4, "CDELT2": 1.1e-4},
+                                    {"PC1_1": 0.9, "PC1_2": 0.3, "PC2_1": -0.2, "CDELT1": -1e-4, "CDELT2": 1.1e-4}])
+def test_a_matrix_with_steps(tmp_path: Path, matrix: dict[str, Any]) -> None:
+    """astropy puts the polynomial before CDELT then: with CD the positions would be others."""
+    image = make(tmp_path / "a.fits", iraf("tnx"), matrix)
+    result = image.crop(5, 3, 100, 90, save_to=tmp_path / "out")
+    same(read(result.path), read(image.path, PLACES + [5, 3]))
+
+
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_align(tmp_path: Path, kind: str) -> None:
+    """The result has the positions of the reference, with the same polynomial, another one or none."""
+    references = {
+        "the same": (iraf(kind), MATRICES["cd"], {"CRPIX1": 62.0}),
+        "another": (iraf(kind, OTHER, OTHER), MATRICES["cd"]),
+        "none": (axes("TAN"), MATRICES["cd"], {"CRPIX1": 61.0}),
+        "sine": (axes("SIN"), MATRICES["cd"], PLAIN | {"WAT1_001": "wtype=sin axtype=ra"}),
+    }
+    image = make(tmp_path / "a.fits", iraf(kind), MATRICES["cd"])
+    for name, cards in references.items():
+        reference = make(tmp_path / name / "reference.fits", *cards)
+        aligned = FitsArray([reference, image]).align(0, method="wcs", save_to=tmp_path / name / "out")[1]
+        same(read(aligned.path), read(reference.path))
+        header = fits.getheader(aligned.path)
+        assert bool(wat(header)) == (name == "the same") and polynomial(header) == (name == "another")
+        written = kind.upper() if name == "the same" else {"another": "TAN" if kind == "tnx" else "ZPN",
+                                                           "none": "TAN", "sine": "SIN"}[name]
+        assert header["CTYPE1"] == f"RA---{written}" and header["CTYPE2"] == f"DEC--{written}"
+
+
+def test_a_plain_image_aligned_to_one_with_a_polynomial(tmp_path: Path) -> None:
+    """``wtype=tan`` next to ``DQi`` is no crash, but wcslib would leave out the polynomial."""
+    image = make(tmp_path / "a.fits", axes("TAN"), MATRICES["cd"], PLAIN)
+    reference = make(tmp_path / "b.fits", iraf("tnx"), MATRICES["cd"])
+    aligned = FitsArray([reference, image]).align(0, method="wcs", save_to=tmp_path / "out")[1]
+    same(read(aligned.path), read(reference.path))
+    assert polynomial(fits.getheader(aligned.path)) and not wat(fits.getheader(aligned.path))
+
+
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_plate_solving(tmp_path: Path, kind: str) -> None:
+    """The old polynomial does not stay: wcslib and IRAF would put it on the new solution."""
+    image = make(tmp_path / "a.fits", iraf(kind), MATRICES["cd"])
+    solution = fits.Header(axes("TAN") | MATRICES["skewed cd"])
+    Fits(ccd=_astrometry._with_wcs(image.ccd(), solution)).save(tmp_path / "solved.fits")
+    same(read(tmp_path / "solved.fits"), WCS(solution).all_pix2world(PLACES, 0))
+    assert not wat(fits.getheader(tmp_path / "solved.fits"))
+
+
+@pytest.mark.parametrize("kind", ["tnx", "zpx"])
+def test_an_image_that_astropy_read(tmp_path: Path, kind: str) -> None:
+    """``CCDData.read`` takes the WCS out of the header, but leaves the cards of IRAF there."""
+    path = make(tmp_path / "a.fits", iraf(kind), MATRICES["cd"]).path
+    Fits(ccd=CCDData.read(path, unit="adu")).save(tmp_path / "saved.fits")
+    same(read(tmp_path / "saved.fits"), read(path))
+    assert not wat(fits.getheader(tmp_path / "saved.fits"))
+
+
+def test_cards_of_a_plain_projection(tmp_path: Path) -> None:
+    """They stay while they are true, as in IRAF, for which they count more than CTYPE."""
+    image = make(tmp_path / "a.fits", axes("TAN"), MATRICES["cd"], PLAIN)
+    assert wat(fits.getheader(image.crop(5, 3, 100, 90, save_to=tmp_path / "out").path)) == wat(image.pure_header())
+    sine = make(tmp_path / "b.fits", axes("SIN"), MATRICES["cd"])
+    aligned = FitsArray([sine, image]).align(0, method="wcs", save_to=tmp_path / "aligned")[1]
+    header = fits.getheader(aligned.path)
+    assert header["CTYPE1"] == "RA---SIN" and not wat(header)
+
+
+@pytest.mark.parametrize("beside", ["tnx", "tan"])
+def test_a_file_that_has_both_already(tmp_path: Path, beside: str) -> None:
+    """MYRaf wrote such files up to 4.0.0.dev41. ``DQi`` are right, and the next operation makes the file whole."""
+    right = make(tmp_path / "right.fits", iraf("tnx"), MATRICES["cd"])
+    wanted = read(right.path)
+    header = WCS(fits.getheader(right.path)).to_header(relax=True)
+    header.update({key: value for key, value in (iraf("tnx") if beside == "tnx" else PLAIN).items() if "WAT" in key})
+    path = tmp_path / "both.fits"
+    fits.PrimaryHDU(np.zeros((100, 120), np.float32), header).writeto(path)
+    code = ("import sys\nfrom myraflib import Fits\nfrom myraflib.positions import celestial_wcs\n"
+            "from astropy.io import fits\nheader = fits.getheader(sys.argv[1])\n"
+            "for _ in range(50):\n    Fits.from_path(sys.argv[1]).ccd(), celestial_wcs(header)\n")
+    done = subprocess.run([sys.executable, "-c", code, str(path)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    found = celestial_wcs(fits.getheader(path))
+    assert found is not None
+    same(found.all_pix2world(PLACES, 0), wanted)
+    image = Fits.from_path(path)
+    same(image.ccd().wcs.all_pix2world(PLACES, 0), wanted)
+    image.hedit("OBJECT", "M 44")
+    same(read(path), wanted)
+    assert polynomial(fits.getheader(path)) and not wat(fits.getheader(path))
+
+
+@pytest.mark.parametrize("where", ["file", "folder", "memory"])
+def test_hedit_of_a_card(tmp_path: Path, where: str) -> None:
+    """The WCS follows a change of the polynomial, as it does for the other keywords of a WCS."""
+    image = make(tmp_path / "a.fits", iraf("tnx"), MATRICES["cd"])
+    wanted = make(tmp_path / "wanted.fits", iraf("tnx", OTHER), MATRICES["cd"])
+    if where == "memory":
+        image = Fits(ccd=image.ccd())
+    new = {key: value for key, value in iraf("tnx", OTHER).items() if key.startswith("WAT1")}
+    edited = image.hedit(list(new), list(new.values()), save_to=tmp_path / "out" if where == "folder" else None)
+    if where != "memory":  # in a process of its own first
+        same(read(edited.path), read(wanted.path))
+    same(edited.ccd().wcs.all_pix2world(PLACES, 0), read(wanted.path))
+    header = edited.pure_header()
+    assert wat(header) == wat(wanted.pure_header()) and not polynomial(header)
+
+
+def test_a_cube(tmp_path: Path) -> None:
+    """A cube has the whole WCS of its images, or none of it: ``WATi`` without ``CTYPEi`` would be half of one."""
+    images = [make(tmp_path / f"{number}.fits", iraf("tnx"), MATRICES["cd"], {"CRPIX1": 60.0 + number})
+              for number in range(3)]
+    path = FitsArray(images).save(tmp_path / "cube.fits", save_as="cube")
+    assert not wat(fits.getheader(path)) and "CTYPE1" not in fits.getheader(path)
+    for image, plane in zip(images, FitsArray.from_cube(path), strict=True):
+        same(plane.ccd().wcs.all_pix2world(PLACES, 0), read(image.path))
+        plane.save(tmp_path / "plane.fits", overwrite=True)
+        same(read(tmp_path / "plane.fits"), read(image.path))
+        assert wat(plane.pure_header()) == wat(image.pure_header())
+
+
+def test_the_keywords_of_a_wcs() -> None:
+    header = fits.Header(iraf("tnx") | MATRICES["cd"])
+    assert _storage.safe_wcs_header(header) is header
+    assert all(_storage.is_wcs_keyword(key) for key in header)
+    assert not _storage.is_wcs_keyword("WAT3_001") and not _storage.is_wcs_keyword("WATER")
