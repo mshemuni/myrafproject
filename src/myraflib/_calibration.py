@@ -160,7 +160,8 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
     astroscrappy does not clean the outer 2 pixels, and takes sharp stars near
     them for cosmic rays, as its medians end there. So the outer pixels are
     repeated on every side first, as IRAF's filters do, and cut off afterwards.
-    Only the pixels that it found are changed.
+    Only the pixels that it found are changed. ``cleantype="median"`` is done as
+    ``"medmask"``: astroscrappy 1.3.0 counts wrong there, and writes about 0.
     With ``gain_apply`` the pixels and the uncertainty are multiplied by the
     gain and are in electrons; without it both stay as they are.
     """
@@ -172,6 +173,8 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
         if len(sides) != (1 if psfk is None else 2) or any(side % 2 == 0 for side in sides):
             raise ValueError(f"the PSF must be an image with odd sides, not {' x '.join(map(str, sides))}")
         margin += max(sides) // 2
+    if params.get("cleantype") == "median":
+        params["cleantype"] = "medmask"
     data, mask = np.asarray(ccd.data, dtype=np.float64), None if ccd.mask is None else np.array(ccd.mask, dtype=bool)
     larger = CCDData(np.pad(data, margin, mode="edge"), unit=ccd.unit,
                      mask=None if mask is None else np.pad(mask, margin, mode="edge"))

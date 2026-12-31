@@ -102,6 +102,7 @@ Pixels:
 - `bin([x, y])` and `im bin` used the factor for `x` on the rows, and the one for `y` on the columns.
 - `combine(clipping="minmax")` rejected nothing.
 - Cleaning cosmic rays left those at the border of an image, and changed sharp stars near it that no ray had hit.
+  With `cleantype="median"` the pixels that were hit became 0; it does the same as `medmask` now.
 - Dead pixels of a flat, at or below 0, gave infinite pixels or ones of the wrong sign, without a message. Now flats are
   combined with a lowest value of 1, as in IRAF, and dividing by a flat with such pixels gives a warning.
 
