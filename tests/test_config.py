@@ -15,7 +15,6 @@ from unittest import mock
 import pytest
 from astropy import units as u
 from astropy.coordinates import EarthLocation
-from astropy.coordinates.sites import UnknownSiteException
 from astropy.io import fits
 
 from myraflib import _timing, config as config_module
@@ -27,22 +26,6 @@ from myraflib.utils import Fixer
 
 WORKER_COUNT = Config.worker_count  # the real one: conftest replaces it for the tests
 real_folder = config_module._default_folder  # also replaced
-LA_PALMA = EarthLocation.from_geodetic(-17.8792 * u.deg, 28.7583 * u.deg, 2327 * u.m)
-SITES = ["Roque de los Muchachos", "lapalma", "TUG"]
-
-
-@pytest.fixture(autouse=True)
-def astropy_sites() -> object:
-    """astropy downloads its site list; tests use a small fixed one instead."""
-
-    def of_site(name: str) -> EarthLocation:
-        if name.lower() in ("lapalma", "roque de los muchachos"):
-            return LA_PALMA
-        raise UnknownSiteException(name, "attribute")
-
-    with mock.patch.object(EarthLocation, "get_site_names", return_value=SITES), \
-            mock.patch.object(EarthLocation, "of_site", side_effect=of_site) as sites:
-        yield sites
 
 
 def test_singleton() -> None:
