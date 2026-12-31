@@ -40,7 +40,7 @@ class StoredImage:
         if path is None and ccd is None:
             raise ValueError("a Fits needs a path or data")
         self._path = Path(path).resolve() if path is not None else None
-        self._ccd = ccd
+        self._ccd = _storage.with_times(ccd) if ccd is not None else None
         self._hdu = hdu
         self._label = (_next_memory_label() if self._path is None
                        else str(self._path) if hdu is None else f"{self._path}[{hdu}]")

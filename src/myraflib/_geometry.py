@@ -29,7 +29,7 @@ from scipy.signal import convolve2d
 
 from myraflib import _detection, _interp, _log, _matching, _sky
 from myraflib._ccd import ccd_like, std_of
-from myraflib._storage import INTEGER_TYPES, LOOKUP_TABLES
+from myraflib._storage import INTEGER_TYPES, LOOKUP_TABLES, full_header
 from myraflib.choices import ALIGN_METHODS, BIN_METHODS
 from myraflib.errors import Advice, MatchError, MYRafError
 from myraflib.utils import Checker
@@ -429,7 +429,8 @@ def align(ccd: CCDData, reference: CCDData, method: str = "stars", interpolant: 
     ``method="stars"`` matches the star patterns of the two images (shift,
     rotation and scale); ``method="wcs"`` maps every pixel through RA/Dec and
     needs both images plate solved. The result takes the reference's WCS
-    (or, by stars with an unsolved reference, the image's own WCS moved).
+    (or, by stars with an unsolved reference, the image's own WCS moved),
+    but keeps its own times and observer, which astropy counts to the WCS too.
 
     With ``match_iraf=True`` the pixels are interpolated as IRAF ``geotran``
     does (see :func:`_interp.geotran`); the transformation itself is still
@@ -464,7 +465,11 @@ def align(ccd: CCDData, reference: CCDData, method: str = "stars", interpolant: 
         wcs = reference.wcs.deepcopy()
         wcs.pixel_shape = (shape[1], shape[0])
     if match_iraf:
-        return _iraf_sample(ccd, _zero_based(lookup), shape, wcs, interpolant, boundary, constant)
-    rows, cols = np.indices(shape, dtype=np.float64)
-    in_x, in_y = lookup(cols, rows)
-    return _sample(ccd, in_x, in_y, wcs, interpolant, boundary, constant)
+        result = _iraf_sample(ccd, _zero_based(lookup), shape, wcs, interpolant, boundary, constant)
+    else:
+        rows, cols = np.indices(shape, dtype=np.float64)
+        in_x, in_y = lookup(cols, rows)
+        result = _sample(ccd, in_x, in_y, wcs, interpolant, boundary, constant)
+    if ccd.wcs is None and wcs is not None:  # a header with its WCS is whole: no times are taken from the reference
+        result.meta = full_header(result)
+    return result
