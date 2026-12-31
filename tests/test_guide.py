@@ -1,12 +1,11 @@
-"""The guide for LLMs: it stays short, what it names exists, and its recipes run on a simulated night.
+"""The guide for LLMs: it stays short, what it names exists, and all its commands run on a simulated night.
 
 Also what else is there for LLMs: errors that say what took the place of MYRaf 3's arguments, ``llms.txt`` and
 ``AGENTS.md``.
 """
 
-import ast
+import argparse
 import importlib.util
-import inspect
 import re
 import shlex
 from pathlib import Path
@@ -14,20 +13,20 @@ from typing import Any
 
 import numpy as np
 import pytest
+from astropy.io import fits
 from astropy.table import QTable
+from astropy.wcs import WCS
 
 import myraflib
 from myraflib import Fits, FitsArray
-from myraflib.errors import OverCorrectionError, OverwriteError
-from myrafcli import main
+from myrafcli import build_parser, main
 from tokens.measure import STARS, make_night
 
 ROOT = Path(__file__).parents[1]
-LIMIT = 3500  # characters, about 1000 tokens: more would cost an LLM what MYRaf's shorter scripts save (issue #208)
+LIMIT = 4300  # characters, about 1200 tokens: with more, MYRaf costs over 65 % of astropy (questions 102 and 112)
+SHOWN = 1500  # characters that one command of the guide may print: an LLM reads them
 GUIDE = myraflib.guide()
-RECIPES = {part.partition("\n")[0]: "\n".join(re.findall(r"^    (.+)$", part, re.MULTILINE))
-           for part in GUIDE.split("\n## ")[1:] if "\n    " in part}
-SHELL = RECIPES.pop("In the shell")
+PROSE = "\n".join(line for line in GUIDE.splitlines() if not line.startswith("    "))
 
 
 def test_the_guide_is_short() -> None:
@@ -55,84 +54,124 @@ def test_the_help_begins_with_the_guide(words: list[str], capsys: pytest.Capture
     assert "LLMs: run 'myraf guide' first." in " ".join(" ".join(first).split())
 
 
-def calls() -> list[ast.Call]:
-    """Return the calls of methods that stand in the text of the guide, such as ``crop(x, y, width, height)``."""
-    text = GUIDE.partition("## Rules")[2]
-    spans = [re.sub(r"=(?=[,)])", "=0", span) for span in re.findall(r"`([^`\n]+)`", text)]
-    found = [ast.parse(span, mode="eval").body for span in spans if re.fullmatch(r"[\w.]+\(.*\)(\[.+\])?", span)]
-    return [node for call in found for node in ast.walk(call) if isinstance(node, ast.Call)]
+def options(parser: argparse.ArgumentParser, name: str = "") -> dict[str, set[str]]:
+    """Return the options of every command, such as ``stat`` and ``hcalc timing``."""
+    inner = [action for action in parser._actions if isinstance(action, argparse._SubParsersAction)]
+    if not inner:
+        return {name: set(parser._option_string_actions)}
+    return {command: found for action in inner for word, part in action.choices.items()
+            for command, found in options(part, f"{name} {word}".strip()).items()}
 
 
-@pytest.mark.parametrize("call", calls(), ids=ast.unparse)
-def test_what_the_guide_names_exists(call: ast.Call) -> None:
-    if ast.unparse(call.func) in ("help", "QTable.read", "compact"):
-        return
-    owner, _, name = ast.unparse(call.func).rpartition(".")
-    for kind in {"Fits": [Fits], "FitsArray": [FitsArray], "images": [FitsArray]}.get(owner, [Fits, FitsArray]):
-        parameters = [each for each in inspect.signature(getattr(kind, name)).parameters if each != "self"]
-        assert {str(keyword.arg) for keyword in call.keywords} <= set(parameters)
-        for place, given in enumerate(call.args):
-            if owner == "" and isinstance(given, ast.Name) and name != "skys_to_pixels":
-                assert given.id.rstrip("s") == parameters[place].rstrip("s"), f"{kind.__name__}.{name}"
-
-
-def test_the_guide_names_enough() -> None:
-    assert len(calls()) > 12 and len(RECIPES) == 3
-    for gone in ("add", "save_as"):
-        assert not hasattr(Fits, gone)
+def test_what_the_guide_names_exists() -> None:
+    known, others = options(build_parser()), set()
+    spans = re.findall(r"`([^`\n]+)`", PROSE)
+    for span in spans:
+        first, *more = span.removeprefix("myraf ").split()
+        given = {word for word in (first, *more) if re.match(r"--?[a-z]", word)}
+        if first in known:
+            assert given <= known[first], span
+        elif not given or not any(given <= found for found in known.values()):
+            others.add(span)
+    assert len(spans) > 40
+    # Neither a command nor an option: signs, columns, a value of --sort and of --kind, and Python's save_to.
+    assert others == {"&&", "#", "id", "mag", "-mag", "flag", "flat", "save_to"}
 
 
 @pytest.fixture
 def night(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The folder ``night`` with raw images: 3 zeros, 3 darks, 3 flats, and 4 of a field that moves."""
+    """The folder ``night`` with raw images: 3 zeros, 3 darks, 3 flats, and 4 of a field that moves, with its WCS."""
     monkeypatch.chdir(tmp_path)
     make_night(tmp_path / "night", objects=4)
+    for number, path in enumerate(sorted((tmp_path / "night").glob("object-*.fits"))):
+        place = WCS(naxis=2)
+        place.wcs.ctype, place.wcs.crval, place.wcs.cdelt = ["RA---TAN", "DEC--TAN"], [305, 4.63], [-0.0003, 0.0003]
+        place.wcs.crpix = [76 + 0.7 * number, 76 - 0.4 * number]  # pixel (75, 75) of the first image, and as it moves
+        with fits.open(path, mode="update") as hdus:
+            hdus[0].header.update(place.to_header())
     return tmp_path / "night"
 
 
-def test_the_recipes_of_the_guide(night: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def run_the_guide(capsys: pytest.CaptureFixture[str]) -> dict[str, str]:
+    """Do all that the guide shows, from top to bottom, and return what each command printed."""
+    shown, recipe = {}, []
+    for line in [*GUIDE.splitlines(), ""]:
+        if line.startswith("    ") and not line.startswith("    myraf "):
+            recipe.append(line[4:])
+            continue
+        if recipe:
+            exec(compile("\n".join(recipe), "the guide", "exec"), {})
+            recipe = []
+        if line.startswith("    myraf "):
+            capsys.readouterr()
+            code = main(shlex.split(line)[1:])
+            text = capsys.readouterr()
+            assert code == 0, line + text.err
+            shown[line.removeprefix("    myraf ")] = text.out
+    return shown
+
+
+def test_the_guide_from_top_to_bottom(night: Path, capsys: pytest.CaptureFixture[str]) -> None:
     before = {path: path.read_bytes() for path in night.iterdir()}
-    names: dict[str, Any] = {"lat": 36.82, "lon_east": 30.34, "metres": 2500}
-    for title, recipe in RECIPES.items():
-        exec(compile(recipe, title, "exec"), names)
+    shown = run_the_guide(capsys)
     assert {path: path.read_bytes() for path in night.iterdir()} == before  # the raw images are as they were
+    assert len(shown) > 20
+    for line, text in shown.items():
+        assert len(text) <= SHOWN, line
 
-    shown = capsys.readouterr().out.splitlines()
-    assert shown[0].startswith("# rows: 5 of 9, the brightest;") and len(shown) == 9
-    assert [float(value) for value in shown[4].split(",")[1:3]] == pytest.approx((80, 82), abs=0.1)
-    corrected = names["images"][0].data()
+    def said(command: str) -> list[list[str]]:
+        text = next(text for line, text in shown.items() if line.startswith(command))
+        return [row.split(",") for row in text.splitlines() if not row.startswith("#")][1:]
+
+    done = FitsArray.from_pattern("done/*.fits")
+    for folder in ("one", "clean", "edited", "utc", "aligned", "timed", "cropped", "difference", "planes", "frames"):
+        assert len(list(Path(folder).iterdir())) == len(done) == 4, folder
+    corrected = done[0].data()
     assert abs(np.median(corrected[:20]) - np.median(corrected[65:85])) < 5  # as bright at the edge as in the middle
+    assert np.array_equal(corrected, Fits.from_path("one/object-00.fits").data())  # the commands do what Python does
+    assert fits.getheader("utc/object-00.fits")["SITE"] == "TUG"
 
-    table = names["table"]
-    assert len(names["stars"]) == len(STARS) and len(table) == 4 * len(STARS) and set(table["flag"]) == {""}
-    assert list(table["id"][:len(STARS)]) == list(range(1, len(STARS) + 1))
+    assert [float(value) for value in said("daofind")[0][1:3]] == pytest.approx((80, 82), abs=0.1)
+    assert [float(value) for value in said("phot sum.fits")[0][1:3]] == pytest.approx((80, 82), abs=0.1)
+    assert [float(value) for value in said("s2p")[0][:2]] == pytest.approx((75, 75), abs=0.01)
+    assert Path("stars.png").stat().st_size and Path("sum.png").stat().st_size
+    assert fits.getdata("binned/object-00.fits").shape == (40, 50)
+    for path in Path("planes").iterdir():
+        assert any(np.array_equal(fits.getdata(path), image.data()) for image in done)
+
+
+def test_the_light_curve_of_the_guide(night: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    run_the_guide(capsys)
+    table, stars = QTable.read("curve.ecsv"), QTable.read("stars.ecsv")
+    assert len(stars) == len(STARS) and len(table) == 4 * len(STARS)
+    assert table["flag"].mask.all()  # an empty flag in a file, as the guide says
     assert np.allclose(np.unique(np.diff(np.unique(table["MY-BJD_hea"]))) * 1440, 3, atol=0.01)  # minutes
-    xs, ys = (names["stars"][column].value for column in ("x_centroid", "y_centroid"))
+    assert np.all(table["MY-ARMSS_hea"] > 1)
+    xs, ys = (np.asarray(stars[column]) for column in ("x_centroid", "y_centroid"))
     bright, faint = (int(np.argmin(np.hypot(xs - x, ys - y))) + 1 for x, y in ((80, 82), (30, 30)))
     difference = table[table["id"] == bright]["mag"].value - table[table["id"] == faint]["mag"].value
     assert np.allclose(difference, -2.5 * np.log10(2e5 / 9e4), atol=0.02)
 
-    with pytest.raises(OverCorrectionError):
-        names["images"].ccdproc(zero=names["zero"], save_to="again")
-    with pytest.raises(OverwriteError):
-        names["images"].bin(2, save_to="timed")
+
+def test_what_the_guide_says_is_refused(night: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(shlex.split("combine night/zero* --kind zero --output zero.fits")) == 0
+    assert main(shlex.split("ccdproc night/obj* --zero zero.fits -o done")) == 0
+    assert main(shlex.split("ccdproc done/*.fits --zero zero.fits -o again")) == 1  # a second correction
+    assert main(shlex.split("bin done/*.fits --factor 2 -o done")) == 1  # files that are there already
+    Path("done/object-02.fits").write_bytes(Path("done/object-02.fits").read_bytes()[:4000])
+    capsys.readouterr()
+    assert main(shlex.split("bin done/*.fits --factor 2 -o binned")) == 1  # one bad file stops all
+    assert "object-02.fits" in capsys.readouterr().err and not Path("binned/object-03.fits").exists()
 
 
-def test_the_shell_recipe_of_the_guide(night: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    raw = night.with_name("raw")
-    raw.mkdir()
-    for number, name in enumerate("abcd"):
-        (night / f"object-{number:02}.fits").rename(raw / f"{name}.fits")
-    images = FitsArray.from_pattern("night/*.fits").group_by("IMAGETYP")
-    images["zero",].zero_combine("master/zero.fits")
-    images["flat",].flat_combine("master/flat.fits")
-    for line in SHELL.splitlines():
-        words = shlex.split(line)
-        assert words[0] == "myraf" and main(words[1:]) == 0, line
-        assert len(capsys.readouterr().out) < 1500  # what an LLM reads
-    reading = re.search(r"`(QTable\.read\(.+?\))`", GUIDE)
-    assert reading is not None
-    assert len(eval(reading[1], {"QTable": QTable})) == 4 * len(STARS)  # as the guide says it is read
+@pytest.mark.parametrize("count", [5, 20])
+def test_how_low_the_guide_says_that_masters_are(count: int, tmp_path: Path) -> None:
+    random, noise = np.random.default_rng(5), 4.0
+    zeros = FitsArray([Fits.from_data_header(random.normal(1000, noise, (200, 200)).astype(np.float32))
+                       for _ in range(count)])
+    low = (1000 - zeros.zero_combine(tmp_path / "zero.fits").data().mean()) / noise
+    assert 0.05 < low < 0.35
+    assert abs(1000 - zeros.zero_combine(tmp_path / "clipped.fits", reject="avsigclip").data().mean()) < 0.02 * noise
 
 
 # ----- the arguments of MYRaf 3 -----------------------------------------------------------------------

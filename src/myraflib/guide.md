@@ -1,43 +1,68 @@
 # MYRaf 4, for LLMs
 
-Reduces astronomical images and measures stars, as IRAF does. Write Python with `myraflib` and print little. MYRaf 3 worked differently: its `im`, `output=`, `override=`, `add()` and DataFrames are gone.
+Reduces astronomical images and measures stars. Copy these commands, change names and numbers, run several in one step (`&&`). Use `myraf COMMAND --help` only for what is missing.
 
 ## Rules
-- An operation changes the image AND ITS FILE unless you give `save_to="folder"`. Always give it. A file that is there already is an error. `+ - * / **` make a new image in memory.
-- Pixels count from 0, x is the column: `image.data()[y, x]`.
-- `photometry`: give `itime="EXPTIME"`, and `epadu="GAIN"` if the header has it; else magnitudes are for 1 second. Trust only rows with `flag == ""`.
-- `daofind` needs `fwhm`, the width of the stars in pixels. `info(stars=True)` measures it: column `fwhm`.
-- A correction is refused the second time. `force=True` is not the answer.
-- Results are astropy QTables, too long to print. `compact(table)` is short: 20 rows at most, the brightest stars of an image. `compact(table, columns=["id", "mag"], sort="mag", limit=5)` chooses; `"-mag"` sorts from the largest.
-- `solve_field` (astrometry.net, needs a key) and `map_to_sky` (Simbad) use the internet.
+- Without `-o FOLDER` the FILES THEMSELVES change. Copies keep their names; an existing file is an error.
+- A command does the same to every file it gets: find those that need it with `hselect -k KEY`. One bad file stops the batch: leave it out.
+- Pixels count from 0, x is the column.
+- `-f compact` prints 20 rows at most, `--save` writes all: .ecsv, or .csv after a `#` line. `--columns`, `--sort` (`-mag`: largest first) and `--limit` choose.
+- Never `--force` a second correction.
+- Do not calculate results again: tests compare `combine`, `ccdproc`, `arith`, `stat`, `bin`, `phot`, HJD and airmass with IRAF's, and sky positions stay right. `myraf history FILE` says what was done.
+- Master zeros and darks are 0.1 to 0.3 x the noise too low, as IRAF's; not with `--reject avsigclip`.
 
-## Images
-`Fits.from_path(file)` is one image, `FitsArray.from_pattern("night/*.fits")` many, with the same methods. `images[0]`, `images[2:5]`, `images.group_by("FILTER")["V",]`.
-Both: `info()` (what they are: size, filter, exposure, sky position, corrections), `hselect(keys)`, `hedit(keys, values)`, `imstat()`, `crop(x, y, width, height)`, `bin(factor)`, `align(reference)`, `cosmic_clean(gain=, readnoise=)`, `extract()`, `skys_to_pixels("05:41:00 -02:27:00")`, `pixels_to_skys(x, y)`, `show(output="a.png", sources=table)`. More, with examples: `help(Fits.crop)`, `myraf crop --help`.
+## Look
+    myraf group "night/*.fits" -k IMAGETYP FILTER EXPTIME -f compact
+    myraf info "night/*.fits" --columns image size kind filter fwhm --sort -fwhm -f compact
 
-## A night: masters, then correct
-    from myraflib import Fits, FitsArray
-    from myraflib.tables import compact
-    groups = FitsArray.from_pattern("night/*.fits").group_by("IMAGETYP")
-    zero = groups["zero",].zero_combine("master/zero.fits")
-    dark = groups["dark",].zero_correction(zero, save_to="tmp").dark_combine("master/dark.fits")
-    flat = groups["flat",].ccdproc(zero=zero, dark=dark, save_to="tmp").flat_combine("master/flat.fits")
-    images = groups["object",].ccdproc(zero=zero, dark=dark, flat=flat, save_to="reduced")
+## Masters, then correct
+A night by its headers, in Python (`save_to` is `-o`):
 
-## Stars on one image
-    stars = images[0].daofind(fwhm=5, threshold=10)
-    table = images[0].photometry(stars, apertures=5, calgorithm="centroid", itime="EXPTIME")
-    print(compact(table[table["flag"] == ""], limit=5))
+    from myraflib import FitsArray
+    kinds = FitsArray.from_pattern("night/*.fits").group_by("IMAGETYP")
+    zero = kinds["zero",].zero_combine("master/zero.fits")
+    dark = kinds["dark",].zero_correction(zero, save_to="tmp").dark_combine("master/dark.fits")
+    for (band,), flats in kinds["flat",].group_by("FILTER").items():
+        flat = flats.ccdproc(zero=zero, dark=dark, save_to="tmp").flat_combine(f"master/flat-{band}.fits")
+        kinds["object",].group_by("FILTER")[band,].ccdproc(zero=zero, dark=dark, flat=flat, save_to="done")
 
-## A light curve
-    timed = images.set_timing(target="20:20:00 +04:38:00", location=(lat, lon_east, metres), save_to="timed")
-    table = timed.photometry(stars, track=True, apertures=5, itime="EXPTIME", epadu="GAIN", headers=["MY-BJD"])
-`track` follows the stars, so the images need not be aligned. `stars` come from the first image; `id` 1, 2, ... is their order. The time is in `MY-BJD_hea`. Subtract the `mag` of a comparison star.
+One by one (also `--kind dark`, `flat`):
 
-## In the shell
-`-o folder` is `save_to`. `-f compact` prints a short table, and `--save` writes all of it to a file, for `QTable.read("phot.ecsv")`. `--columns id mag --sort mag --limit 5` chooses; `--sort -mag` has the largest first.
+    myraf combine "night/zero*" --kind zero --output zero.fits
+    myraf ccdproc "night/obj*" --zero zero.fits --dark master/dark.fits --flat master/flat-V.fits -o one
 
-    myraf ccdproc raw/*.fits --zero master/zero.fits --flat master/flat.fits -o done
-    myraf info done/a.fits --stars -f compact
-    myraf daofind done/a.fits --fwhm 5 --threshold 10 -f compact --save stars.ecsv
-    myraf phot done/*.fits -p stars.ecsv --track -a 5 --itime EXPTIME -f compact --save phot.ecsv
+## Cosmic rays, headers
+    myraf clean "done/*.fits" --gain 1.5 --readnoise 6 --no-gain-apply -o clean
+    myraf hedit "done/*.fits" -k OBSERVER -v "A. Reader" -k SITE -v TUG -o edited
+    myraf hcalc shift "edited/*.fits" --amount -3 --unit h --output-key DATE-OBS -o utc
+
+## Align, combine, measure stars
+    myraf align "done/*.fits" -o aligned
+    myraf combine "aligned/*.fits" --output sum.fits
+    myraf daofind sum.fits --fwhm 5 --threshold 10 --save stars.ecsv --limit 5 -f compact
+    myraf phot sum.fits -p stars.ecsv -a 3 5 --itime EXPTIME --epadu GAIN --save phot.ecsv --sort mag --limit 9 -f compact
+    myraf background sum.fits
+    myraf show sum.fits -p stars.ecsv --output stars.png
+`--fwhm` is what `info` measured. `phot` has a row for each star and aperture: trust those with an empty `flag` (masked when read from a file). Without `--itime` magnitudes are for 1 second. `align` fills borders with the last pixel.
+
+## Light curve
+    myraf hcalc timing "done/*.fits" --target "20:20:00 +04:38:00" --site 36.82 30.34 2500 -o timed --limit 1 -f compact
+    myraf phot "timed/*.fits" -p stars.ecsv --track -a 5 --itime EXPTIME --epadu GAIN --headers MY-BJD MY-ARMSS --save curve.ecsv --limit 2 -f compact
+`--site`: north, east, metres. MY-BJD is TDB, mid-exposure. `--track` follows the stars; with a WCS `--sky "RA DEC"`, once for each star, does too. Then subtract the `mag` of two `id`s.
+
+## Pixels and sky
+    myraf s2p sum.fits --sky "305.0 4.63" --sky "305.01 4.64" -f compact
+    myraf p2s sum.fits --xy 75 28
+    myraf value sum.fits --xy 75 28
+    myraf crop "done/*.fits" --x 20 --y 30 --width 100 --height 80 -o cropped
+    myraf bin "cropped/*.fits" --factor 2 -o binned
+    myraf arith "done/*.fits" sub sum.fits -o difference
+Also `arith FILE div 2`, `rotate -d 90`, `shift --dx 3.5 --dy -2`. `map2sky` and `solve` need the internet.
+
+## Pictures, videos, cubes
+    myraf convert sum.fits --to png --output sum.png
+    myraf convert "done/*.fits" --to mp4 --fps 5 --limits 200 900 --output night.mp4
+    myraf convert "done/*.fits" --to cube --output cube.fits
+    myraf from-video night.mp4 --start-time 2026-07-15T21:00:00 -o frames
+    myraf from-cube cube.fits -o planes
+Also `--to adv`, `from-adv`, `from-image`. Row 0 is the bottom of a picture.

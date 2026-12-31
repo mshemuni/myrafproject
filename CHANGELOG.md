@@ -61,7 +61,7 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
   write files take `--format json` and say which files they wrote.
 - The tables of `extract`, `daofind` and `background_level` have their options in `meta`, as those of photometry have.
 - A short guide for LLMs that work with MYRaf comes with it: `myraf guide` prints it, and `myraf --help` names it in its
-  first lines.
+  first lines. It has a command, ready to copy, for each usual job.
 
 ### Changed
 
