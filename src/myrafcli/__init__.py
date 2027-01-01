@@ -98,14 +98,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not hasattr(args, "func"):
         parser.print_help()
         return 0
-    args.warned = []
+    args.warned, args.summary = [], []
     logging.basicConfig(level=args.log_level, format="%(levelname)s: %(name)s: %(message)s")
     try:
         from myraflib import temp
 
         if hasattr(args, "format"):
             args.format = _common.table_format(args)
-        with _common.warnings_kept(args):
+        with _common.warnings_kept(args), _common.summary_kept(args):
             temp.auto_clean()
             return int(args.func(args))
     except KeyboardInterrupt:
@@ -140,7 +140,7 @@ def _parsed(parser: argparse.ArgumentParser, words: Sequence[str]) -> argparse.N
         parser.error(f"unrecognized arguments: {' '.join(unknown)}")
     except _WrongWords as exc:
         if (prints or exc.prints) and _common.format_in(words) == "json":
-            _common.print_error(argparse.Namespace(format="json", warned=[]), "UsageError", exc.message)
+            _common.print_error(argparse.Namespace(format="json", warned=[], summary=[]), "UsageError", exc.message)
         raise
 
 

@@ -6,8 +6,11 @@ Also what else is there for LLMs: errors that say what took the place of MYRaf 3
 
 import argparse
 import importlib.util
+import os
 import re
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -141,6 +144,20 @@ def test_the_guide_from_top_to_bottom(night: Path, capsys: pytest.CaptureFixture
     assert fits.getdata("binned/object-00.fits").shape == (40, 50)
     for path in Path("planes").iterdir():
         assert any(np.array_equal(fits.getdata(path), image.data()) for image in done)
+
+
+def test_the_recipe_says_what_it_did(night: Path, tmp_path: Path) -> None:
+    """An LLM that runs it as it is sees the numbers that others measured with scripts of their own (issue #217)."""
+    recipe = next(re.finditer(r"(?:^    (?!myraf ).+\n)+", GUIDE, re.MULTILINE))[0].replace("\n    ", "\n").strip()
+    home = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}  # away from the user's settings
+    done = subprocess.run([sys.executable, "-c", recipe], env=os.environ | home, capture_output=True, text=True,
+                          encoding="utf-8")
+    assert not done.returncode and not done.stdout, done.stderr
+    said = [line.removeprefix("INFO:myraflib.summary:") for line in done.stderr.splitlines()]
+    assert [line.partition(":")[0] for line in said] == [
+        "master/zero.fits", *(f"dark-{number}.fits" for number in range(3)), "master/dark.fits",
+        *(f"flat-{number}.fits" for number in range(3)), "master/flat-V.fits", "4 images"]
+    assert said[-1].startswith("4 images: zero, 1 x dark, flat: median ") and len(done.stderr) < SHOWN
 
 
 def test_the_light_curve_of_the_guide(night: Path, capsys: pytest.CaptureFixture[str]) -> None:

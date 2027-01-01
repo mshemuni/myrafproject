@@ -78,6 +78,7 @@ tools: a command starts with its own defaults, whatever was used last in the win
 Log
 ---
 
-:menuselection:`Tools --> Log` shows what MYRaf did, with the time, and every message and error. Filter it by words, or see
-only the errors. If something goes wrong, :guilabel:`Copy` takes it to your
+:menuselection:`Tools --> Log` shows what MYRaf did, with the time, and every message and error. After combining, correcting and
+cleaning it has the numbers that one would look at first; :doc:`/cli/combine`, :doc:`/cli/ccdproc` and :doc:`/cli/clean`
+explain them. Filter it by words, or see only the errors. If something goes wrong, :guilabel:`Copy` takes it to your
 `problem report <https://github.com/myrafproject/myrafproject/issues>`_. *Log* in the settings says how much is written.

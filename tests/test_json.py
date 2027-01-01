@@ -213,6 +213,8 @@ def test_times_are_a_table_and_files(capsys: pytest.CaptureFixture[str], images:
 def test_commands_with_an_output(capsys: pytest.CaptureFixture[str], images: list[str], words: str,
                                  files: str) -> None:
     code, said, _ = run(capsys, *words.split(), "-f", "json")
+    assert words.startswith("combine") == ("summary" in said)  # see test_summary.py
+    said.pop("summary", None)
     assert code == 0 and said == {"files": whole(*files.split()), "in_place": False, "warnings": []}
     assert all(Path(file).is_file() for file in said["files"])
 

@@ -49,7 +49,7 @@ def test_ccd_like(ccd: CCDData) -> None:
     lambda ccd: _geometry.rotate(ccd, 5, match_iraf=True),
     lambda ccd: _detection.background_map(ccd, 16),
     lambda ccd: _calibration.zero_correction(ccd, ccd, "zero.fits"),
-    lambda ccd: _calibration.cosmic_clean(ccd),
+    lambda ccd: _calibration.cosmic_clean(ccd)[0],
     lambda ccd: _calibration.combine([ccd, ccd]),
 ], ids=["ccd_like", "imarith", "crop", "shift", "shift like IRAF", "rotate like IRAF", "background", "zero", "cosmic",
         "combine"])

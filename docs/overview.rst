@@ -374,3 +374,26 @@ overwrite True
 Things worth knowing that are not errors go to Python's :mod:`logging`, under the name ``myraflib``. A script shows them with
 ``logging.basicConfig(level="INFO")``, the command line with ``myraf --log-level INFO``, and the window in
 :menuselection:`Tools --> Log`.
+
+.. _what-was-done:
+
+What was done
+-------------
+
+Combining, the corrections and ``cosmic_clean`` log what they did, in the numbers that one would look at first. A script shows
+it like this:
+
+.. code-block:: python
+
+   import logging
+
+   logging.basicConfig(level="INFO")
+   images.ccdproc(zero=zero, dark=dark, flat=flat, save_to="reduced")
+
+.. code-block:: text
+
+   INFO:myraflib.summary:4 images: zero, 5 x dark, flat: median 1500 -> 1251 to 1252 adu, corners/middle 1.000 -> 1.001 to 1.002
+
+The commands print the same lines without being asked, and :doc:`cli/combine`, :doc:`cli/ccdproc` and :doc:`cli/clean` explain
+the numbers. Up to three images have a line each, and more have one for all. With the level ``DEBUG`` for the logger
+``myraflib.summary`` each image has its own. If nobody asks for these lines, nothing is measured.

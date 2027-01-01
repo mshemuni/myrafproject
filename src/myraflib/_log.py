@@ -9,6 +9,9 @@ once, with the number of images::
 Two warnings are the same when they differ only in numbers and in the name of the image. A value in quotes, such as a
 unit that cannot be read, is a cause of its own. With the level ``DEBUG`` nothing waits: each image has its own line.
 
+What an operation did to each image, in numbers, waits in the same way (:func:`done`), but is only said when there was
+no error. The logger :data:`SUMMARY` says it; ``_summary`` measures it and finds the words.
+
 A worker process says nothing itself: :func:`sending` sends it to the main process, which goes on with
 :func:`received`, as if it had been said there. All of this is about one thread, as batches in others have their own
 warnings.
@@ -20,27 +23,38 @@ import logging
 import re
 import threading
 import warnings
-from collections.abc import Callable, Iterable, Iterator, MutableMapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 PACKAGE = "myraflib"
+SUMMARY = "myraflib.summary"  # the logger that says what an operation did
 NAMED = 3  # up to so many images are all named
 # What may differ in the same warning: the name of a FITS file, and a number; but not a value in quotes, which is kept.
 DETAIL = re.compile(r"((?<!\w)'[^']*')|\S+\.(?:fits|fit|fts)(?:\.\w+)?(?:\[\w+\])?|[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?")
 
-type Sender = Callable[[str, int, str, str], None]
-"""Called in a worker with the name of the logger, the level, the text and the label of the image."""
+
+class Numbers(Protocol):
+    """What was done to one image, in numbers."""
+
+    @staticmethod
+    def text(images: Sequence[Any]) -> str:
+        """Return in words what was done to one image, or to several, from the numbers of each."""
+
+
+type Sender = Callable[[str, int, str | Numbers, str], None]
+"""Called in a worker with the name of the logger, the level, the text or the numbers, and the label of the image."""
 
 
 class _Batch:
-    """The warnings about the images of a batch, those that are the same together."""
+    """The warnings about the images of a batch, those that are the same together, and what was done to each."""
 
     def __init__(self, labels: Iterable[str]) -> None:
         self.places = {label: place for place, label in enumerate(dict.fromkeys(labels))}
         self.found: dict[tuple[str, int, str], dict[str, str]] = {}  # the text for each image
+        self.done: list[tuple[str, Numbers]] = []
 
     def add(self, name: str, level: int, text: str, label: str) -> None:
         cause = DETAIL.sub(lambda found: found[1] or "", text.replace(label, "").replace(_short(label), ""))
@@ -49,10 +63,19 @@ class _Batch:
     def say(self) -> None:
         for (name, level, _), texts in self.found.items():
             logging.getLogger(name).log(level, "%s", self._line(texts))
+        done = sorted(self.done, key=lambda one: self._place(one[0]))
+        if len(done) <= NAMED:
+            for label, numbers in done:
+                _say_done(_short(label), [numbers])
+        else:
+            _say_done(f"{len(done)} images", [numbers for _, numbers in done])
+
+    def _place(self, label: str) -> int:
+        return self.places.get(label, len(self.places))
 
     def _line(self, texts: dict[str, str]) -> str:
         """Return the text of the first image, and how many images it is about."""
-        labels = sorted(texts, key=lambda label: self.places.get(label, len(self.places)))
+        labels = sorted(texts, key=self._place)
         text, names, inside = texts[labels[0]], [_short(label) for label in labels], set(labels) <= self.places.keys()
         if len(names) == 1 and (names[0] in text or inside and len(self.places) == 1):
             return text  # it says itself which image it is, or there is only one
@@ -102,17 +125,22 @@ def _short(label: str) -> str:
     return Path(label).name
 
 
-def level() -> int:
-    """Return the level from which a worker process sends what it says: warnings, or all with ``DEBUG``."""
+def levels() -> dict[str, int]:
+    """Return the levels from which a worker process sends what its loggers say.
+
+    These are warnings, or all with ``DEBUG``, and what was done if somebody listens to that here.
+    """
     now = logging.getLogger(PACKAGE).getEffectiveLevel()
-    return now if now <= logging.DEBUG else max(now, logging.WARNING)
+    return {PACKAGE: now if now <= logging.DEBUG else max(now, logging.WARNING),
+            SUMMARY: logging.INFO if logging.getLogger(SUMMARY).isEnabledFor(logging.INFO) else logging.WARNING}
 
 
 @contextmanager
 def batch(labels: Iterable[str]) -> Iterator[None]:
     """Say the same warnings about images once, at the end, also after an error. ``labels`` are those of the images.
 
-    An operation may do several things with its images, one after another: a batch in a batch is part of it.
+    What was done to them is said, too, but not after an error. An operation may do several things with its images, one
+    after another: a batch in a batch is part of it.
     """
     if _here.batch is not None:
         yield
@@ -120,6 +148,9 @@ def batch(labels: Iterable[str]) -> Iterator[None]:
     _here.batch = found = _Batch(labels)
     try:
         yield
+    except BaseException:
+        found.done.clear()
+        raise
     finally:
         _here.batch = None
         found.say()
@@ -145,8 +176,28 @@ def image(label: str) -> Iterator[None]:
         _here.label = before
 
 
-def received(name: str, level: int, text: str, label: str, process: int | None = None) -> None:
-    """Take a warning about the image ``label``, from here or from the worker ``process``: it waits, or is said."""
+def done(label: str, numbers: Numbers) -> None:
+    """Take what was done to the image ``label``: it is said when the operation is over, or now with ``DEBUG``."""
+    if _here.send is not None:
+        _here.send(SUMMARY, logging.INFO, numbers, label)
+    elif _here.batch is not None and not logging.getLogger(SUMMARY).isEnabledFor(logging.DEBUG):
+        _here.batch.done.append((label, numbers))
+    else:
+        _say_done(_short(label), [numbers])
+
+
+def _say_done(name: str, images: Sequence[Numbers]) -> None:
+    logging.getLogger(SUMMARY).info("%s: %s", name, images[0].text(images))
+
+
+def received(name: str, level: int, text: str | Numbers, label: str, process: int | None = None) -> None:
+    """Take a warning about the image ``label``, from here or from the worker ``process``: it waits, or is said.
+
+    What a worker did comes in the same way, with its numbers in place of a text.
+    """
+    if not isinstance(text, str):
+        done(label, text)
+        return
     if _here.batch is not None and level >= logging.WARNING and not logging.getLogger(PACKAGE).isEnabledFor(
             logging.DEBUG):
         _here.batch.add(name, level, text, label)
@@ -157,19 +208,22 @@ def received(name: str, level: int, text: str, label: str, process: int | None =
 
 
 @contextmanager
-def sending(send: Sender) -> Iterator[Callable[[int], None]]:
+def sending(send: Sender) -> Iterator[Callable[[Mapping[str, int]], None]]:
     """Send all that this thread, the one of a worker, has to say, and the warnings of other packages.
 
-    Gives a function that sets the level from which on it is sent.
+    Gives a function that sets the :func:`levels` from which on it is sent.
     """
     def show(message: Warning | str, category: type[Warning], *_: Any, **__: Any) -> None:
         send("py.warnings", logging.WARNING, f"{category.__name__}: {message}", _here.label)
 
-    package = logging.getLogger(PACKAGE)
-    before, shown = package.level, warnings.showwarning
+    def set_levels(levels: Mapping[str, int]) -> None:
+        for name, level in levels.items():
+            logging.getLogger(name).setLevel(level)
+
+    before, shown = {name: logging.getLogger(name).level for name in (PACKAGE, SUMMARY)}, warnings.showwarning
     _here.send, warnings.showwarning = send, show
     try:
-        yield package.setLevel
+        yield set_levels
     finally:
         _here.send, warnings.showwarning = None, shown
-        package.setLevel(before)
+        set_levels(before)

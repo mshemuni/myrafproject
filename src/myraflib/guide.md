@@ -1,14 +1,14 @@
 # MYRaf 4, for LLMs
 
-Reduces astronomical images and measures stars. Copy these commands, change names and numbers, run several in one step (`&&`). Use `myraf COMMAND --help` only for what is missing.
+Copy these commands, change names and numbers; several in one step (`&&`). `myraf COMMAND --help` only for what is missing.
 
 ## Rules
 - Without `-o FOLDER` the FILES THEMSELVES change. Copies keep their names; an existing file is an error.
 - A command does the same to every file it gets: find those that need it with `hselect -k KEY`. One bad file stops the batch: leave it out.
 - Pixels count from 0, x is the column.
 - `-f compact` prints 20 rows at most, `--save` writes all: .ecsv, or .csv after a `#` line. `--columns`, `--sort` (`-mag`: largest first) and `--limit` choose.
-- Never `--force` a second correction.
-- Do not calculate results again: tests compare `combine`, `ccdproc`, `arith`, `stat`, `bin`, `phot`, HJD and airmass with IRAF's, and sky positions stay right. `myraf history FILE` says what was done.
+- Never `--force` a correction.
+- Do not calculate results again: tests compare `combine`, `ccdproc`, `arith`, `stat`, `bin`, `phot`, HJD and airmass with IRAF's; sky positions stay right. `combine`, `ccdproc` and `clean` print what to check.
 - Master zeros and darks are 0.1 to 0.3 x the noise too low, as IRAF's; not with `--reject avsigclip`.
 
 ## Look
@@ -18,7 +18,9 @@ Reduces astronomical images and measures stars. Copy these commands, change name
 ## Masters, then correct
 A night by its headers, in Python (`save_to` is `-o`):
 
+    import logging
     from myraflib import FitsArray
+    logging.basicConfig(level="INFO")
     kinds = FitsArray.from_pattern("night/*.fits").group_by("IMAGETYP")
     zero = kinds["zero",].zero_combine("master/zero.fits")
     dark = kinds["dark",].zero_correction(zero, save_to="tmp").dark_combine("master/dark.fits")

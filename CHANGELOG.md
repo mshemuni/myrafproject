@@ -60,6 +60,10 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
   was placed with `phot --track`, and the warnings. An error is JSON, too, with its kind and what helps. Commands that
   write files take `--format json` and say which files they wrote.
 - The tables of `extract`, `daofind` and `background_level` have their options in `meta`, as those of photometry have.
+- Combining, correcting and cosmic-ray cleaning say what they did, in the numbers that one would look at first: how much was
+  left out, median and noise before and after, the factor of the dark, how bright the corners are against the middle, how
+  many cosmic rays there were and which stars they hit. The commands print it, `--format json` has it under `summary`, the
+  window has it in its log, and a script gets it with `logging.basicConfig(level="INFO")`.
 - A short guide for LLMs that work with MYRaf comes with it: `myraf guide` prints it, and `myraf --help` names it in its
   first lines. It has a command, ready to copy, for each usual job.
 

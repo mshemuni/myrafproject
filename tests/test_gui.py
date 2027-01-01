@@ -628,6 +628,22 @@ def test_the_log_has_the_warnings_of_workers_once(config_folder: Path, frames: l
         handler.close()
 
 
+def test_the_log_has_what_was_done(config_folder: Path, frames: list[Path], tmp_path: Path) -> None:
+    """The numbers to check (issue #217), at the level that the log has when nobody changed it."""
+    handler = app.setup_logging()
+    try:
+        images = FitsArray.from_paths(frames, workers=1)
+        images.zero_correction(images[0], save_to=tmp_path / "corrected")
+        handler.flush()
+        (line,) = [line for line in (config_folder / app.LOG_FILE).read_text().splitlines() if "summary" in line]
+        assert " INFO " in line and " myraflib.summary: 4 images: zero: median " in line
+    finally:
+        for name in app.PACKAGES:
+            logging.getLogger(name).removeHandler(handler)
+            logging.getLogger(name).setLevel(logging.NOTSET)
+        handler.close()
+
+
 def test_without_a_log_file_the_log_goes_to_the_terminal(cannot_store: None,
                                                          capsys: pytest.CaptureFixture[str]) -> None:
     handler = app.setup_logging()

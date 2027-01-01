@@ -22,7 +22,7 @@ from astropy.table import QTable
 
 from myraflib import (
     _astrometry, _calibration, _convert, _extensions, _geometry, _header, _imcombine, _log, _photometry, _plotting,
-    _readers, _storage, _timing, _worker, _writing, temp,
+    _readers, _storage, _summary, _timing, _worker, _writing, temp,
 )
 from myraflib._batch import Batch, stack
 from myraflib._operation import Operators, makes_file, makes_images
@@ -766,6 +766,7 @@ class FitsArray(Batch, Operators):
 
         The result is float32, with the header and the WCS of the first image, the number of
         images in ``NCOMBINE``, and the mean ``EXPTIME`` and ``DARKTIME``. Masked pixels are left out.
+        Python's log has the numbers to check, such as the noise before and after: see :ref:`what-was-done`.
 
         The images need not fit in the memory together: of files that are too large for the budget
         (:func:`myraflib.temp.budget_bytes`) some lines are read at a time.
@@ -846,21 +847,25 @@ class FitsArray(Batch, Operators):
         target = Path(save_to)
         Checker.overwrite([target], overwrite)  # before the work, not after it
         labels, parts, samples, lowest = self.labels(), self._parts(), None, None
+        summary = _summary.Combining(self._images[0]._pixel_count())
         if len(parts) > 1 and (minreplace is not None or params["scale"] in STATISTICS):
             samples = self._each("_sample", desc=name, parallel=True)  # a level is that of a whole image
         made = []
         for lines in parts:
             ccds = self._each("_lines", lines, desc=name)
+            summary.read(ccds)
             if minreplace is not None and lowest is None:
                 samples = samples or [_imcombine.sample(ccd.data, ccd.mask) for ccd in ccds]
                 lowest = _calibration.lowest_values(ccds, samples, minreplace, labels)
             made.append(_calibration.combine(ccds, **params, labels=labels, samples=samples, lowest=lowest,
-                                             check=lambda: _worker.check_cancel(self.cancel)))
+                                             check=lambda: _worker.check_cancel(self.cancel), count=summary.count))
             del ccds  # before the next lines are read
         if minreplace is not None:
             params = {**params, "minreplace": minreplace}
-        result = self._images[0]._derived(_calibration.joined(made), name, {"images": labels, **params})
-        return result.save(target, overwrite)
+        combined = _calibration.joined(made)
+        result = self._images[0]._derived(combined, name, {"images": labels, **params}).save(target, overwrite)
+        summary.say(save_to, combined, params["method"], params["reject"], params["scale"])
+        return result
 
     def _parts(self) -> list[slice]:
         """Return the lines of these images, which must be of one size, in parts to read one after the other.

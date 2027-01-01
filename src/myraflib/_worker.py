@@ -19,7 +19,8 @@ data, header, WCS, mask and uncertainty). For each frame the worker answers:
 - ``("value", index, value)``: any other result (tables, timings, ...);
 - ``("error", index, exception)``: the frame failed; the rest of the chunk is skipped;
 
-``("log", None, (logger, level, text, label))`` can come at any time: what the worker has to say (see ``_log``);
+``("log", None, (logger, level, text, label))`` can come at any time: what the worker has to say, or in place of the
+text the numbers of what it did (see ``_log``);
 
 then ``("done",)`` when the chunk is over.
 
@@ -81,13 +82,13 @@ def serve(tasks: IO[bytes], answers: IO[bytes]) -> None:
         pickle.dump(message, answers, protocol=pickle.HIGHEST_PROTOCOL)
         answers.flush()
 
-    with _log.sending(lambda *said: send(("log", None, said))) as set_level:
+    with _log.sending(lambda *said: send(("log", None, said))) as set_levels:
         while True:
             try:
                 task = pickle.load(tasks)
             except EOFError:
                 return
-            set_level(task["level"])
+            set_levels(task["levels"])
             _answer(task, send)
 
 
@@ -343,7 +344,7 @@ def run(method: str, frames: Sequence[Any], args: Sequence[Any], kwargs: dict[st
     try:
         with pool.lend(len(runs)) as processes:
             for process, run_ in zip(processes, runs, strict=True):
-                process.send({"method": method, "args": list(args), "kwargs": kwargs, "level": _log.level(),
+                process.send({"method": method, "args": list(args), "kwargs": kwargs, "levels": _log.levels(),
                               "frames": [(index, frames[index], extras[index], outputs[index]) for index in run_]})
             waiting = set(range(len(processes)))
             while waiting:
