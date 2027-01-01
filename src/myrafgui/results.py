@@ -42,8 +42,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-FILE_COLUMNS = ("image", "file")  # shown by file name, the folder in the tooltip
-CONDITION = re.compile(r'([A-Za-z_][\w-]*)\s*(<=|>=|!=|==|=|<|>)\s*("[^"]*"|[^\s"]*)')
+CONDITION = re.compile(r'([A-Za-z_][\w.-]*)\s*(<=|>=|!=|==|=|<|>)\s*("[^"]*"|[^\s"]*)')
 FORMATS = {  # what the dialog says of the kinds of files in TABLE_FILES
     ".ecsv": "ECSV, keeps units, times and sky positions",
     ".csv": "CSV",
@@ -117,7 +116,7 @@ class TableModel(QtCore.QAbstractTableModel):
         column, row = index.column(), int(self.rows[index.row()])
         if role == QtCore.Qt.ItemDataRole.DisplayRole:
             text = self.text(row, column)
-            return Path(text).name if self.names[column] in FILE_COLUMNS else text
+            return Path(text).name if self.names[column] == "image" else text  # the folder is in the tooltip
         if role == QtCore.Qt.ItemDataRole.ToolTipRole:
             return self.text(row, column, full=True)
         if role == QtCore.Qt.ItemDataRole.TextAlignmentRole:

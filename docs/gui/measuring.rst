@@ -73,6 +73,8 @@ Photometry
 - *Measurement* says how. The ones to look at first:
 
   - *Apertures* are the radii in pixels, one or several, such as ``3 5 8``. About the FWHM of the stars is a good start.
+    Each aperture has a row of its own in the table. With *One row for each star* they are beside each other, as ``mag_3``
+    and ``mag_5``.
   - *Sky ring* is where the sky is measured: its inner radius, which should be well outside the star, and its width.
   - *Exposure time* is the header keyword that has it, such as ``EXPTIME``. Only with it are the magnitudes and the times in
     the table right. An empty field stands for 1 second, and a message says so when ``EXPTIME`` has another one.

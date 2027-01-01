@@ -79,7 +79,7 @@ def test_what_the_guide_names_exists() -> None:
             others.add(span)
     assert len(spans) > 40
     # Neither a command nor an option: signs, columns, a value of --sort and of --kind, and Python's save_to.
-    assert others == {"&&", "#", "id", "mag", "-mag", "flag", "flat", "save_to"}
+    assert others == {"&&", "#", "id", "mag", "-mag", "flag", "mag_3", "flag_3", "flat", "save_to"}
 
 
 @pytest.fixture

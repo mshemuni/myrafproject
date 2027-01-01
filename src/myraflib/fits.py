@@ -834,6 +834,7 @@ class Fits(StoredImage, Operators):
         annulus: float = 10.0, dannulus: float = 10.0, zmag: float = 25.0, itime: float | str | None = None,
         epadu: float | str = 1.0, readnoise: float = 0.0, calgorithm: CenterAlgorithm = "none", cbox: float = 5.0,
         salgorithm: SkyAlgorithm = "mode", headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
+        wide: bool = False,
     ) -> QTable:
         """Measure the brightness of stars in round apertures, like IRAF ``phot``; return a table.
 
@@ -853,11 +854,13 @@ class Fits(StoredImage, Operators):
           centre in a box of ``cbox`` pixels.
         - ``headers``: header keywords to add as columns, named ``<KEYWORD>_hea``.
         - ``fwhm_gauss``: also fit a 2-D Gaussian to every star, which is slow.
+        - ``wide``: one row for each star, also with several apertures. What depends on the aperture has
+          its radius in its name: ``mag_4``, ``mag_6``.
         - ``readnoise``: only noted in the table; as in IRAF, it does not change the errors.
 
         There is one row per star and aperture, with these columns:
 
-        - ``order``, ``file``, ``method``: the image's number in a batch, its label, and how it was
+        - ``order``, ``image``, ``method``: the image's number in a batch, its label, and how it was
           measured; ``datetime``: the middle of its exposure, which is ``DATE-AVG`` or, without it,
           ``DATE-OBS`` plus half of ``itime``.
         - ``id``, ``x``, ``y``: the star's number and the position given; ``x_centroid``, ``y_centroid``, ``ra``,
@@ -884,12 +887,23 @@ class Fits(StoredImage, Operators):
           1      6.0 331517.51  11.2    0.02
           2      4.0 430186.81 10.92    0.01
           2      6.0 516657.76 10.72    0.01
+
+        With ``wide=True`` a star has one row. :func:`myraflib.choices.wide_columns` gives the names:
+
+        >>> table = Fits.sample().photometry([(107, 519), (325, 590)], apertures=[4, 6], wide=True)
+        >>> table.round(2)
+        >>> print(table["id", "mag_4", "mag_6"])
+         id mag_4 mag_6
+             mag   mag
+        --- ----- -----
+          1 11.31  11.2
+          2 10.92 10.72
         """
         x_values, y_values = self._pixels(xs, ys)
         return _photometry.photometry(
             self._loaded(), x_values, y_values, apertures=apertures, annulus=annulus, dannulus=dannulus, zmag=zmag,
             itime=itime, epadu=epadu, readnoise=readnoise, calgorithm=calgorithm, cbox=cbox,
-            salgorithm=salgorithm, headers=headers, fwhm_gauss=fwhm_gauss, file=self._label,
+            salgorithm=salgorithm, headers=headers, fwhm_gauss=fwhm_gauss, wide=wide, file=self._label,
         )
 
     def _tracked_photometry(self, reference_xy: Any, reference_sources: Any, reference_wcs: Any,

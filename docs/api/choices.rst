@@ -83,3 +83,6 @@ Result tables
 .. autodata:: STAR_COLUMNS
 .. autodata:: TABLE_COLUMNS
    :no-value:
+.. autodata:: APERTURE_COLUMNS
+.. autofunction:: aperture_column
+.. autofunction:: wide_columns

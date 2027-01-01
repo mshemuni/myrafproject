@@ -80,6 +80,9 @@ def test_tracking_given_positions_and_a_reference(moved_frames: tuple[FitsArray,
     assert list(rows["id"]) == [1, 1, 2, 2]  # in the order given, one row per aperture
     found = np.column_stack([rows["x_centroid"].value, rows["y_centroid"].value])[::2]
     assert np.max(np.hypot(*(found - truths[1][[5, 2]]).T)) < 0.5
+    wide = frames.photometry(wanted[:, 0], wanted[:, 1], track=True, apertures=[2.0, 4.0], wide=True)
+    assert list(wide["id"]) == [1, 2] * 3 and wide.meta["tracking"] == table.meta["tracking"]
+    np.testing.assert_array_equal(wide["flux_4"].value, table["flux"].value[1::2])
     same = frames.photometry(wanted[:, 0], wanted[:, 1], track=True, reference=-3, apertures=[2.0, 4.0])
     np.testing.assert_allclose(same["flux"].value, table["flux"].value)  # -3 is the first image
     outside = frames[1]
@@ -133,6 +136,10 @@ def test_wcs_fallback_keeps_the_ids_centring_finds() -> None:
     assert list(rows["id"].mask) == [False, False, False, True, True]  # stars 4 and 5 are not there
     found = np.column_stack([rows["x_centroid"].value, rows["y_centroid"].value])[:3]
     assert np.max(np.hypot(*(found - few).T)) < 0.5
+    for wide, apertures in ((False, 2), (True, 1)):  # how many rows each star has
+        table = FitsArray([reference, frame]).photometry(STARS[:5, 0], STARS[:5, 1], track=True, apertures=[2, 4],
+                                                         wide=wide)
+        assert list(table["id"].mask) == [False] * 8 * apertures + [True] * 2 * apertures
 
 
 @pytest.mark.usefixtures("no_match")

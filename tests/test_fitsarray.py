@@ -340,17 +340,18 @@ def test_photometry_order_and_files() -> None:
     images = FitsArray([Fits.from_data_header(_star()), Fits.from_data_header(_star(flux=1e5))])
     table = images.photometry(20.3, 18.7, apertures=4.0, annulus=8.0, dannulus=4.0)
     assert table["order"].tolist() == [1, 2]
-    assert table["file"].tolist() == images.labels()
+    assert table["image"].tolist() == images.labels()
     assert table["flux"][1] > table["flux"][0]
 
 
-def test_photometry_with_header_values_that_differ() -> None:
+@pytest.mark.parametrize("wide", [False, True])
+def test_photometry_with_header_values_that_differ(wide: bool) -> None:
     """The images are measured before their tables are joined, so this must not fail."""
     def image(**keys: object) -> Fits:
         return Fits.from_data_header(_star(), fits.Header(keys))
 
     images = FitsArray([image(RA=10.5, GAIN=2, SITE="A", DOME=True), image(GAIN="high", DOME=1.5), image(RA=11)])
-    table = images.photometry(20.3, 18.7, headers=["RA", "GAIN", "SITE", "DOME", "NONE"])
+    table = images.photometry(20.3, 18.7, headers=["RA", "GAIN", "SITE", "DOME", "NONE"], wide=wide)
     assert table["RA_hea"].tolist() == [10.5, None, 11] and table["RA_hea"].dtype.kind == "f"
     assert table["GAIN_hea"].tolist() == ["2", "high", None]  # a number and a text: both are text
     assert table["SITE_hea"].tolist() == ["A", None, None]

@@ -124,6 +124,7 @@ class ImageOps(Protocol):
         annulus: float = ..., dannulus: float = ..., zmag: float = ..., itime: float | str | None = ...,
         epadu: float | str = ..., readnoise: float = ..., calgorithm: CenterAlgorithm = ..., cbox: float = ...,
         salgorithm: SkyAlgorithm = ..., headers: Sequence[str] | None = ..., fwhm_gauss: bool = ...,
+        wide: bool = ...,
     ) -> QTable: ...
 
     # ----- astrometry ---------------------------------------------------

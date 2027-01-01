@@ -6,7 +6,7 @@ import argparse
 from typing import Any
 
 from myrafcli import _common
-from myrafcli._complete import attach, header_keys
+from myrafcli._complete import APERTURES, attach, header_keys
 from myraflib.choices import BACKENDS, CENTER_ALGORITHMS, SKY_ALGORITHMS
 
 
@@ -21,6 +21,9 @@ def register(subparsers: Any) -> None:
     _common.add_positions(parser)
     parser.add_argument("--apertures", "-a", type=float, nargs="+", action="extend", metavar="R",
                         help="aperture radii in pixels (default: 3; -a 3 5 or -a 3 -a 5)")
+    parser.add_argument("--wide", action="store_true",
+                        help="one row for each star, with the radius in the names of the columns: mag_3, mag_5, flag_5 "
+                             "(default: no, a row for each star and aperture)")
     parser.add_argument("--annulus", type=float, default=10.0, help="sky annulus inner radius (default: 10)")
     parser.add_argument("--dannulus", type=float, default=10.0, help="sky annulus width (default: 10)")
     parser.add_argument("--zmag", type=float, default=25.0, help="magnitude zero point (default: 25)")
@@ -54,7 +57,7 @@ def register(subparsers: Any) -> None:
     _common.add_format(parser, "photometry")
     _common.add_examples(
         parser,
-        "myraf phot image.fits -p stars.ecsv -a 5 --itime EXPTIME --epadu GAIN",
+        "myraf phot image.fits -p stars.ecsv -a 3 5 --wide --itime EXPTIME --epadu GAIN --sort mag_5 --limit 10",
         'myraf phot "reduced/*.fits" -p stars.ecsv --track -a 5 --itime EXPTIME --epadu GAIN --save phot.ecsv',
     )
 
@@ -71,8 +74,8 @@ def run_phot(args: argparse.Namespace) -> int:
     itime = None if args.itime is None else Fixer.text_value(args.itime)
     images = _common.load(args)
     table = images.photometry(
-        sources, apertures=args.apertures or [3.0], annulus=args.annulus, dannulus=args.dannulus, zmag=args.zmag,
+        sources, apertures=args.apertures or APERTURES, annulus=args.annulus, dannulus=args.dannulus, zmag=args.zmag,
         itime=itime, epadu=Fixer.text_value(args.epadu), readnoise=args.readnoise, calgorithm=args.calgorithm,
-        cbox=args.cbox, salgorithm=args.salgorithm, headers=args.headers, fwhm_gauss=args.fwhm_gauss, track=args.track,
-        reference=reference)
+        cbox=args.cbox, salgorithm=args.salgorithm, headers=args.headers, fwhm_gauss=args.fwhm_gauss, wide=args.wide,
+        track=args.track, reference=reference)
     return _common.print_table(args, table)

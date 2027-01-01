@@ -42,10 +42,10 @@ One by one (also `--kind dark`, `flat`):
     myraf align "done/*.fits" -o aligned
     myraf combine "aligned/*.fits" --output sum.fits
     myraf daofind sum.fits --fwhm 5 --threshold 10 --save stars.ecsv --limit 5 -f compact
-    myraf phot sum.fits -p stars.ecsv -a 3 5 --itime EXPTIME --epadu GAIN --save phot.ecsv --sort mag --limit 9 -f compact
+    myraf phot sum.fits -p stars.ecsv -a 3 5 --wide --itime EXPTIME --epadu GAIN --save phot.ecsv --sort mag_5 --limit 9 -f compact
     myraf background sum.fits
     myraf show sum.fits -p stars.ecsv --output stars.png
-`--fwhm` is what `info` measured. `phot` has a row for each star and aperture: trust those with an empty `flag` (masked when read from a file). Without `--itime` magnitudes are for 1 second. `align` fills borders with the last pixel.
+`--fwhm` is what `info` measured. `--wide`: a row per star, with `mag_3`, `flag_3`; else one per aperture, with `mag`, `flag`. Trust stars with empty flags (masked when read back). `align` fills borders with the last pixel.
 
 ## Light curve
     myraf hcalc timing "done/*.fits" --target "20:20:00 +04:38:00" --site 36.82 30.34 2500 -o timed --limit 1 -f compact

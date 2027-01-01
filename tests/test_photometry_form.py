@@ -184,6 +184,25 @@ def test_pages_and_fields_in_use(window: MainWindow) -> None:
     assert offered == ["EXPTIME"] and form.form.epadu.itemText(0) == "GAIN"  # of the file clicked
 
 
+def test_one_row_for_each_star(window: MainWindow, qtbot: Any, files: list[Path]) -> None:
+    form = _open(window)
+    form.positions.picker.add(STARS[:3])
+    form.form.apertures.setText("3 5.5")
+    form.form.wide.setChecked(True)
+    table = _run(form, qtbot)
+    assert table is not None and config.get("operations.photometry.wide") is True
+    expected = FitsArray.from_paths(files).photometry(STARS[:3], apertures=[3, 5.5], wide=True)
+    assert table.model.names == expected.colnames and len(table.model.plain) == 9
+    np.testing.assert_array_equal(table.model.plain["mag_5.5"], expected["mag_5.5"].value)
+    plot = table.plot()
+    assert plot.ui.y.currentText() == "mag_3" and plot.ui.invert.isChecked()  # a magnitude, small ones at the top
+    table.ui.filter.setText("id > 1")
+    table.apply_filter()
+    table.use_in_photometry()
+    _wait(window, qtbot)
+    assert form.positions.points() == STARS[1:3]
+
+
 # ----- settings ------------------------------------------------------------------------------------
 
 
@@ -225,7 +244,7 @@ def test_default_options_are_the_library_s() -> None:
     assert DEFAULT_SETTINGS["ZMag"] == library["zmag"] and options["apertures"] == [library["apertures"]]
     assert options["exposure"] == "" and library["itime"] is None and float(options["epadu"]) == library["epadu"]
     assert options["calgorithm"] == AUTO and library["calgorithm"] is None
-    for name in ("annulus", "dannulus", "salgorithm", "cbox", "readnoise", "fwhm_gauss", "track"):
+    for name in ("annulus", "dannulus", "salgorithm", "cbox", "readnoise", "fwhm_gauss", "wide", "track"):
         assert options[name] == library[name], name
 
 
@@ -249,7 +268,7 @@ def test_tracking_follows_the_stars(window: MainWindow, qtbot: Any, files: list[
     assert table is not None and "Photometry: 3 image(s): 3 matched" in _messages(window)
     plain = table.model.plain
     for path, shift in zip(files, SHIFTS, strict=True):
-        rows = plain[plain["file"] == str(path)]
+        rows = plain[plain["image"] == str(path)]
         assert list(rows["id"]) == [1, 2, 3, 4, 5]
         expected = np.asarray(STARS[:5]) + shift
         np.testing.assert_allclose(np.column_stack([rows["x_centroid"], rows["y_centroid"]]), expected, atol=0.1)

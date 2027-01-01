@@ -931,7 +931,7 @@ class FitsArray(Batch, Operators):
         annulus: float = 10.0, dannulus: float = 10.0, zmag: float = 25.0, itime: float | str | None = None,
         epadu: float | str = 1.0, readnoise: float = 0.0, calgorithm: CenterAlgorithm | None = None, cbox: float = 5.0,
         salgorithm: SkyAlgorithm = "mode", headers: Sequence[str] | None = None, fwhm_gauss: bool = False,
-        track: bool = False, reference: int | Fits = 0,
+        wide: bool = False, track: bool = False, reference: int | Fits = 0,
     ) -> QTable:
         """Measure the brightness of stars in every image; return one table (see :meth:`Fits.photometry`).
 
@@ -966,7 +966,7 @@ class FitsArray(Batch, Operators):
         options: dict[str, Any] = {
             "apertures": apertures, "annulus": annulus, "dannulus": dannulus, "zmag": zmag, "itime": itime,
             "epadu": epadu, "readnoise": readnoise, "cbox": cbox, "salgorithm": salgorithm, "headers": headers,
-            "fwhm_gauss": fwhm_gauss,
+            "fwhm_gauss": fwhm_gauss, "wide": wide,
         }
         if not track:
             if xs is None:

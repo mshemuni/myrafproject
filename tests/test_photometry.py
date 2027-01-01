@@ -14,9 +14,11 @@ from astropy.time import Time
 from astropy.wcs import WCS
 
 from myraflib import _photometry as P
+from myraflib.choices import APERTURE_COLUMNS, TABLE_COLUMNS, aperture_column, wide_columns
 from myraflib.errors import HeaderKeyError, NotSolvedError, ShapeMismatchError
 from myraflib.fits import Fits
 from myraflib.fitsarray import FitsArray
+from myraflib.tables import json_value, plain_table
 
 SKY = 100.0
 SIGMA = 1.5
@@ -334,9 +336,9 @@ def test_table_columns_units_and_meta(small_header: fits.Header) -> None:
     image = Fits.from_data_header(_star_image(x=5.2, y=4.8, shape=(10, 10)), small_header)
     table = image.photometry([5.2], [4.8], apertures=[1.5, 2.5], annulus=2.0, dannulus=2.0,
                              headers=["FILTER", "AIRMASS"])
-    assert table.colnames == [*P.COLUMNS, "FILTER_hea", "AIRMASS_hea"]
+    assert table.colnames == [*TABLE_COLUMNS["photometry"], "FILTER_hea", "AIRMASS_hea"]
     assert len(table) == 2
-    assert table["file"][0] == image.label and table["order"][0] == 1 and table["method"][0] == "photutils"
+    assert table["image"][0] == image.label and table["order"][0] == 1 and table["method"][0] == "photutils"
     assert table["id"].tolist() == [1, 1]
     assert table["flux"].unit == u.adu and table["mag"].unit == u.mag and table["x"].unit == u.pix
     assert table["area"].unit == u.pix**2 and table["ra"].unit == u.deg
@@ -370,8 +372,9 @@ def test_ra_dec_are_icrs(sky_header: Callable[..., fits.Header]) -> None:
 
 
 def test_no_stars() -> None:
-    table = P.photometry(_ccd(_star_image()), [], [])
-    assert len(table) == 0 and table.colnames == list(P.COLUMNS)
+    for options, names in (({}, TABLE_COLUMNS["photometry"]), ({"wide": True}, wide_columns([3, 5]))):
+        table = P.photometry(_ccd(_star_image()), [], [], apertures=[3, 5], **options)
+        assert len(table) == 0 and table.colnames == list(names)
 
 
 def test_invalid_settings() -> None:
@@ -426,6 +429,58 @@ def test_photometry_on_sample(sample: Fits) -> None:
     assert table["datetime"][0].isot.startswith("1990-12-22T13:49:00")
     assert not table["ra"].mask.any()
     assert sample.history() == []
+
+
+# ----- one row for each star -----------------------------------------------------------
+
+PLACES = [(50.3, 40.7), (80.0, 70.0), (115.0, 50.0), (200.0, 50.0)]  # bright, faint, near the edge, off the image
+
+
+@pytest.fixture
+def field(sky_header: Callable[..., fits.Header]) -> Fits:
+    data = _star_image(noise=5)
+    for (x, y), flux in zip(PLACES[1:3], (150, 20000), strict=True):
+        data += _star_image(x, y, flux, sky=0)
+    header = sky_header("RA---TAN", "DEC--TAN")
+    header.update({"DATE-OBS": "2026-12-31T20:00:00", "EXPTIME": 30.0, "FILTER": "V"})
+    return Fits.from_data_header(data, header)
+
+
+def _cells(column: Any) -> tuple[type, Any, list[Any]]:
+    """Return the kind of a column, its unit and its values; ``None`` for a missing one and for NaN."""
+    plain = plain_table(QTable({"cells": column}))["cells"]
+    return type(column), plain.unit, [json_value(value) for value in plain]
+
+
+@pytest.mark.parametrize("radii", [[3, 5.5, 8], [4], [8, 3, 8]], ids=str)
+def test_one_row_for_each_star_has_all_that_one_for_each_aperture_has(radii: list[float], field: Fits) -> None:
+    long, wide = (field.photometry(PLACES, apertures=radii, itime="EXPTIME", calgorithm="centroid", fwhm_gauss=True,
+                                   headers=["FILTER", "AIRMASS"], wide=wide) for wide in (False, True))
+    assert len(long) == len(PLACES) * len(radii) and len(wide) == len(PLACES)
+    assert wide.colnames == [*wide_columns(radii), "FILTER_hea", "AIRMASS_hea"]
+    for name in wide.colnames:
+        own, _, radius = name.rpartition("_")
+        place = radii.index(float(radius)) if own in APERTURE_COLUMNS else 0
+        expected = long[own if own in APERTURE_COLUMNS else name][place::len(radii)]
+        assert _cells(wide[name]) == _cells(expected), name
+    assert wide.meta == long.meta | {"wide": True}
+
+
+def test_what_depends_on_the_aperture_is_there_for_each(field: Fits) -> None:
+    table = field.photometry(PLACES, apertures=[3, 12], wide=True)
+    off = P.FLAG_OFF_IMAGE
+    assert table["flag_3"].tolist() == ["", "", "", off] and table["flag_12"].tolist() == ["", P.FLAG_LOW_SNR, "", off]
+    assert table["pier_3"].tolist() == [0, 0, 0, 301] and table["pier_12"].tolist() == [0, 0, 302, 301]
+    assert np.isfinite(table["mag_3"].value).tolist() == [True, True, True, False]
+    assert np.isfinite(table["mag_12"].value).tolist() == [True, True, False, False]
+    assert "aperture" not in table.colnames and table["cier"].tolist() == [0, 0, 0, 101]
+
+
+@pytest.mark.parametrize("radius, text", [(3, "3"), (3.0, "3"), (5.5, "5.5"), (np.float64(2.25), "2.25"),
+                                          (0.1 + 0.2, "0.3"), (10, "10"), (100.0, "100")])
+def test_a_radius_in_a_name_is_as_one_writes_it(radius: float, text: str, field: Fits) -> None:
+    assert aperture_column("mag_err", radius) == f"mag_err_{text}"
+    assert f"mag_err_{text}" in field.photometry(PLACES[:1], apertures=radius, wide=True).colnames
 
 
 # ----- tracking prediction -------------------------------------------------------------

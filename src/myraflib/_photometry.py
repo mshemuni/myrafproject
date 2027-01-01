@@ -17,7 +17,7 @@ Problems are reported with IRAF's ``cier``/``sier``/``pier`` codes (see
 :data:`CENTER_CODES`, :data:`SKY_CODES`, :data:`PHOT_CODES`; the numbers and
 names are those of IRAF 2.18.1's source). ``flag`` holds MYRaf's own tracking
 states. The result is a ``QTable`` with fixed columns, one row per star and
-aperture.
+aperture; or one per star, with the radius in the names of the columns.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ from scipy.ndimage import maximum_filter, uniform_filter
 
 from myraflib import _header, _log, _sky, _timing
 from myraflib._version import __version__
-from myraflib.choices import BACKENDS, CENTER_ALGORITHMS, SKY_ALGORITHMS
+from myraflib.choices import APERTURE_COLUMNS, BACKENDS, CENTER_ALGORITHMS, SKY_ALGORITHMS, aperture_column
 from myraflib.errors import CoordinateError, HeaderKeyError
 from myraflib.utils import Checker, Fixer
 
@@ -68,12 +68,6 @@ FLAG_OFF_IMAGE = "off image"
 FLAG_NOT_MATCHED = "frame not matched"
 FLAG_LOW_SNR = "low SNR"
 FLAG_CENTERING_FAILED = "centering failed"
-
-COLUMNS = (
-    "order", "file", "datetime", "method", "id", "x", "y", "x_centroid", "y_centroid", "ra", "dec", "aperture",
-    "flux", "flux_error", "sky", "sky_std", "nsky", "area", "cier", "sier", "pier", "flag", "snr",
-    "fwhm_gauss", "fwhm_moment", "fwhm_radial", "mag", "mag_err",
-)
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -353,6 +347,7 @@ class Settings:
     salgorithm: str
     headers: list[str]
     fwhm_gauss: bool
+    wide: bool
 
     def meta(self) -> dict[str, Any]:
         return {"myraf_version": __version__, "method": METHOD, **self.__dict__}
@@ -374,6 +369,7 @@ def photometry(
     salgorithm: str = "mode",
     headers: Sequence[str] | None = None,
     fwhm_gauss: bool = False,
+    wide: bool = False,
     file: str = "",
     order: int = 1,
     ids: Sequence[int | None] | None = None,
@@ -385,7 +381,7 @@ def photometry(
     from tracking. ``itime`` and ``epadu`` accept a number or a header keyword;
     without ``itime`` the exposure is IRAF's, 1 second.
     ``readnoise`` is recorded in ``table.meta`` only; it does not change the
-    errors (as in IRAF ``phot`` for stars).
+    errors (as in IRAF ``phot`` for stars). ``wide`` gives one row per star.
     """
     Checker.choice("calgorithm", calgorithm, CENTER_ALGORITHMS)
     Checker.choice("salgorithm", salgorithm, SKY_ALGORITHMS)
@@ -403,7 +399,7 @@ def photometry(
         itime = ITIME
         _say_exposure(header)
     settings = Settings(radii, annulus, dannulus, zmag, itime, epadu, readnoise, calgorithm, cbox, salgorithm,
-                        list(headers or []), fwhm_gauss)
+                        list(headers or []), fwhm_gauss, wide)
     exposure = header_number(header, itime, "itime")
     gain = header_number(header, epadu, "epadu")
     for name, given, number in (("itime", itime, exposure), ("epadu", epadu, gain)):
@@ -437,7 +433,7 @@ def photometry(
             else:
                 row["flag"] = flag
             row.update({
-                "order": order, "file": file, "id": star_ids[index], "x": x, "y": y,
+                "order": order, "image": file, "id": star_ids[index], "x": x, "y": y,
                 "x_centroid": cx, "y_centroid": cy, "cier": cier, "sier": sky.code,
                 "fwhm_moment": moment_fwhm, "fwhm_radial": radial_fwhm, "fwhm_gauss": gauss_fwhm,
             })
@@ -495,7 +491,7 @@ def _table(rows: list[dict[str, Any]], ccd: CCDData, header: fits.Header, moment
 
     table = QTable(meta=settings.meta())
     table["order"] = np.asarray(column.get("order", []), dtype=np.int64)
-    table["file"] = np.asarray(column.get("file", []), dtype=str)
+    table["image"] = np.asarray(column.get("image", []), dtype=str)
     if moment is None:
         table["datetime"] = Time(np.ma.masked_array(np.zeros(count), mask=np.ones(count, bool)), format="jd")
     else:
@@ -526,11 +522,25 @@ def _table(rows: list[dict[str, Any]], ccd: CCDData, header: fits.Header, moment
     table["fwhm_radial"] = floats("fwhm_radial") * u.pix
     table["mag"] = floats("mag") * u.mag
     table["mag_err"] = floats("mag_err") * u.mag
+    if settings.wide:
+        table = _widened(table, settings.apertures)
     for key in settings.headers:
         value = header.get(key)
-        table[f"{key}_hea"] = MaskedColumn([value if value is not None else ""] * count,
-                                           mask=[value is None] * count)
+        table[f"{key}_hea"] = MaskedColumn([value if value is not None else ""] * len(table),
+                                           mask=[value is None] * len(table))
     return table
+
+
+def _widened(table: QTable, apertures: Sequence[float]) -> QTable:
+    """Return one row for each star of ``table``, which has one for each aperture of each star, in this order."""
+    count = len(apertures)
+    wide = table[::count]
+    wide.remove_columns(["aperture", *APERTURE_COLUMNS])
+    for number, radius in enumerate(apertures):
+        for name in APERTURE_COLUMNS:
+            if (own := aperture_column(name, radius)) not in wide.colnames:  # the radius may be there twice
+                wide[own] = table[name][number::count]
+    return wide
 
 
 def _sky_positions(wcs: WCS | None, xs: FloatArray, ys: FloatArray) -> tuple[MaskedColumn, MaskedColumn]:
