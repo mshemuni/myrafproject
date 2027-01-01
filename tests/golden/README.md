@@ -42,7 +42,7 @@ All images are made up. Parameters not given in a script have IRAF's defaults.
 
 | Folder | Tasks | Input |
 |---|---|---|
-| `combine/` | `combine`, `zerocombine`, `darkcombine`, `flatcombine` (`noao.imred.ccdred`); `imcombine` (`images.immatch`) for `sum`, which `combine` has not | 7 real and 7 16-bit images of 32 x 24 pixels with outliers, and their masks; `cases.txt` has the options of each run |
+| `combine/` | `combine`, `zerocombine`, `darkcombine`, `flatcombine` (`noao.imred.ccdred`); `imcombine` (`images.immatch`) for `sum`, which `combine` has not | 7 real and 7 16-bit images of 32 x 24 pixels with outliers, and their masks; 12 images of 150 x 9 pixels with stars that are not quite at the same place, as after aligning, and what lies beyond the border of each; `cases.txt` has the options of each run |
 | `ccdproc/` | `ccdproc` (`noao.imred.ccdred`) | an unsigned 16-bit image, and a zero, dark and flat |
 | `flats/` | `flatcombine` with `process=yes`, so that `ccdproc` corrects the flats first (`noao.imred.ccdred`) | five raw flats with a dead column, two rows without light and a pixel that is always 0, corrected with the zero of `ccdproc/`, with `minreplace` 1 and 400; and the same flats brought to a mean of 1, with nothing left to correct |
 | `phot/` | `phot`, `txdump` (`noao.digiphot.apphot`) | 12 stars, among them two at the edge, one off the image, a hole, and two away from the position given; the same with four bad pixels |
@@ -63,6 +63,9 @@ Different on purpose, or because IRAF rounds; the tests have the limits:
 
 - `flatcombine` scales by the mode, `flat_combine` by the median: IRAF's estimate of the mode can be several percent off
   where the corners of a flat are darker (question 109 of the plan).
+- IRAF has the clipping of `combine` twice, and MYRaf has that of `ccdred` (question 62 of the plan). `imcombine` of
+  `images.immatch` is a newer copy: it goes on up to the highest value that is kept, and its sigma stays the same after
+  `nkeep` brought values back. On 16 aligned images of a real night 64 of 4,194,304 pixels differ, all in bright stars.
 - `ccdproc`: IRAF divides by the flat's mean in the header (`CCDMEAN`, seven digits). After `flatcombine` this is not the
   mean of the master flat but an estimate from the means of the flats, so real images differ by a constant factor
   (7.5e-5 in phase 9). MYRaf uses the mean of the master flat.

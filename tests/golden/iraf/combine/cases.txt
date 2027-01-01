@@ -90,3 +90,9 @@ clip_keep5_median real avsigclip mode median none 1 1 5 1.5 1.0 0.0
 clip_reject2_median real avsigclip none median none 1 1 -2 1.5 1.0 0.0
 clip_three_median three avsigclip none median none 1 1 1 1.0 1.0 0.0
 clip_two_median two avsigclip mode median none 1 1 1 1.0 1.0 0.0
+stars_average stars avsigclip none average none 1 1 1 3.0 3.0 0.0
+stars_keep5_average stars avsigclip none average none 1 1 5 1.5 1.0 0.0
+stars_masked_average stars avsigclip none average goodvalue 1 1 1 3.0 3.0 -7.0
+stars_median stars avsigclip none median none 1 1 1 3.0 3.0 0.0
+stars_keep5_median stars avsigclip none median none 1 1 5 1.5 1.0 0.0
+stars_masked_median stars avsigclip none median goodvalue 1 1 1 3.0 3.0 -7.0
