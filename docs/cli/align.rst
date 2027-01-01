@@ -31,5 +31,8 @@ by it, which also works without stars:
    $ myraf align "frame*.fits" --reference frame3.fits --method wcs --output-dir aligned3
    wrote 3 image(s) to aligned3
 
+What an image does not cover after it was moved is masked. So :doc:`combine` leaves it out, and :doc:`phot` gives no magnitude
+for a star there. ``--boundary`` and ``--constant`` only say which values stand under the mask.
+
 To measure stars, the images need not be aligned: :doc:`phot` can follow the stars. In the window:
 :menuselection:`Geometry --> Align`.

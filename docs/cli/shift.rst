@@ -22,4 +22,5 @@ Examples
    wrote 1 image(s) to iraf
 
 A shift by whole pixels copies them exactly. Any other calculates new ones; ``--match-iraf`` does this as IRAF does, to the last
-digit. RA and Dec stay right. In the window: :menuselection:`Geometry --> Shift`.
+digit. RA and Dec stay right. What the image does not cover any more is masked. In the window:
+:menuselection:`Geometry --> Shift`.

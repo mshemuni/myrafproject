@@ -9,6 +9,7 @@ from typing import Any
 from myrafcli import _common
 from myraflib.choices import (
     CLEAN_TYPES, COMBINE_METHODS, COMBINE_OPTIONS, COMBINE_PRESETS, FS_MODES, PSF_MODELS, REJECTIONS, SCALINGS,
+    ZERO_LEVELS,
 )
 
 
@@ -78,6 +79,8 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--method", choices=COMBINE_METHODS, help="how pixels are combined")
     parser.add_argument("--reject", choices=REJECTIONS, help="which pixels are rejected first")
     parser.add_argument("--scale", choices=SCALINGS, help="how images are scaled first")
+    parser.add_argument("--zero", choices=ZERO_LEVELS,
+                        help="bring the sky of aligned images to one level first, by adding a constant to each")
     parser.add_argument("--nlow", type=int, help="minmax: lowest values rejected")
     parser.add_argument("--nhigh", type=int, help="minmax: highest values rejected")
     parser.add_argument("--nkeep", type=int, help="the fewest values kept")
@@ -95,7 +98,7 @@ def register(subparsers: Any) -> None:
     _common.add_examples(
         parser,
         'myraf combine "night/zero*.fits" --kind zero --output master/zero.fits',
-        'myraf combine "aligned/*.fits" --method median --output deep.fits',
+        'myraf combine "aligned/*.fits" --zero median --output deep.fits',
     )
 
 

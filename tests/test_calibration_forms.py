@@ -17,7 +17,9 @@ from myrafgui.forms.calibration import (  # noqa: E402
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
 from myraflib import choices  # noqa: E402
-from myraflib.choices import COMBINE_METHODS, COMBINE_PRESETS, MINREPLACE, REJECTIONS, SCALINGS  # noqa: E402
+from myraflib.choices import (  # noqa: E402
+    COMBINE_METHODS, COMBINE_PRESETS, MINREPLACE, REJECTIONS, SCALINGS, ZERO_LEVELS,
+)
 from myraflib.config import DEFAULT_SETTINGS, config  # noqa: E402
 from myraflib.fits import Fits  # noqa: E402
 from myraflib.fitsarray import FitsArray  # noqa: E402
@@ -167,16 +169,17 @@ def test_every_kind_starts_as_iraf_but_for_the_scale_of_flats(window: MainWindow
     form = _open(window, "Combine", CombineForm)
     ui = form.form
     entries = {name: [box.itemText(row) for row in range(box.count())]
-               for name, box in (("method", ui.method), ("reject", ui.reject), ("scale", ui.scale))}
-    assert entries == {"method": list(COMBINE_METHODS), "reject": list(REJECTIONS), "scale": list(SCALINGS)}
+               for name, box in (("method", ui.method), ("reject", ui.reject), ("scale", ui.scale), ("zero", ui.zero))}
+    assert entries == {"method": list(COMBINE_METHODS), "reject": list(REJECTIONS), "scale": list(SCALINGS),
+                       "zero": list(ZERO_LEVELS)}
     for row, kind in enumerate(KINDS):
         form.form.kind.setCurrentIndex(row)
         assert form.kind == kind
         note = "not as IRAF's flatcombine: scale" if kind == "flat" else f"as IRAF's {SETTINGS[kind]}"
         assert ui.note.text() == note
         options = form.options()
-        assert {name: options[name] for name in ("method", "reject", "scale")} == {
-            name: COMBINE_PRESETS[kind][name] for name in ("method", "reject", "scale")}
+        assert {name: options[name] for name in ("method", "reject", "scale", "zero")} == {
+            name: COMBINE_PRESETS[kind][name] for name in ("method", "reject", "scale", "zero")}
     assert ui.scale.currentText() == "median"
     ui.scale.setCurrentText("mode")
     assert ui.note.text() == "as IRAF's flatcombine"
@@ -208,19 +211,20 @@ def test_combine_options(window: MainWindow, qtbot: Any, files: list[Path], tmp_
     ui.nhigh.setValue(2)
     ui.scale.setCurrentText("exposure")
     ui.exposure.setText("EXPTIME")
+    ui.zero.setCurrentText("mean")
     ui.blank.setText("-1")
     ui.minreplace.setText("2.5")
     assert ui.nlow.isEnabled() and not ui.lsigma.isEnabled() and ui.exposure.isEnabled()
-    assert ui.note.text() == "not as IRAF's flatcombine: method, reject, scale, blank, nhigh, minreplace"
+    assert ui.note.text() == "not as IRAF's flatcombine: method, reject, scale, zero, blank, nhigh, minreplace"
     form.ui.folder.setText(str(tmp_path / "new" / "flat.fits"))
     _run(form, qtbot)
     expected = FitsArray.from_paths(files).flat_combine(
-        tmp_path / "expected.fits", method="median", reject="minmax", nlow=1, nhigh=2, scale="exposure", blank=-1.0,
-        minreplace=2.5)
+        tmp_path / "expected.fits", method="median", reject="minmax", nlow=1, nhigh=2, scale="exposure", zero="mean",
+        blank=-1.0, minreplace=2.5)
     assert _same([tmp_path / "new" / "flat.fits"], [expected])
     stored = config.settings()["operations"]["combine"]
     assert stored["flatcombine"] == {"method": 2, "clipping": 2, "weight": "EXPTIME", "nlow": 1, "nhigh": 2,
-                                     "nkeep": 1, "lsigma": 3.0, "hsigma": 3.0, "blank": -1.0,
+                                     "nkeep": 1, "lsigma": 3.0, "hsigma": 3.0, "zero": "mean", "blank": -1.0,
                                      "minreplace": 2.5}
     assert stored["zerocombine"] == DEFAULT_SETTINGS["operations"]["combine"]["zerocombine"]
     ui.kind.setCurrentIndex(1)
@@ -228,6 +232,7 @@ def test_combine_options(window: MainWindow, qtbot: Any, files: list[Path], tmp_
     ui.kind.setCurrentIndex(3)
     assert ui.minreplace.isEnabled() and ui.minreplace.text() == "2.5"
     assert ui.method.currentText() == "median" and ui.exposure.text() == "EXPTIME"  # kept for this kind
+    assert ui.zero.currentText() == "mean"
     form.ui.defaultsButton.click()
     assert ui.note.text() == "not as IRAF's flatcombine: scale" and ui.blank.text() == "1.0"
     assert ui.minreplace.text() == "1.0"

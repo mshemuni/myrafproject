@@ -21,5 +21,5 @@ Examples
    $ myraf rotate "night*.fits" --degrees -2.5 --boundary constant --constant 0 --output-dir straight
    wrote 4 image(s) to straight
 
-The size stays the same, so corners may be cut off. RA and Dec stay right. In the window:
-:menuselection:`Geometry --> Rotate`.
+The size stays the same, so corners may be cut off, and the new corners, which the image does not cover, are masked. RA and
+Dec stay right. In the window: :menuselection:`Geometry --> Rotate`.

@@ -21,12 +21,12 @@ from PySide6 import QtWidgets
 
 from myrafgui import style
 from myrafgui.choosing import ImageBox
-from myrafgui.forms.base import BaseForm, Operation, read_number
+from myrafgui.forms.base import BaseForm, Operation, name_entries, read_number
 from myrafgui.ui.ui_ccdproc import Ui_CCDProc
 from myrafgui.ui.ui_combine import Ui_Combine
 from myrafgui.ui.ui_cosmic_clean import Ui_CosmicClean
 from myrafgui.widgets import align_labels
-from myraflib.choices import COMBINE_PRESETS, MINREPLACE, SCALINGS
+from myraflib.choices import COMBINE_PRESETS, MINREPLACE, SCALINGS, ZERO_LEVELS
 from myraflib.config import config
 from myraflib.files import read_kernel
 from myraflib.fits import Fits
@@ -87,9 +87,10 @@ class CombineForm(BaseForm):
     def build(self) -> None:
         self.form = Ui_Combine()
         self.form.setupUi(self.ui.body)
+        name_entries(self.form.zero, ZERO_LEVELS)
         style.set_role(self.form.note, "dim")
         self.form.kind.currentIndexChanged.connect(lambda row: self.load_settings())
-        for box in (self.form.method, self.form.reject, self.form.scale):
+        for box in (self.form.method, self.form.reject, self.form.scale, self.form.zero):
             box.currentIndexChanged.connect(self._update_fields)
         for spin in (self.form.nlow, self.form.nhigh, self.form.nkeep):
             spin.valueChanged.connect(self._update_fields)
@@ -105,7 +106,7 @@ class CombineForm(BaseForm):
 
     def fields(self) -> Mapping[str, QtWidgets.QWidget]:
         """Return the fields of the kind chosen whose setting is what they hold; the lists have v3's numbers."""
-        names = ("nlow", "nhigh", "nkeep", "lsigma", "hsigma", "blank")
+        names = ("nlow", "nhigh", "nkeep", "lsigma", "hsigma", "zero", "blank")
         return {f"operations.combine.{SETTINGS[self.kind]}.{name}": getattr(self.form, name)
                 for name in (*names, "minreplace") if name in names or self.kind == "flat"}
 
@@ -154,6 +155,7 @@ class CombineForm(BaseForm):
         """Return the options in use, as ``combine`` takes them; raise ``ValueError`` to refuse."""
         reject, scaling = self.form.reject.currentText(), self.form.scale.currentText()
         options: dict[str, Any] = {"method": self.form.method.currentText(), "reject": reject, "scale": scaling,
+                                   "zero": self.form.zero.currentText(),
                                    "blank": read_number(self.form.blank.text().strip(), "blank")}
         if reject == "minmax":
             options |= {"nlow": self.form.nlow.value(), "nhigh": self.form.nhigh.value()}

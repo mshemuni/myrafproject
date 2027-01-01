@@ -21,8 +21,8 @@ def _ref_mode(a: npt.NDArray[np.float32], integer: bool = False) -> np.float32:
     n = len(a)
     if n < 10:
         return F32(a[n // 2 - 1])
-    i = int(F32(1) + F32(n) * (F32(1) - F32(0.8)) / F32(2))
-    j = int(F32(1) + F32(n) * (F32(1) + F32(0.8)) / F32(2))
+    i = int(F32(1) + F32(n) * F32(0.2) / F32(2))
+    j = int(F32(1) + F32(n) * F32(1.8) / F32(2))
     z1, z2 = F32(a[i - 1]), F32(a[j - 1])
     if _imcombine._fp_equal(z1, z2):
         return z1
@@ -85,8 +85,13 @@ def _ref_minmax(values: list[float], nlow: int, nhigh: int, nimages: int) -> lis
     return d[:n1]
 
 
-def _ref_avsigclip(cube: npt.NDArray[np.float32], scales: npt.NDArray[np.float32], doscale1: bool, nkeep: int,
-                   lsigma: float, hsigma: float, blank: float) -> npt.NDArray[np.float32]:
+def _as_they_are(count: int) -> _imcombine.Levels:
+    """Return the levels of images that nothing brings to another one."""
+    return _imcombine.normalise(np.ones(count))
+
+
+def _ref_avsigclip(cube: npt.NDArray[np.float32], levels: _imcombine.Levels, nkeep: int, lsigma: float,
+                   hsigma: float, blank: float) -> npt.NDArray[np.float32]:
     """``ic_mavsigclip`` + ``ic_average`` line by line: pass 1 written out, pass 2 by ``avsigclip_line``."""
     nimages, height, width = cube.shape
     out = np.zeros((height, width), np.float32)
@@ -100,14 +105,14 @@ def _ref_avsigclip(cube: npt.NDArray[np.float32], scales: npt.NDArray[np.float32
             middle = nimages // 2
             med = F32(d[middle, col]) if nimages % 2 else F32((d[middle - 1, col] + d[middle, col]) / F32(2))
             for j in range(nimages):
-                level = med / scales[ids[j, col]] if doscale1 else med
+                image = ids[j, col]
+                level = (med + levels.zeros[image]) / levels.scales[image] if levels.in_sigma else med
                 s = F32(s + (d[j, col] - med) ** 2 / max(F32(1), F32(level)))
             n2 += nimages
         nl, n1 = np.ones(width, np.int64), n.copy()
         if n2 > 1:
             s = F32(np.sqrt(s / F32(n2 - 1)))
-            nl, n1, _ = _imcombine.avsigclip_line(d, ids, n, scales, doscale1, float(s), nkeep, lsigma,
-                                                  hsigma, blank)
+            nl, n1, _ = _imcombine.avsigclip_line(d, ids, n, levels, float(s), nkeep, lsigma, hsigma, blank)
         for col in range(width):
             kept = list(d[:, col])
             if n1[col] > 0 and nl[col] > 1:
@@ -179,14 +184,26 @@ def test_statistic() -> None:
 
 
 def test_normalise(caplog: pytest.LogCaptureFixture) -> None:
-    scales, doscale, doscale1 = _imcombine.normalise([10, 20, 30])
-    assert np.allclose(scales, [0.5, 1, 1.5]) and doscale and doscale1
-    scales, doscale, doscale1 = _imcombine.normalise([100, 105])
-    assert doscale and not doscale1  # within 10% of 1
-    assert _imcombine.normalise([5, 5])[1:] == (False, False)
+    scales, zeros, used, in_sigma = _imcombine.normalise([10, 20, 30])
+    assert np.allclose(scales, [0.5, 1, 1.5]) and not zeros.any() and used and in_sigma
+    _, _, used, in_sigma = _imcombine.normalise([100, 105])
+    assert used and not in_sigma  # within 10% of 1
+    assert _imcombine.normalise([5, 5])[2:] == (False, False)
     with caplog.at_level(logging.WARNING):
-        scales, doscale, _ = _imcombine.normalise([0, 10])
-    assert np.all(scales == 1) and not doscale and "ignoring scaling" in caplog.text
+        scales, _, used, _ = _imcombine.normalise([0, 10])
+    assert np.all(scales == 1) and not used and "ignoring scaling" in caplog.text
+
+
+def test_normalise_with_a_constant() -> None:
+    scales, zeros, used, in_sigma = _imcombine.normalise(np.ones(3), [174, 186, 198])
+    assert scales.tolist() == [1, 1, 1] and zeros.tolist() == [-12, 0, 12]  # all get the mean
+    assert used and not in_sigma  # as in IRAF, which looks at the offsets only when there are scales
+    scales, zeros, _, in_sigma = _imcombine.normalise([95, 105], [100, 200])
+    assert np.allclose(scales, [0.95, 1.05]) and np.allclose(zeros, [-42.606, 42.606], atol=1e-3)
+    assert in_sigma  # the scales are within 10%, but not the offsets
+    assert not _imcombine.normalise([95, 105], [190, 205]).in_sigma
+    _, zeros, used, _ = _imcombine.normalise(np.ones(7), np.full(7, 0.1))
+    assert not zeros.any() and not used  # equal levels, of which the mean in float32 is another number
 
 
 def test_mean_exposure() -> None:
@@ -222,18 +239,21 @@ def test_minmax_with_fewer_values() -> None:
     assert kept.tolist() == [3, 2]  # 0.25 * 3 and 0.25 * 2 round down to nothing
 
 
-@pytest.mark.parametrize(("doscale1", "nkeep"), [(False, 1), (True, 1), (False, 4), (True, 3)])
-def test_avsigclip_matches_literal_port(doscale1: bool, nkeep: int) -> None:
+@pytest.mark.parametrize("shifted", [False, True])
+@pytest.mark.parametrize(("scaled", "nkeep"), [(False, 1), (True, 1), (False, 4), (True, 3)])
+def test_avsigclip_matches_literal_port(scaled: bool, nkeep: int, shifted: bool) -> None:
     rng = np.random.default_rng(3)
     cube = rng.normal(1000, 30, (7, 6, 9)).astype(np.float32)
     cube[rng.integers(0, 7, 20), rng.integers(0, 6, 20), rng.integers(0, 9, 20)] += 5000
     cube[2, 1] -= 900
-    scales = _imcombine.normalise(np.linspace(0.7, 1.3, 7))[0] if doscale1 else np.ones(7, np.float32)
+    levels = _imcombine.normalise(np.linspace(0.7, 1.3, 7) if scaled else np.ones(7),
+                                  [500, 900, 300, 700, 800, 400, 600] if shifted else None)
+    scales, zeros = levels.scales[:, None, None], levels.zeros[:, None, None]
     lsigma = hsigma = 1.5  # clip often, so nkeep matters
-    data, counts = _imcombine.combine(cube * scales[:, None, None], None, "average", "avsigclip", scales,
-                                      doscale1, doscale1, nkeep=nkeep, lsigma=lsigma, hsigma=hsigma)
-    expected = _ref_avsigclip((cube * scales[:, None, None] / scales[:, None, None]).astype(np.float32),
-                              scales, doscale1, nkeep, lsigma, hsigma, 0.0)
+    raw = (cube + zeros) * scales
+    data, counts = _imcombine.combine(raw, None, "average", "avsigclip", levels, nkeep=nkeep, lsigma=lsigma,
+                                      hsigma=hsigma)
+    expected = _ref_avsigclip((raw / scales - zeros).astype(np.float32), levels, nkeep, lsigma, hsigma, 0.0)
     assert np.array_equal(data, expected)
     assert counts.min() >= min(nkeep, 7) and counts.max() <= 7
 
@@ -243,20 +263,18 @@ def test_avsigclip_restore_changes_the_line_sigma() -> None:
     # Pixel 1 loses a value at each end (nl > 1, nh < n), so the restore reads both residuals.
     cube = np.array([[-800, 10, 10], [10, 10, 10], [10, 10, 10], [11, 10, 13], [900, 400, 10]], np.float32)
     cube = cube[:, None, :]
-    ones = np.ones(5, np.float32)
-    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", ones, False, False, nkeep=4,
-                                      lsigma=1.0, hsigma=1.0)
-    assert np.array_equal(data, _ref_avsigclip(cube, ones, False, 4, 1.0, 1.0, 0.0))
+    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", _as_they_are(5), nkeep=4, lsigma=1.0,
+                                      hsigma=1.0)
+    assert np.array_equal(data, _ref_avsigclip(cube, _as_they_are(5), 4, 1.0, 1.0, 0.0))
     assert counts[0, 0] >= 4
 
 
 def test_avsigclip_drops_an_outlier() -> None:
     cube = np.full((5, 2, 3), 100.0, np.float32) + np.arange(5, dtype=np.float32)[:, None, None]
     cube[4, 0, 0] = 10000.0
-    ones = np.ones(5, np.float32)
-    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", ones, False, False)
+    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", _as_they_are(5))
     assert counts[0, 0] == 4 and data[0, 0] == F32(101.5)
-    median, _ = _imcombine.combine(cube, None, "median", "avsigclip", ones, False, False)
+    median, _ = _imcombine.combine(cube, None, "median", "avsigclip", _as_they_are(5))
     assert median[0, 0] == F32(101.5)
 
 
@@ -264,15 +282,15 @@ def test_avsigclip_ends_when_it_leaves_out_more_low_values_than_it_keeps(monkeyp
     """As at the edge of a star on aligned images. It took such values back and left them out again, for ever (#245)."""
     cube = np.random.default_rng(1).normal(100, 1, (9, 1, 300)).astype(np.float32)
     cube[:, 0, 150] = [100, 900, 501, 100, 100, 500, 900, 502, 100]
-    scale, rounds = _imcombine._sigma_scale, iter(range(9))  # each round leaves out one value or more
-    monkeypatch.setattr(_imcombine, "_sigma_scale", lambda *given: (next(rounds), scale(*given))[1])
-    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", np.ones(9, np.float32), False, False)
+    expected, rounds = _imcombine._expected, iter(range(1 + 9))  # each round leaves out one value or more
+    monkeypatch.setattr(_imcombine, "_expected", lambda *given: (next(rounds), expected(*given))[1])
+    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", _as_they_are(9))
     assert counts[0, 150] == 3 and data[0, 150] == F32(501)
 
 
 def test_avsigclip_skipped_for_too_few_images() -> None:
     cube = np.array([[[1.0]], [[1000.0]]], np.float32)
-    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", np.ones(2, np.float32), False, False)
+    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", _as_they_are(2))
     assert counts[0, 0] == 2 and data[0, 0] == F32(500.5)
 
 
@@ -291,26 +309,28 @@ def test_combine_methods_masks_and_blank() -> None:
     masks = np.zeros(cube.shape, bool)
     masks[2, 0, 0] = True
     masks[:, 0, 1] = True
-    ones = np.ones(3, np.float32)
-    average, counts = _imcombine.combine(cube, masks, "average", "none", ones, False, False, blank=-1.0)
+    average, counts = _imcombine.combine(cube, masks, "average", "none", _as_they_are(3), blank=-1.0)
     assert average.tolist() == [[2.0, -1.0]] and counts.tolist() == [[2, 0]]
-    median, _ = _imcombine.combine(cube, masks, "median", "none", ones, False, False, blank=-1.0)
+    median, _ = _imcombine.combine(cube, masks, "median", "none", _as_they_are(3), blank=-1.0)
     assert median.tolist() == [[2.0, -1.0]]
-    total, _ = _imcombine.combine(cube, None, "sum", "none", ones, False, False)
+    total, _ = _imcombine.combine(cube, None, "sum", "none", _as_they_are(3))
     assert total.tolist() == [[12.0, 12.0]]
 
 
 def test_combine_scales_and_truncates_integers() -> None:
     cube = np.array([[[10]], [[21]]], np.float32)
     scales = np.array([1.0, 2.0], np.float32)
-    real, _ = _imcombine.combine(cube, None, "average", "none", scales, True, True)
+    levels = _imcombine.Levels(scales, np.zeros(2, np.float32), True, True)
+    real, _ = _imcombine.combine(cube, None, "average", "none", levels)
     assert real[0, 0] == F32(10.25)  # (10 + 10.5) / 2
-    short, _ = _imcombine.combine(cube, None, "average", "none", scales, True, True, integer=True)
+    short, _ = _imcombine.combine(cube, None, "average", "none", levels, integer=True)
     assert short[0, 0] == F32(10.0)  # 21 / 2 stored as int16: 10
+    both = levels._replace(zeros=np.array([-0.75, 0.75], np.float32))
+    assert _imcombine.combine(cube, None, "average", "none", both)[0][0, 0] == F32(10.25)  # (10.75 + 9.75) / 2
+    assert _imcombine.combine(cube, None, "average", "none", both, integer=True)[0][0, 0] == F32(9.5)  # 10 and 9
 
 
 def test_combine_minmax() -> None:
     cube = np.array([[[10]], [[20]], [[30]], [[1000]]], np.float32)
-    data, counts = _imcombine.combine(cube, None, "average", "minmax", np.ones(4, np.float32), False, False,
-                                      nlow=1, nhigh=1)
+    data, counts = _imcombine.combine(cube, None, "average", "minmax", _as_they_are(4), nlow=1, nhigh=1)
     assert data[0, 0] == 25 and counts[0, 0] == 2

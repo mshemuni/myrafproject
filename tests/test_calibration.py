@@ -417,11 +417,20 @@ def test_combine_ignores_scaling_with_a_zero_level() -> None:
     assert np.allclose(_calibration.combine(_ccds(0, 20), scale="median").data, 10)  # IRAF warns and goes on
 
 
-def test_scale_factors() -> None:
-    assert _calibration.scale_factors(_ccds(1, 2), "none").tolist() == [1.0, 1.0]
-    assert np.allclose(_calibration.scale_factors(_ccds(1, 3), "median"), [0.5, 1.5])
-    with pytest.raises(ValueError):
-        _calibration.scale_factors([CCDData(np.full((2, 2), np.nan), unit="adu")] * 2, "mean")
+def test_levels() -> None:
+    assert _calibration.levels(_ccds(1, 2), "none").scales.tolist() == [1.0, 1.0]
+    assert np.allclose(_calibration.levels(_ccds(1, 3), "median").scales, [0.5, 1.5])
+    both = _calibration.levels(_ccds(100, 300, EXPTIME=[1.0, 2.0]), "exposure", "median")
+    assert np.allclose(both.scales, [2 / 3, 4 / 3]) and np.allclose(both.zeros, [-37.5, 37.5])  # 150 and 225, scaled
+
+
+def test_images_without_a_level_are_named() -> None:
+    images = [CCDData(np.full((3, 4), value), unit="adu") for value in (1.0, np.nan, 3.0)]
+    with pytest.raises(ValueError, match="image 2 has no mean that is a number"):
+        _calibration.combine(images, scale="mean")
+    images[1] = CCDData(np.ones((3, 4)), unit="adu", mask=np.ones((3, 4), bool))  # aligned, but of another field
+    with pytest.raises(ValueError, match="cannot measure the median of b.fits: all of its pixels are masked"):
+        _calibration.combine(images, zero="median", labels=["a.fits", "b.fits", "c.fits"])
 
 
 def test_combine_avsigclip_and_masks() -> None:
@@ -435,6 +444,30 @@ def test_combine_avsigclip_and_masks() -> None:
     blank = _calibration.combine(masked, blank=7.0)
     assert np.all(blank.data == 7) and np.all(blank.mask)
     assert _calibration.combine(images, reject="avsigclip", nkeep=-1).data[0, 0] == 101.5
+
+
+def test_sigclip_does_not_look_at_masked_pixels() -> None:
+    """ccdproc takes them for its limits, too: one far off hides a cosmic ray."""
+    images = [CCDData(np.full((3, 4), level, np.float32), unit="adu", mask=np.zeros((3, 4), bool))
+              for level in (98, 99, 100, 101, 102, 98, 99, 100, 101, 102, 99, 101)]
+    images[0].data[1, 1] = 200  # the ray
+    images[1].data[1, 1], images[1].mask[1, 1] = 1e6, True
+    for image in images:
+        image.mask[2, 3] = True
+    out = _calibration.combine(images, reject="sigclip", blank=-1)
+    assert out.data[1, 1] == np.float32(np.mean([100, 101, 102, 98, 99, 100, 101, 102, 99, 101]))
+    assert out.data[2, 3] == -1 and np.argwhere(out.mask).tolist() == [[2, 3]]
+
+
+@pytest.mark.parametrize("options", [{"scale": "median"}, {"zero": "median"}], ids=["scale", "zero"])
+def test_sigclip_gets_the_images_on_one_level(options: dict[str, Any]) -> None:
+    """What is a normal value of a brighter image is a cosmic ray in a darker one."""
+    levels = [100 + 10 * number for number in range(12)]
+    images = [CCDData(np.full((3, 4), level, np.float32), unit="adu") for level in levels]
+    images[0].data[1, 1] = 210  # as high as the last image
+    out = _calibration.combine(images, reject="sigclip", **options)
+    assert np.allclose(out.data, np.mean(levels), rtol=1e-6)
+    assert not np.allclose(_calibration.combine(images, reject="sigclip").data, np.mean(levels), rtol=1e-6)
 
 
 def test_combine_sigclip_with_scaling() -> None:
@@ -675,13 +708,13 @@ def test_combine_errors() -> None:
         _calibration.combine([])
     with pytest.raises(ShapeMismatchError):
         _calibration.combine([CCDData(np.ones((2, 2)), unit="adu"), CCDData(np.ones((3, 3)), unit="adu")])
-    for option in ({"method": "mode"}, {"reject": "ccdclip"}, {"scale": "exptime"}):
+    for option in ({"method": "mode"}, {"reject": "ccdclip"}, {"scale": "exptime"}, {"zero": "exposure"}):
         with pytest.raises(ValueError):
             _calibration.combine(_ccds(1, 2), **option)
 
 
 @pytest.mark.parametrize("function", [_calibration.combine, FitsArray.combine, _imcombine.combine,
-                                      _calibration.scale_factors])
+                                      _calibration.levels])
 def test_the_defaults_written_in_signatures_are_iraf_s(function: Any) -> None:
     empty = inspect.Parameter.empty
     written = {name: each.default for name, each in inspect.signature(function).parameters.items()
@@ -706,7 +739,7 @@ def test_flats_with_darker_corners_are_scaled_right(tmp_path: Path) -> None:
     flat = (1 - 0.2 * (rows ** 2 + columns ** 2)) * random.normal(1, 0.01, rows.shape)  # the corners are 40% darker
     images = FitsArray([Fits.from_data_header(random.poisson(level * flat).astype(np.float32), fits.Header())
                         for level in levels])
-    off = {scale: np.abs(_calibration.scale_factors([image.ccd() for image in images], scale)
+    off = {scale: np.abs(_calibration.levels([image.ccd() for image in images], scale).scales
                          / (levels / levels.mean()) - 1).max() for scale in ("mode", "median")}
     assert off["median"] < 0.002 and off["mode"] > 0.03
     own, median, mode = (images.flat_combine(tmp_path / f"{name}.fits", **options).data() for name, options in (

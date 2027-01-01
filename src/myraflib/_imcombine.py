@@ -8,7 +8,8 @@ arithmetic and order:
   fewer than 10,000 pixels: every j-th row and column, j = 1..10
   (``ic_stat``). ``mode`` is IRAF's sliding-bin estimator (``ic_mode``).
 - Scale factors are divided by their mean (``ic_scale``); images are divided
-  by their factor, so the result has the mean level.
+  by their factor, so the result has the mean level. With ``zero`` a constant
+  brings them to that level, after the scaling.
 - ``minmax`` drops the lowest/highest values by swapping the last value into
   their place (``ic_mm``); ``avsigclip`` clips about the median with one
   Poisson-normalised sigma per image line, keeping at least ``nkeep`` values
@@ -17,7 +18,7 @@ arithmetic and order:
   no values get ``blank``.
 
 Masked pixels (``CCDData.mask``) are left out, as IRAF's bad pixel masks.
-Compared with IRAF 2.18.1 with every rejection, scaling and method
+Compared with IRAF 2.18.1 with every rejection, scaling, ``zero`` and method
 (``tests/golden``): the same to the last bit.
 
 Ported from IRAF (noao/imred/ccdred/src: icscale.x, icstat.gx, icmm.gx,
@@ -31,6 +32,7 @@ Copyright(c) 1986 Association of Universities for Research in Astronomy Inc.
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -45,7 +47,8 @@ Index = npt.NDArray[np.int64]
 
 _NMAX = 10000  # ic_stat: sample fewer pixels than this
 _NMIN = 10  # ic_mode: fewer points use the middle one
-_ZRANGE, _ZSTEP, _ZBIN = F32(0.8), F32(0.01), F32(0.1)
+_ZLOW, _ZHIGH = F32(0.2), F32(1.8)  # 1 -+ ZRANGE (0.8) as IRAF's compiler has them: in float32, 1 - 0.8 is less
+_ZSTEP, _ZBIN = F32(0.01), F32(0.1)
 _MINCLIP = 3  # avsigclip needs at least this many images
 _TOL = F32(0.001)  # equal residuals when restoring nkeep values
 _SIGSCALE = F32(0.1)  # combine's sigscale: scales within 10% count as unscaled for avsigclip
@@ -59,8 +62,9 @@ _ONE = F32(1.0)
 def sample(data: npt.ArrayLike, mask: npt.ArrayLike | None = None) -> Array:
     """Return the float32 pixels IRAF ``ic_stat`` measures: every j-th row and column, under 10,000.
 
-    They are in the order of the image, in which IRAF sums them for the mean. Of an image that is
-    masked everywhere there are none, and :func:`statistic` refuses that.
+    They are in the order of the image, in which IRAF sums them for the mean, if it does not need the
+    mode or the median too: it sorts them for these first. Of an image that is masked everywhere there
+    are none, and :func:`statistic` refuses that.
     """
     image = np.asarray(data)
     rows, cols = image.shape
@@ -97,8 +101,8 @@ def mode(values: Array, integer: bool = False) -> np.float32:
     n = len(a)
     if n < _NMIN:
         return F32(a[max(0, n // 2 - 1)])  # a[n/2], 1-based
-    i = int(_ONE + F32(n) * (_ONE - _ZRANGE) / F32(2.0))  # 1-based, truncated as SPP's int
-    j = int(_ONE + F32(n) * (_ONE + _ZRANGE) / F32(2.0))
+    i = int(_ONE + F32(n) * _ZLOW / F32(2.0))  # 1-based, truncated as SPP's int
+    j = int(_ONE + F32(n) * _ZHIGH / F32(2.0))
     z1, z2 = F32(a[i - 1]), F32(a[j - 1])
     if _fp_equal(z1, z2):
         return z1
@@ -139,32 +143,53 @@ def is_short(images: list[npt.ArrayLike]) -> bool:
 def statistic(values: Array, kind: str, integer: bool = False) -> np.float32:
     """Return IRAF's ``mode``, ``median`` or ``mean`` of an image from its :func:`sample` (``integer``: int16 code)."""
     if len(values) == 0:
-        raise ValueError("the image has no unmasked pixels to measure")
+        raise ValueError("no unmasked pixels to measure")
     if kind == "mode":
         return mode(np.sort(values), integer=integer)
     if kind == "median":
         return F32(np.sort(values)[max(0, len(values) // 2 - 1)])  # Mem[data + n/2 - 1]
     if kind == "mean":
-        return F32(np.cumsum(values, dtype=np.float32)[-1] / F32(len(values)))  # asumr / n
+        return _mean(values)
     raise ValueError(f"unknown statistic {kind!r}")
 
 
-def normalise(levels: npt.ArrayLike) -> tuple[Array, bool, bool]:
-    """Return IRAF's scale factors for ``levels``, and whether to scale and to scale the sigmas.
+class Levels(NamedTuple):
+    """What brings images to one level, as IRAF does it: a pixel becomes ``value / scales - zeros`` of its image."""
+
+    scales: Array
+    zeros: Array
+    used: bool  # the pixels change (``doscale``)
+    in_sigma: bool  # and so much that the sigmas of ``avsigclip`` do, too (``doscale1``)
+
+
+def _mean(values: Array) -> np.float32:
+    return F32(np.cumsum(values, dtype=np.float32)[-1] / F32(len(values)))  # asumr / n
+
+
+def normalise(scales: npt.ArrayLike, zeros: npt.ArrayLike | None = None) -> Levels:
+    """Return IRAF's factors for images with the levels ``scales``, and its offsets for the levels ``zeros``.
 
     Factors are divided by their mean. Any level <= 0 turns scaling off (as
-    IRAF, with a warning). Sigmas are scaled (``doscale1``) when a factor is
-    more than 10% from 1.
+    IRAF, with a warning). The offset is what the level of a scaled image is
+    above the mean of all. Sigmas are scaled when a factor is more than 10%
+    from 1, or else, where there are factors, an offset more than 10% of the mean.
     """
-    scales = np.asarray(levels, dtype=np.float32)
-    if np.any(scales <= 0):
+    factors = np.asarray(scales, dtype=np.float32)
+    if np.any(factors <= 0):
         logger.warning("negative scale factors: ignoring scaling")
-        scales = np.ones_like(scales)
-    mean = np.cumsum(scales, dtype=np.float32)[-1] / F32(len(scales))
-    scales = (scales / mean).astype(np.float32)
-    doscale = bool(np.any(scales[1:] != scales[0]))
-    doscale1 = doscale and bool(np.any(np.abs(scales - _ONE) > _SIGSCALE))
-    return scales, doscale, doscale1
+        factors = np.ones_like(factors)
+    factors = (factors / _mean(factors)).astype(np.float32)
+    offsets, middle = np.zeros_like(factors), F32(0.0)
+    if zeros is not None:
+        offsets = (np.asarray(zeros, dtype=np.float32) / factors).astype(np.float32)
+        middle = _mean(offsets)
+        offsets = offsets - middle
+        if np.all(offsets == offsets[0]):  # equal levels, and the mean of float32 numbers is a little beside them
+            offsets = np.zeros_like(offsets)
+    scaled = bool(np.any(factors[1:] != factors[0]))
+    in_sigma = scaled and bool(np.any(np.abs(factors - _ONE) > _SIGSCALE)
+                               or middle > 0 and np.any(np.abs(offsets / middle) > _SIGSCALE))
+    return Levels(factors, offsets, scaled or bool(offsets.any()), in_sigma)
 
 
 def mean_exposure(exposures: npt.ArrayLike, scales: Array) -> np.float32:
@@ -248,17 +273,18 @@ def _median_at(d: Array, start: Index, count: Index) -> Array:
     return np.where(count % 2 == 0, (low + high) / F32(2.0), high).astype(np.float32)
 
 
-def _sigma_scale(med: Array, ids: Index, scales: Array, doscale1: bool) -> Array:
-    """``sqrt(max(1, med / scale))`` per value (``doscale1``) or ``sqrt(max(1, med))`` per pixel."""
-    if doscale1:
-        return np.sqrt(np.maximum(_ONE, med[None, :] / scales[ids])).astype(np.float32)
-    return np.broadcast_to(np.sqrt(np.maximum(_ONE, med)), ids.shape).astype(np.float32)
+def _expected(med: Array, ids: Index, levels: Levels) -> Array:
+    """The variance that values of this median have by IRAF's reckoning: ``max(1, (med + zero) / scale)`` for each
+    value, or ``max(1, med)`` for all of a pixel when the levels do not count (see :class:`Levels`)."""
+    if levels.in_sigma:
+        return np.maximum(_ONE, (med[None, :] + levels.zeros[ids]) / levels.scales[ids]).astype(np.float32)
+    return np.maximum(_ONE, med)[None, :]
 
 
-def line_sigmas(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool, width: int) -> Array:
+def line_sigmas(d: Array, ids: Index, n: Index, levels: Levels, width: int) -> Array:
     """IRAF ``ic_mavsigclip``'s first pass: one Poisson-normalised sigma per image line (0 when none).
 
-    ``s = sqrt(sum((d - med)^2 / max(1, med/scale)) / (n - 1))`` over the
+    ``s = sqrt(sum((d - med)^2 / max(1, (med + zero) / scale)) / (n - 1))`` over the
     values of the line's pixels that have at least three, summed in IRAF's
     order (pixel by pixel, then value by value) in float32.
     """
@@ -266,9 +292,9 @@ def line_sigmas(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool, w
     rows = np.arange(nvals)[:, None]
     used = n >= 3
     med = _median_at(d, np.ones_like(n), np.maximum(n, 1))
-    s1 = np.maximum(_ONE, med[None, :] / scales[ids]) if doscale1 else np.maximum(_ONE, med)[None, :]
     deviation = d - med[None, :]
-    terms = np.where((rows < n[None, :]) & used[None, :], deviation * deviation / s1, F32(0.0)).astype(np.float32)
+    terms = np.where((rows < n[None, :]) & used[None, :], deviation * deviation / _expected(med, ids, levels),
+                     F32(0.0)).astype(np.float32)
     lines = npix // width
     ordered = terms.T.reshape(lines, width * nvals)  # pixel-major, value-minor, per line
     sums = np.cumsum(ordered, axis=1, dtype=np.float32)[:, -1]
@@ -278,8 +304,8 @@ def line_sigmas(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool, w
     return np.where(counts > 1, sigma, F32(0.0)).astype(np.float32)
 
 
-def avsigclip(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool, sigma: Array, nkeep: int,
-              lsigma: float, hsigma: float, blank: float) -> tuple[Index, Index, Array, Index]:
+def avsigclip(d: Array, ids: Index, n: Index, levels: Levels, sigma: Array, nkeep: int, lsigma: float,
+              hsigma: float, blank: float) -> tuple[Index, Index, Array, Index]:
     """IRAF ``ic_mavsigclip``'s clipping, vectorised over pixels with each pixel's line ``sigma``.
 
     ``d`` is sorted per pixel (ascending, ``n`` values first). Returns the
@@ -302,7 +328,7 @@ def avsigclip(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool, sig
     while active.any():
         n2 = n1.copy()
         run = active & (n1 >= floor) & (sigma > 0)
-        spread = sigma[None, :] * _sigma_scale(med, ids, scales, doscale1)
+        spread = sigma[None, :] * np.sqrt(_expected(med, ids, levels))
         with np.errstate(divide="ignore", invalid="ignore"):  # a sigma of 0, as where all are minreplace: not in run
             r_low = ((med[None, :] - d) / spread).astype(np.float32)
             r_high = ((d - med[None, :]) / spread).astype(np.float32)
@@ -323,8 +349,8 @@ def avsigclip(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool, sig
     return nl, n1, med, restore
 
 
-def avsigclip_line(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool, sigma: float, nkeep: int,
-                   lsigma: float, hsigma: float, blank: float) -> tuple[Index, Index, Array]:
+def avsigclip_line(d: Array, ids: Index, n: Index, levels: Levels, sigma: float, nkeep: int, lsigma: float,
+                   hsigma: float, blank: float) -> tuple[Index, Index, Array]:
     """IRAF ``ic_mavsigclip`` for one image line, literally (scalar loops).
 
     Used for lines where a pixel needs ``nkeep`` values restored: IRAF reuses
@@ -345,7 +371,8 @@ def avsigclip_line(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool
         return F32(d[n3 - 1, col])
 
     def spread(col: int, pos: int, med: np.float32) -> np.float32:
-        level = med / scales[ids[pos - 1, col]] if doscale1 else med
+        image = ids[pos - 1, col]
+        level = (med + levels.zeros[image]) / levels.scales[image] if levels.in_sigma else med
         return F32(s * np.sqrt(max(_ONE, F32(level))))
 
     for col in range(width):
@@ -445,21 +472,21 @@ def median_of(d: Array, n: Index, blank: float) -> Array:
     return np.where(n > 0, _median_at(ordered, np.ones_like(n), np.maximum(n, 1)), F32(blank)).astype(np.float32)
 
 
-def combine(stack: npt.ArrayLike, masks: npt.ArrayLike | None, method: str, reject: str, scales: Array,
-            doscale: bool, doscale1: bool, nlow: int = 1, nhigh: int = 1, nkeep: int = 1, lsigma: float = 3.0,
-            hsigma: float = 3.0, blank: float = 0.0, integer: bool = False) -> tuple[Array, Index]:
+def combine(stack: npt.ArrayLike, masks: npt.ArrayLike | None, method: str, reject: str, levels: Levels,
+            nlow: int = 1, nhigh: int = 1, nkeep: int = 1, lsigma: float = 3.0, hsigma: float = 3.0,
+            blank: float = 0.0, integer: bool = False) -> tuple[Array, Index]:
     """Combine ``stack`` (images, rows, columns) as IRAF ``combine``; return the image and the values used per pixel.
 
     ``method`` is ``average``, ``median`` or ``sum`` (``sum`` is MYRaf's: the
     kept values added in IRAF's order); ``reject`` is ``none``, ``minmax`` or
-    ``avsigclip``. ``masks`` marks values to leave out. Images are divided by
-    ``scales`` when ``doscale``; ``integer`` (IRAF's int16 code) stores the
-    scaled values back as integers, truncated toward zero.
+    ``avsigclip``. ``masks`` marks values to leave out. ``levels`` brings the
+    images to one level; ``integer`` (IRAF's int16 code) stores the values
+    back as integers then, truncated toward zero.
     """
     cube = np.asarray(stack, dtype=np.float32)
     nimages, height, width = cube.shape
-    if doscale:
-        cube = (cube / scales[:, None, None]).astype(np.float32)
+    if levels.used:
+        cube = (cube / levels.scales[:, None, None] - levels.zeros[:, None, None]).astype(np.float32)
         if integer:
             cube = np.trunc(cube).astype(np.float32)
     flat = cube.reshape(nimages, height * width)
@@ -476,12 +503,12 @@ def combine(stack: npt.ArrayLike, masks: npt.ArrayLike | None, method: str, reje
         ranked = np.argsort(np.where(rows < n[None, :], d, np.inf), axis=0, kind="stable")
         d = np.take_along_axis(d, ranked, axis=0)
         ids = np.take_along_axis(ids, ranked, axis=0)
-        sigma_line = line_sigmas(d, ids, n, scales, doscale1, width)
+        sigma_line = line_sigmas(d, ids, n, levels, width)
         sigma = np.repeat(sigma_line, width)
-        nl, n1, med, restore = avsigclip(d, ids, n, scales, doscale1, sigma, nkeep, lsigma, hsigma, blank)
+        nl, n1, med, restore = avsigclip(d, ids, n, levels, sigma, nkeep, lsigma, hsigma, blank)
         for line in np.unique(restore // width):
             part = slice(line * width, (line + 1) * width)
-            nl[part], n1[part], med[part] = avsigclip_line(d[:, part], ids[:, part], n[part], scales, doscale1,
+            nl[part], n1[part], med[part] = avsigclip_line(d[:, part], ids[:, part], n[part], levels,
                                                            float(sigma_line[line]), nkeep, lsigma, hsigma, blank)
         clipped = sigma > 0
         n = np.where(clipped, n1, n)

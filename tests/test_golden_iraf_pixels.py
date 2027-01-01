@@ -16,6 +16,8 @@ GOLDEN = Path(__file__).parent / "golden" / "iraf"
 RTOL = 1e-6  # float32 precision; IRAF keeps the mean of a flat with seven digits
 EXPOSURES = (10.0, 12.0, 9.0, 15.0, 8.0, 10.5, 14.0)
 DARKTIMES = (10.2, 12.2, 9.3, 15.1, 8.2, 10.9, 14.3)
+SKIES = (-35, 20, 60, 0, -50, 45, 10, 80, -15, 30, -60, 5)  # what the images with stars have more, and for how long
+SKY_EXPOSURES = (10.0, 10.4, 9.7, 10.2, 9.8, 10.1, 10.6, 9.9, 10.0, 10.3, 9.6, 10.2)
 
 OPERATORS = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}
 
@@ -30,10 +32,12 @@ def _image(name: str, **cards: Any) -> Fits:
 
 def _stack(images: str, masked: bool = False) -> FitsArray:
     """The images of one ``.lis`` file of ``golden/iraf/make.py``."""
-    if images == "stars":
+    if images in ("stars", "sky"):
         pixels, masks = _golden("combine/input_stars"), _golden("combine/input_borders")
-        return FitsArray([Fits(ccd=CCDData(pixels[k], unit="adu", mask=masks[k] if masked else None))
-                          for k in range(len(pixels))])
+        skies, exposures = (SKIES, SKY_EXPOSURES) if images == "sky" else ([0] * 12, [10.0] * 12)
+        return FitsArray([Fits(ccd=CCDData(pixels[k] + np.float32(skies[k]), unit="adu",
+                                           mask=masks[k] if masked else None,
+                                           meta=fits.Header({"EXPTIME": exposures[k]}))) for k in range(len(pixels))])
     pixels = _golden("combine/input_short" if images == "short" else "combine/input_real")
     masks = _golden("combine/input_masks")
     count = {"three": 3, "two": 2}.get(images, 7)
@@ -49,10 +53,10 @@ def _cases() -> list[Any]:
 
 @pytest.mark.parametrize("case", _cases())
 def test_combine(case: list[str], tmp_path: Path) -> None:
-    """Every rejection, scaling and method gives IRAF's pixels to the last bit, for real and 16-bit images."""
-    name, images, reject, scale, method, masks, nlow, nhigh, nkeep, lsigma, hsigma, blank = case
+    """Every rejection, scaling, level and method gives IRAF's pixels to the last bit, for real and 16-bit images."""
+    name, images, reject, scale, method, masks, nlow, nhigh, nkeep, lsigma, hsigma, blank, zero = case
     out = _stack(images, masks != "none").combine(
-        tmp_path / "out.fits", method=method, reject=reject, scale=scale, nlow=int(nlow), nhigh=int(nhigh),
+        tmp_path / "out.fits", method=method, reject=reject, scale=scale, zero=zero, nlow=int(nlow), nhigh=int(nhigh),
         nkeep=int(nkeep), lsigma=float(lsigma), hsigma=float(hsigma), blank=float(blank))
     np.testing.assert_array_equal(out.data(), _golden(f"combine/{name}"))
 

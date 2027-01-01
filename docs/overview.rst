@@ -29,6 +29,8 @@ mask or uncertainties, in the extensions ``MASK`` and ``UNCERT``, it holds them 
   :meth:`~myraflib.Fits.from_data_header`.
 - Crop, bin, shift, rotate and align keep the WCS right: a star has the same RA and Dec before and after, also when IRAF
   reads the file.
+- What an image does not cover after it was shifted, rotated or aligned is masked. Combining leaves masked pixels out, and
+  photometry gives no magnitude for a star on them.
 
 .. _positions:
 

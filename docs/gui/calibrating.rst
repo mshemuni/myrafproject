@@ -39,6 +39,8 @@ Combine
   *avsigclip* and *sigclip* leave out what is too many sigma away.
 - *Scale by* first brings the images to one level, for example by their exposure. For flats that is important, as the sky or
   the lamp is not always equally bright.
+- *Same sky by* is for aligned images of a field. It adds a constant to each, so that their sky has one level. The sky changes
+  in a night, and without this there is a step where some of the images end.
 - *Lowest value* is for flats: lower pixels are raised to it first, so that no image is divided by 0 where the camera has dead
   pixels. If you brought the flats to a mean of 1, give a small value, such as 0.001. With 1 they are left as they are, and a
   line in the log says so.

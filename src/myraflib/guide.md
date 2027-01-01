@@ -40,12 +40,12 @@ One by one (also `--kind dark`, `flat`):
 
 ## Align, combine, measure stars
     myraf align "done/*.fits" -o aligned
-    myraf combine "aligned/*.fits" --output sum.fits
+    myraf combine "aligned/*.fits" --zero median --output sum.fits
     myraf daofind sum.fits --fwhm 5 --threshold 10 --save stars.ecsv --limit 5 -f compact
     myraf phot sum.fits -p stars.ecsv -a 3 5 --wide --itime EXPTIME --epadu GAIN --save phot.ecsv --sort mag_5 --limit 9 -f compact
     myraf background sum.fits
     myraf show sum.fits -p stars.ecsv --output stars.png
-`--fwhm` is what `info` measured. `--wide`: a row per star, with `mag_3`, `flag_3`; else one per aperture, with `mag`, `flag`. Trust stars with empty flags (masked when read back). `align` fills borders with the last pixel.
+`--fwhm` is what `info` measured. `--wide`: a row per star, with `mag_3`, `flag_3`; else one per aperture, with `mag`, `flag`. Trust stars with empty flags (masked when read back). `align` masks empty borders.
 
 ## Light curve
     myraf lightcurve "done/*.fits" -p stars.ecsv --star 1 --comparison 2 3 --check 4 -a 5 --epadu GAIN --site 36.82 30.34 2500 --save curve.ecsv -f compact

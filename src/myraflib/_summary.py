@@ -16,7 +16,7 @@ import logging
 import math
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -257,17 +257,22 @@ class Combining:
         self.wanted, self.step = wanted(), _step(pixels, EACH)
         self.parts: list[list[Lines]] = []  # some lines of every image, for each part that was read
         self.used = self.there = 0  # values
+        self.fewest, self.full, self.pixels = math.inf, 0, 0  # images at a pixel, and pixels that all images have
 
     def read(self, images: Sequence[CCDData]) -> None:
         """Look at the images, or at the next lines of all of them."""
         if self.wanted:
             self.parts.append([_lines(image, self.step) for image in images])
 
-    def count(self, used: int, there: int) -> None:
-        """Take how many of the values that are not masked were used."""
-        self.used, self.there = self.used + used, self.there + there
+    def count(self, used: npt.NDArray[Any], there: npt.NDArray[Any]) -> None:
+        """Take how many images have a value at each pixel, and how many of these were used."""
+        if self.wanted:
+            self.used, self.there = self.used + int(used.sum()), self.there + int(there.sum())
+            self.fewest = min(self.fewest, int(there.min()))
+            self.full += int(np.count_nonzero(there == len(self.parts[0])))
+            self.pixels += there.size
 
-    def say(self, file: str | Path, result: CCDData, method: str, reject: str, scale: str) -> None:
+    def say(self, file: str | Path, result: CCDData, method: str, reject: str, scale: str, zero: str) -> None:
         """Say what became of them, when ``result`` is in its ``file``."""
         if not self.wanted:
             return
@@ -275,8 +280,13 @@ class Combining:
         lines = _lines(result, _step(result.data.size, MOST))
         pixels = _lines(result, 1)
         text = f"{method} of {_many(str(len(images)), 'image')}"
+        if self.fewest < len(images):
+            share = math.floor(1000 * self.full / self.pixels) / 10  # 100 would say that it is all of them
+            text += f" (at least {self.fewest} at each pixel, all at {share:g} %)"
         if scale != "none":
             text += f" scaled by {scale}"
+        if zero != "none":
+            text += f"{' and' if scale != 'none' else ''} brought to one {zero}"
         if reject != "none":
             text += f", {reject} left out {100 * (1 - self.used / self.there if self.there else 0):.2g} %"
         median, noise = _span(map(_median, images)), _span(map(_noise, images), _rough)
