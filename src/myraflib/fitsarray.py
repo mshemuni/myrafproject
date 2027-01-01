@@ -21,8 +21,8 @@ from astropy import units as u
 from astropy.table import QTable
 
 from myraflib import (
-    _astrometry, _calibration, _convert, _extensions, _geometry, _header, _imcombine, _log, _photometry, _plotting,
-    _readers, _storage, _summary, _timing, _worker, _writing, temp,
+    _astrometry, _calibration, _convert, _extensions, _geometry, _header, _imcombine, _light_curve, _log, _photometry,
+    _plotting, _readers, _storage, _summary, _timing, _worker, _writing, temp,
 )
 from myraflib._batch import Batch, stack
 from myraflib._operation import Operators, makes_file, makes_images
@@ -38,7 +38,7 @@ from myraflib.errors import (
 from myraflib.fits import Fits
 from myraflib.inputs import Angles, Location, Moment, Pixels, Positions, SkyPositions, Target
 from myraflib.protocol import CancelEvent, Progress
-from myraflib.utils import Checker
+from myraflib.utils import Checker, Fixer
 
 logger = _log.logger(__name__)
 
@@ -650,11 +650,7 @@ class FitsArray(Batch, Operators):
         >>> aligned = images.align(save_to="aligned")
         >>> by_sky = images.align(Fits.from_path("image.fits"), method="wcs", save_to="aligned-by-sky")
         """
-        if isinstance(reference, Fits):
-            chosen = reference
-        else:
-            Checker.index("reference", reference, len(self))
-            chosen = self._images[int(reference)]
+        chosen = self._reference_image(reference)
         return self._images_of("align", save_to, self._unchanged(chosen, save_to), method, interpolant, boundary,
                                constant, match_iraf)
 
@@ -981,11 +977,7 @@ class FitsArray(Batch, Operators):
     def _tracked(self, xs: Any, ys: Any, reference: int | Fits, calgorithm: CenterAlgorithm,
                  options: dict[str, Any]) -> QTable:
         """Return the tracked photometry (see :meth:`photometry`)."""
-        if isinstance(reference, Fits):
-            chosen = reference
-        else:
-            Checker.index("reference", reference, len(self))
-            chosen = self._images[int(reference)]
+        chosen = self._reference_image(reference)
         was_loaded = chosen._is_loaded()
         try:
             ccd = chosen._loaded()
@@ -1014,6 +1006,76 @@ class FitsArray(Batch, Operators):
         stacked = stack(tables)
         stacked.meta["tracking"] = tracking
         return stacked
+
+    def _reference_image(self, reference: int | Fits) -> Fits:
+        """Return the image ``reference``, which may be the number of one of these, from 0."""
+        if isinstance(reference, Fits):
+            return reference
+        Checker.index("reference", reference, len(self))
+        return self._images[int(reference)]
+
+    @_log.one_batch
+    def light_curve(
+        self, star: Positions | SkyPositions, comparison: Positions | SkyPositions,
+        check: Positions | SkyPositions | None = None, apertures: float | Sequence[float] = 3.0, annulus: float = 10.0,
+        dannulus: float = 10.0, zmag: float = 25.0, itime: float | str = "EXPTIME", epadu: float | str = 1.0,
+        readnoise: float = 0.0, calgorithm: CenterAlgorithm = "centroid", cbox: float = 5.0,
+        salgorithm: SkyAlgorithm = "mode", headers: Sequence[str] | None = None, track: bool | None = None,
+        reference: int | Fits = 0, target: Target | None = None, location: Location | None = None,
+        west_longitude: bool = False,
+    ) -> QTable:
+        """Measure how bright a star is on every image, compared with other stars; return one table.
+
+        Clouds and the airmass make all the stars of an image fainter by the same factor. So the
+        difference between ``star`` and the stars of ``comparison``, one or more that do not vary, shows
+        what the star itself does. ``check`` is another star that does not vary. It is compared with
+        the same stars, and if its difference changes, one of them varies.
+
+        The stars are given as pixels of ``reference``, the number of one of these images (from 0) or any
+        ``Fits``; or on the sky, as a ``SkyCoord`` or as text such as ``"20:20:00 +04:38:00"``. Rows of a table with
+        positions are fine, too. Those in pixels are followed from image to image, as with
+        ``track=True`` of :meth:`photometry`, so the images need not be aligned. Those on the sky are
+        placed with the WCS of each image. ``track`` says otherwise.
+
+        The table has a row for each image and aperture, with these columns:
+
+        - ``bjd``: BJD (TDB) of the middle of the exposure, and ``airmass``. Give the observatory as
+          ``location`` if it is not in the header. ``itime`` is the exposure, in seconds or as a keyword.
+          ``target`` is the place of the star itself, if it is known. :meth:`Fits.timing` has more on them.
+        - ``dmag`` and ``dmag_err``: the magnitude of the star minus that of the comparison stars, with its
+          error. The light of several comparison stars is added. ``dmag_check`` and ``dmag_err_check``: the
+          same for the check star.
+        - ``flux``, ``flux_error``, ``mag`` and ``mag_err`` of each star, with its name: ``mag_star``,
+          ``mag_comparison1``, ``mag_comparison2``, ``mag_check``.
+        - ``flag``: what is wrong, and with which star, such as ``comparison1: off image`` or ``all stars: low
+          SNR``. An image on which one of the comparison stars has no magnitude has no ``dmag``.
+
+        The other options are as for :meth:`photometry`, which measures the stars, and
+        ``table.meta["tracking"]`` is as there. The images do not change.
+
+        >>> images = FitsArray.from_pattern("reduced/*.fits")
+        >>> curve = images.light_curve((75, 28), (80, 82), check=(30, 30), apertures=5, epadu="GAIN",
+        ...                            location=(36.82, 30.34, 2500))
+        >>> curve.round(4)
+        >>> print(curve["bjd", "airmass", "dmag", "dmag_err", "mag_star", "dmag_check"])
+            bjd      airmass  dmag  dmag_err mag_star dmag_check
+                              mag     mag      mag       mag
+        ------------ ------- ------ -------- -------- ----------
+        2461237.3817  1.3047 1.5129   0.0071  18.6051     0.8642
+        2461237.3838   1.297 1.5014   0.0071  18.5955     0.8654
+        2461237.3859  1.2897 1.5024   0.0071   18.598     0.8615
+        2461237.3879  1.2826 1.5019   0.0071  18.5943     0.8631
+        """
+        stars = _light_curve.read_stars(star, comparison, check)
+        if target is None:
+            target = stars.target(self._reference_image(reference).pure_header())
+        radii = list(dict.fromkeys(float(radius) for radius in Fixer.to_list(apertures)))
+        times = self._each("_middle", target, location, itime, west_longitude, desc="timing", parallel=True)
+        measured = self.photometry(
+            stars.places, apertures=radii, annulus=annulus, dannulus=dannulus, zmag=zmag, itime=itime, epadu=epadu,
+            readnoise=readnoise, calgorithm=calgorithm, cbox=cbox, salgorithm=salgorithm, headers=headers,
+            track=not stars.on_sky if track is None else track, reference=reference)
+        return _light_curve.curve(measured, times, self.labels(), stars, radii, headers or [])
 
     # ----- astrometry ---------------------------------------------------
 

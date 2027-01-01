@@ -11,11 +11,11 @@ import glob
 from collections.abc import Callable
 from typing import Any
 
-from myraflib.choices import IRAF_TIMING_KEYS, TABLE_COLUMNS, TIMING_KEYS, wide_columns
+from myraflib.choices import IRAF_TIMING_KEYS, TABLE_COLUMNS, TIMING_KEYS, light_curve_columns, wide_columns
 
 SHELLS = ("bash", "zsh", "fish")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
-APERTURES = (3.0,)  # of ``phot`` without --apertures
+APERTURES = (3.0,)  # of ``phot`` and ``lightcurve`` without --apertures
 
 
 def observatories(**_: Any) -> list[str]:
@@ -67,6 +67,9 @@ def column_names(table: str) -> Callable[..., list[str]]:
         found = list(TABLE_COLUMNS[table])
         if getattr(parsed_args, "wide", False):
             found = list(wide_columns(parsed_args.apertures or APERTURES))
+        if table == "light_curve":
+            comparisons = len(getattr(parsed_args, "comparison", None) or [""])
+            found = list(light_curve_columns(comparisons, bool(getattr(parsed_args, "check", None))))
         if getattr(parsed_args, "iraf_keys", False):
             renamed = {TIMING_KEYS[value]: key for value, key in IRAF_TIMING_KEYS.items()}
             found = [renamed.get(name, name) for name in found]

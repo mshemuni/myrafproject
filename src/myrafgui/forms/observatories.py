@@ -9,13 +9,14 @@ calculator to offer the new list.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from myrafgui import style
 from myrafgui.forms.base import ToolWindow, read_number
 from myrafgui.ui.ui_observatories import Ui_Observatories
+from myrafgui.widgets import offer, search_list
 from myraflib.config import config
 from myraflib.errors import ConfigError
 
@@ -30,6 +31,27 @@ def read_sites(progress: Any = None, cancel: Any = None) -> list[str]:
     """Return the names of astropy's sites, without the user's own (a job: they may have to be downloaded)."""
     own = set(config.own_observatories())
     return [name for name in config.observatories() if name not in own]
+
+
+class ObservatoryNames(QtCore.QObject):
+    """Lists the observatories in an editable ``box`` of a form: the user's own, and astropy's once they are read."""
+
+    def __init__(self, window: MainWindow, box: QtWidgets.QComboBox) -> None:
+        super().__init__(box)
+        self.box = box
+        self.sites: list[str] = []  # astropy's
+        search_list(box)
+        cast(QtWidgets.QLineEdit, box.lineEdit()).setPlaceholderText("from the header: OBSGEO or SITELAT")
+        window.observatories_changed.connect(self.offer)
+        window.jobs.submit("Reading observatory names", read_sites, on_result=self._read)
+        self.offer()
+
+    def _read(self, sites: list[str]) -> None:
+        self.sites = sites
+        self.offer()
+
+    def offer(self) -> None:
+        offer(self.box, config.own_observatories() + self.sites)
 
 
 def plain(value: float, digits: int) -> str:

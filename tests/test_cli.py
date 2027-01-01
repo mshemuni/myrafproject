@@ -81,7 +81,7 @@ def test_every_shared_method_and_batch_method_has_a_command() -> None:
     myrafcli.build_parser()
     covered = {method for methods in _common.COMMANDS.values() for method in methods}
     batch = {"from_video", "from_cube", "from_adv", "from_image", "from_images", "hselect", "group_by", "combine",
-             "zero_combine", "dark_combine", "flat_combine", "restore", "save"}
+             "zero_combine", "dark_combine", "flat_combine", "restore", "save", "light_curve"}
     excluded = {"data", "ccd", "coordinate_picker"}  # Python objects, or clicks in a window
     missing = (set(protocol.METHODS) | batch) - excluded - covered
     assert not missing, f"no command for: {', '.join(sorted(missing))}"
@@ -990,6 +990,10 @@ def test_tab_completion_through_argcomplete(tmp_path: Path) -> None:
     assert set(complete("myraf phot a.fits --wide -a 3 5.5 --sort mag")) == {
         "mag_3", "mag_err_3", "mag_5.5", "mag_err_5.5"}
     assert complete("myraf phot a.fits --headers FILTER GAIN --sort FILT") == ["FILTER_hea"]
+    curve = "myraf lightcurve a.fits --pixels --star '1 2' --comparison '3 4'"  # a column for each star that it has
+    assert complete(f"{curve} --columns mag_err_c") == ["mag_err_comparison1"]
+    assert set(complete(f"{curve} '5 6' --check '7 8' --columns mag_err_c")) == {
+        "mag_err_comparison1", "mag_err_comparison2", "mag_err_check"}
 
 
 def test_progress_only_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:

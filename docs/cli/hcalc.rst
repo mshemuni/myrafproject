@@ -33,3 +33,5 @@ here. ``SITELONG`` has no standard sign; this header counts it to the west:
 
 Without ``--dry-run`` the values are also written to the header, as ``MY-JD``, ``MY-HJD``, ``MY-BJD`` and ``MY-ARMSS``. For an
 observatory by its name, see :doc:`observatory`. In the window: :menuselection:`Header --> Header calculator`.
+
+:doc:`lightcurve` works out these times itself, and the headers need not have them.

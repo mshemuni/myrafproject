@@ -39,11 +39,13 @@ COMPACT_ROWS = 20
 # column that says which stars are the brightest (``-``: the largest value).
 _MAIN_COLUMNS = {
     "cier": (("image", "id", "x_centroid", "y_centroid", "aperture", "mag", "mag_err", "flag"), "mag"),  # photometry
+    "dmag": (("image", "aperture", "bjd", "airmass", "dmag", "dmag_err", "dmag_check", "dmag_err_check", "flag"),
+             ""),  # light_curve
     "kron_flux": (("image", "label", "x_centroid", "y_centroid", "kron_flux", "flags"), "-kron_flux"),  # extract
     "daofind_mag": (("image", "id", "x_centroid", "y_centroid", "flux"), "-flux"),  # daofind
     "comment": (("image", "key", "value"), ""),  # header and hselect
 }
-_OPTIONS = ("itime", "epadu", "zmag")  # of photometry: magnitudes mean nothing without them
+_OPTIONS = ("itime", "epadu", "zmag")  # of photometry and light_curve: magnitudes mean nothing without them
 
 
 def read_table(path: str | Path) -> QTable:
@@ -135,7 +137,7 @@ def compact(table: Any, columns: Sequence[str] | None = None, sort: str | None =
     how many rows there are, the columns that are the same in all of them, also in those left out, and the units.
 
     - ``columns``: which columns to show, by their names in :func:`plain_table`. Without it the main ones of
-      photometry, ``extract``, ``daofind`` and headers, and all of other tables.
+      photometry, light curves, ``extract``, ``daofind`` and headers, and all of other tables.
     - ``sort``: the column to sort by; with ``-`` before its name, from the largest value. Missing values come last.
       Without it the rows keep their order, but of the stars of one image the brightest are shown if there
       are more than ``limit``.
@@ -178,12 +180,12 @@ def compact(table: Any, columns: Sequence[str] | None = None, sort: str | None =
     said = [*([f"folder={folder}"] if folder else []), *(f"{name}={cells[name][0] or '\"\"'}" for name in same)]
     if said and said_rows:  # not only those that are shown
         said[0] = f"all rows: {said[0]}"
-    if "cier" in known.colnames:
+    if {"cier", "dmag"} & set(known.colnames):
         said += [f"{name}={_number(known.meta[name])}" for name in _OPTIONS if name in known.meta]
     lines += [", ".join(said)] if said else []
     units: dict[str, list[str]] = {}
     for name in names:  # that a position is in pixels and mag in magnitudes needs no words
-        if known[name].unit is not None and not (_is_position(name) or name.startswith("mag")):
+        if known[name].unit is not None and not (_is_position(name) or "mag" in name):
             units.setdefault(str(known[name].unit), []).append(name)
     about = [f"pixels count from {origin}"] if any(map(_is_position, names)) else []
     about += [f"{', '.join(those)} in {unit}" for unit, those in units.items()]
@@ -357,7 +359,7 @@ def _main_columns(plain: Any) -> tuple[list[str], str]:
     for mark, (names, brightest) in _MAIN_COLUMNS.items():
         if mark in plain.colnames:
             radii = [name.removeprefix("mag_err_") for name in plain.colnames
-                     if name.startswith("mag_err_") and not name.endswith("_hea")]
+                     if mark == "cier" and name.startswith("mag_err_") and not name.endswith("_hea")]
             if radii:  # photometry with ``wide=True``
                 names += tuple(f"{name}_{radius}" for radius in radii for name in ("mag", "mag_err", "flag"))
                 brightest = f"mag_{radii[0]}"
@@ -422,14 +424,14 @@ def _chosen(plain: Any, columns: Sequence[str], sort: str | None, limit: int | N
 def _texts(column: Any, rows: Any, exact: bool) -> list[str]:
     """Return the cells of a plain column in these ``rows``, numbers with the digits that mean something."""
     missing, values, name = _missing(column), np.ma.getdata(column), column.name
-    unit, decimals = str(column.unit or ""), None
+    unit, decimals, is_jd = str(column.unit or ""), None, "JD" in name.upper()
     if unit == "pix" or _is_position(name):
         decimals = 2
     elif unit == "mag" or name.startswith("mag"):
         decimals = 4
-    elif unit == "deg" or "JD" in name:
+    elif unit == "deg" or is_jd:
         decimals = 5
-    number = str if exact and "JD" not in name else lambda value: _number(value, decimals)
+    number = str if exact and not is_jd else lambda value: _number(value, decimals)
     return ["" if missing[row] else number(values[row].item()) for row in rows]
 
 

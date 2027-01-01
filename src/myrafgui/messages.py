@@ -12,12 +12,14 @@ WORDS = {  # the argument or the method an advice names, and the field, button o
     "FitsArray.from_adv": "Import pictures, video or cube",
     "FitsArray.from_cube": "Import pictures, video or cube",
     "force": "Correct again",
+    "location": "Observatory",
     "match_iraf": "As IRAF (exact pixels, slower)",
     "method": "WCS",
     "output": "Save picture…",
     "overwrite": "",  # a tool asks before it replaces a file
     "save_to": "Save to",
     "solve_field": "Astrometry",
+    "target": "Target",
     "track": "Track the stars through the images",
     "xs": "Pick on image",
 }

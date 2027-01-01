@@ -29,7 +29,7 @@ from astropy.time import Time
 
 from myraflib import _astrometry, _header, _log
 from myraflib.choices import AIRMASS_TYPES
-from myraflib.errors import CoordinateError, HeaderKeyError
+from myraflib.errors import Advice, CoordinateError, HeaderKeyError
 from myraflib.inputs import Location, Target
 from myraflib.utils import Checker
 
@@ -170,7 +170,8 @@ def resolve_target(target: Target | None, header: fits.Header | None = None) -> 
             if ra_key in header and dec_key in header:
                 return _astrometry.parse_coords(ra=header[ra_key], dec=header[dec_key])[0]
         if NAME_KEY not in header:
-            raise HeaderKeyError("no target given and the header has no RA/DEC or OBJECT keywords")
+            raise HeaderKeyError("the header has no RA/DEC or OBJECT keywords",
+                                 advice=Advice("give the target ({})", "target", ...))
         target = NAME_KEY
     text = str(header[target]).strip() if target in header else str(target).strip()
     try:
@@ -180,7 +181,9 @@ def resolve_target(target: Target | None, header: fits.Header | None = None) -> 
     try:
         return _look_up(text)
     except Exception as exc:  # astropy raises NameResolveError, or network errors
-        raise CoordinateError(f"cannot find the target {text!r}: {exc}") from exc
+        why = str(exc).partition("\n")[0].partition(". ")[0]  # the rest are addresses and their answers
+        raise CoordinateError(f"cannot find the target {text!r}: {why}",
+                              advice=Advice("give its RA and Dec ({})", "target", ...)) from exc
 
 
 @functools.lru_cache(maxsize=256)
@@ -237,7 +240,8 @@ def resolve_location(location: Location | None, header: fits.Header | None = Non
         except (TypeError, ValueError) as exc:
             raise HeaderKeyError(f"the header's place of the observatory cannot be read: {exc}") from exc
         if found is None:
-            raise HeaderKeyError("no observatory given and the header has no OBSGEO/SITELAT/LAT-OBS keywords")
+            raise HeaderKeyError("the header has no OBSGEO/SITELAT/LAT-OBS keywords",
+                                 advice=Advice("give the observatory ({})", "location", ...))
         return found
     if isinstance(location, (tuple, list)):
         if len(location) != 3:

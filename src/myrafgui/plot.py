@@ -1,7 +1,7 @@
 """The plot window: one column of a result table against another, or its histogram (matplotlib).
 
 It draws the rows the result window showed when it was opened. Times are
-drawn as dates. The toolbar under the controls zooms, pans and saves the
+drawn as dates, and a light curve over its BJD. The toolbar under the controls zooms, pans and saves the
 picture. Magnitudes start with the axis upside down (bright at the top).
 """
 
@@ -44,7 +44,7 @@ class PlotWindow(QtWidgets.QWidget):
         self.ui.x.addItems(list(self.values))
         self.ui.y.addItems(numbers)
         measured = [name for name in numbers if self.values[name].dtype.kind == "f"]
-        self.ui.x.setCurrentText(next(iter(sorted(times)), ROW))
+        self.ui.x.setCurrentText(next(iter(sorted(times)), "bjd" if "bjd" in self.values else ROW))  # a light curve's
         self.ui.y.setCurrentText(column or next((name for name in measured if name in self.magnitudes),
                                                 next(iter(measured or numbers), "")))
         self.figure = Figure(layout="constrained")

@@ -77,6 +77,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         },
         "ccdproc": {"exposure": "auto", "force": False},
         "convert": {"kind": "single", "fps": 10.0},  # the form's; kind: as save_as of FitsArray.save
+        "light_curve": {"track": True},  # the form's; the rest is photometry's
         "photometry": {
             # IRAF's options. kind: v3's choice of back end, which v4 does not have.
             "kind": 0,

@@ -86,3 +86,6 @@ Result tables
 .. autodata:: APERTURE_COLUMNS
 .. autofunction:: aperture_column
 .. autofunction:: wide_columns
+.. autodata:: LIGHT_CURVE_VALUES
+.. autofunction:: light_curve_stars
+.. autofunction:: light_curve_columns

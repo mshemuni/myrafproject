@@ -23,6 +23,7 @@ from astropy.wcs import WCS
 
 import myraflib
 from myraflib import Fits, FitsArray
+from myraflib.choices import light_curve_columns, wide_columns
 from myrafcli import build_parser, main
 from tokens.measure import STARS, make_night
 
@@ -73,13 +74,16 @@ def test_what_the_guide_names_exists() -> None:
     for span in spans:
         first, *more = span.removeprefix("myraf ").split()
         given = {word for word in (first, *more) if re.match(r"--?[a-z]", word)}
-        if first in known:
-            assert given <= known[first], span
+        command = next((name for name in (first, " ".join([first, *more[:1]])) if name in known), "")
+        if command:
+            assert given <= known[command], span
         elif not given or not any(given <= found for found in known.values()):
             others.add(span)
     assert len(spans) > 40
-    # Neither a command nor an option: signs, columns, a value of --sort and of --kind, and Python's save_to.
-    assert others == {"&&", "#", "id", "mag", "-mag", "flag", "mag_3", "flag_3", "flat", "save_to"}
+    columns = {"id", "mag", "-mag", *wide_columns([3]), *light_curve_columns(check=True)}
+    assert others & columns == {"id", "mag", "-mag", "mag_3", "flag_3", "flag", "bjd", "airmass", "dmag", "flux_star",
+                                "mag_comparison1"}
+    assert others - columns == {"&&", "#", "flat", "save_to"}  # signs, a value of --kind, and Python's -o
 
 
 @pytest.fixture
@@ -128,7 +132,7 @@ def test_the_guide_from_top_to_bottom(night: Path, capsys: pytest.CaptureFixture
         return [row.split(",") for row in text.splitlines() if not row.startswith("#")][1:]
 
     done = FitsArray.from_pattern("done/*.fits")
-    for folder in ("one", "clean", "edited", "utc", "aligned", "timed", "cropped", "difference", "planes", "frames"):
+    for folder in ("one", "clean", "edited", "utc", "aligned", "cropped", "difference", "planes", "frames"):
         assert len(list(Path(folder).iterdir())) == len(done) == 4, folder
     corrected = done[0].data()
     assert abs(np.median(corrected[:20]) - np.median(corrected[65:85])) < 5  # as bright at the edge as in the middle
@@ -162,15 +166,19 @@ def test_the_recipe_says_what_it_did(night: Path, tmp_path: Path) -> None:
 
 def test_the_light_curve_of_the_guide(night: Path, capsys: pytest.CaptureFixture[str]) -> None:
     run_the_guide(capsys)
-    table, stars = QTable.read("curve.ecsv"), QTable.read("stars.ecsv")
-    assert len(stars) == len(STARS) and len(table) == 4 * len(STARS)
-    assert table["flag"].mask.all()  # an empty flag in a file, as the guide says
-    assert np.allclose(np.unique(np.diff(np.unique(table["MY-BJD_hea"]))) * 1440, 3, atol=0.01)  # minutes
-    assert np.all(table["MY-ARMSS_hea"] > 1)
-    xs, ys = (np.asarray(stars[column]) for column in ("x_centroid", "y_centroid"))
-    bright, faint = (int(np.argmin(np.hypot(xs - x, ys - y))) + 1 for x, y in ((80, 82), (30, 30)))
-    difference = table[table["id"] == bright]["mag"].value - table[table["id"] == faint]["mag"].value
-    assert np.allclose(difference, -2.5 * np.log10(2e5 / 9e4), atol=0.02)
+    curve, stars = QTable.read("curve.ecsv"), QTable.read("stars.ecsv")
+    assert len(stars) == len(STARS) and len(curve) == 4
+    assert curve["flag"].mask.all()  # an empty flag in a file, as the guide says
+    assert np.allclose(np.diff(curve["bjd"]) * 1440, 3, atol=0.01)  # minutes
+    assert np.all(curve["airmass"] > 1)
+    light = []  # of the stars with the numbers that the guide gives
+    for number in (1, 2, 3, 4):
+        x, y = (stars[column][stars["id"] == number].value[0] for column in ("x_centroid", "y_centroid"))
+        light.append(min(STARS, key=lambda star: np.hypot(star[0] - x, star[1] - y))[2])
+    for name, own in (("dmag", light[0]), ("dmag_check", light[3])):
+        assert np.allclose(curve[name].value, -2.5 * np.log10(own / (light[1] + light[2])), atol=0.03), name
+    for star in ("star", "comparison1", "comparison2", "check"):  # the file has what the guide says
+        assert all(np.all(curve[f"{name}_{star}"].value > 0) for name in ("flux", "flux_error", "mag", "mag_err"))
 
 
 def test_what_the_guide_says_is_refused(night: Path, capsys: pytest.CaptureFixture[str]) -> None:

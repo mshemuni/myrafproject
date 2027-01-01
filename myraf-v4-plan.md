@@ -62,6 +62,7 @@ src/myraflib/
   _imcombine.py      IRAF imcombine ported: scaling statistics (sampled mode/median/mean), mean-normalised scale factors, minmax and avsigclip rejection, average/median in IRAF's float32 order
   _detection.py      background (Background2D, box_size=64, filter_size=3), daofind, extract (SourceFinder + SourceCatalog); photutils only
   _photometry.py     one result table; IRAF apphot method (centering, annulus sky, aperture sums, IRAF errors) built on photutils apertures
+  _light_curve.py    a star against comparison stars on many images: one table from what photometry and timing measured (question 118)
   _astrometry.py     coordinate parsing, pixels<->skys, map_to_sky (Simbad), solve_field (astrometry.net)
   _sky.py            pixels <-> RA and Dec in ICRS for every celestial WCS: galactic, supergalactic, ecliptic, B1950
   _matching.py       star-pattern matching (triangle invariants + RANSAC), taken from aafitrans/astroalign (MIT notice at the top); our own code from then on
@@ -279,7 +280,7 @@ src/myrafcli/
   geometry.py     bin, crop, rotate, shift, align
   calibration.py  clean, ccdproc, combine (zero, dark, flat)
   detection.py    background, extract, daofind
-  photometry.py   phot
+  photometry.py   phot, lightcurve
   astrometry.py   p2s, s2p, map2sky, solve
   view.py         info, show (--output to save a PNG), value, stat
   convert.py      from-image, from-video, from-cube, from-adv, convert
@@ -308,6 +309,7 @@ Every public `Fits`/`FitsArray` operation and every GUI form maps to one command
 | `combine`, `zero/dark/flat_combine` / Combine form | `myraf combine --kind zero|dark|flat|plain` |
 | `background`, `background_level`, `background_map`, `extract`, `daofind` / Detection form | `myraf background`, `myraf extract`, `myraf daofind` |
 | `photometry` / Photometry form | `myraf phot` |
+| `light_curve` / Light curve form | `myraf lightcurve` |
 | `pixels_to_skys`, `skys_to_pixels`, `map_to_sky` / WCS form | `myraf p2s`, `myraf s2p`, `myraf map2sky` |
 | `solve_field` / Astrometry form | `myraf solve` |
 | `from_image`, `from_video`, `from_cube`, `from_adv` / Import form | `myraf from-image`, `myraf from-video`, `myraf from-cube`, `myraf from-adv` |
@@ -385,7 +387,7 @@ src/myrafgui/
   plot.py           plot window for a result table's columns (matplotlib)
   forms/
     base.py         ToolWindow: a tool's window; BaseForm, one that runs on files: load/save settings by key, get the selected FitsArray from the tree, run a job, save results to a directory, report errors
-    photometry.py, arithmetic.py, ccdproc.py, combine.py, align.py, geometry.py (shift/rotate/crop/bin),
+    photometry.py, light_curve.py, arithmetic.py, ccdproc.py, combine.py, align.py, geometry.py (shift/rotate/crop/bin),
     cosmic.py, header.py (header/hedit/hselect/hcalc), wcs.py, detection.py, astrometry.py, importing.py, statistics.py, analyze.py (Tools → Analyze storage),
     observatories.py, settings.py, about.py, log.py
   jobs.py           Worker (QRunnable) + signals: progress, result, error; runs library calls off the main thread
@@ -438,6 +440,7 @@ src/myrafgui/
   - After tracking, the stars are marked where they were measured on each image, and a message says how many images were matched, placed by the WCS, not matched or skipped.
   - Options are kept under v3's keys (`operations.photometry`, `ZMag`), new ones beside them; new files start with IRAF's defaults. v3's exposure "None" counts as none given, and its empty list of apertures as 3.
   - The separate sep/photutils calls, the backend choice and the `ZMag` state go away.
+- **Light curve form** (question 118, issue #224): the Photometry form for one star, with the same settings. *Star*, *Comparison stars* and *Check star* take numbers of the list of positions. Without them the first one is the star, and all others are what it is compared with. One more page has what the times need: the observatory and, if the star's place on the sky is not known, the target. Tracking is on at first, with a setting of its own. The plot opens with the table, and begins with the difference over the time.
 - **Theme setting:** MYRaf's own flat look, dark (the default, `flat-dark`) or light, "System" (Qt's own), v3's custom colours (`SCHEMA`) as "MYRaf 3", or a qt-themes theme.
   - A new theme applies at once, also to the windows that are open. A window that draws in the theme's colours itself has a `retheme` method for it (viewers, plots, result tables).
   - Where a qt-themes theme writes selected text in nearly the colour behind it (all do in a window that is not in front), it is written in the theme's text colour.
@@ -927,12 +930,26 @@ Decide these before writing code. Each one names the place in this plan it affec
     - **The image is in the column `image`**, as in all other tables and in IRAF's. The table of photometry alone called it `file`.
     - `compact` begins its line with what is the same in every row with `all rows:` when it shows only some of them. An LLM could not know whether `flag=""` was meant for the rows that it saw, or for all.
     - How much it saves is not known before agents do the task again. Not in it: one row for each image with the stars beside each other, for a light curve (#224).
+118. ~~**A light curve in one step**~~ Decided in v0.0.182 ([#224](https://github.com/mshemuni/myrafproject/issues/224)): `FitsArray.light_curve(star, comparison, check)`, `myraf lightcurve` and a tool *Light curve* in the window make one table of a night of images, with a row for each: when it was taken, the airmass, and the star's magnitude minus that of the comparison stars.
+    - **Why:** it is what most people measure many images for, and it took three steps: the times into the headers, `phot`, and a script that subtracts. In the tests of #216 each LLM agent wrote that script, with the same five columns. IRAF has no task for it: `mkobsfile` of its `photcal` only gathers the magnitudes of many images with their times and airmasses.
+    - **The numbers are those of `photometry` and `timing`**, which do the work, with their options. So there is one way to measure a star, and a light curve can be checked with `phot`.
+    - **The difference** is `dmag = -2.5 log10(flux of the star / sum of the fluxes of the comparison stars)`, as in AstroImageJ (Collins et al. 2017, AJ 153, 77). With one comparison star that is `mag` minus `mag`. With several, a bright one counts more than a faint one, which has more noise; the mean of their magnitudes would take all for equally good.
+    - **Its error** has the errors of all of them: `dmag_err = 1.0857 sqrt((e/f)² + Σeᵢ² / (Σfᵢ)²)`, with `e` and `f` of the star, `eᵢ` and `fᵢ` of the comparison stars. It is as good as the errors of `phot`: the scintillation is not in it.
+    - **Each star is in the table by itself, too,** with its flux and its magnitude and the errors of both (asked for by the user): `flux_star`, `flux_error_star`, `mag_star`, `mag_err_star`, the same with `comparison1`, `comparison2`… and with `check`. The comparison stars have a number also when there is only one: what the columns are called follows from the options alone (as in question 117).
+    - **A check star** is measured against the same comparison stars: `dmag_check` and `dmag_err_check`. If it is not constant, one of them is not.
+    - **Each image has a row**, also one on which nothing could be measured. What is missing is empty, and `flag` says why and for which star: `comparison1: off image; check: low SNR`, or `all stars: low SNR`. If one of the comparison stars has no magnitude on an image, the image has no difference: the sum of the others would be another one, and the curve would jump there. A warning says on how many images it is missing, and if it is on all, that is an error.
+    - **The stars** are positions, in pixels or on the sky, as everywhere. Those in pixels are followed from image to image (`track`), because that is why one gives pixels; those on the sky are placed by the WCS of each image. `track=True` and `track=False` say otherwise. They are centred in both cases.
+    - **The time** is the middle of the exposure as BJD (TDB), for the place of the star itself: its position on the sky, if that or a WCS is known, else what `timing` reads in the header. Only the place of the observatory has to be given when the header does not have it. The headers of the images stay as they are. `itime`, at first `EXPTIME`, serves the times and the magnitudes.
+    - **Several apertures** give a row for each image and aperture, as in `photometry`.
+    - On the command line a star is `"RA DEC"`, `"X Y"` with `--pixels`, or its `id` in the table of `--positions`. `compact` shows the time, the airmass, the differences with their errors and the flag; the columns of each star are in the other formats and in the file of `--save`.
+    - **Not in it: when the minimum is, and how deep.** That is a fit, which one depends on the star, and the table has all that it needs. In the tests each agent tried three kinds.
 
 ## Version
-The document is at **v0.0.181**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.182**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.182 | 2027-01-01 | `FitsArray.light_curve`, `myraf lightcurve` and a tool in the window measure a star against comparison stars on many images: time, airmass, difference in magnitude, and the flux and magnitude of each star, all with their errors (question 118, issue #224). |
 | v0.0.181 | 2027-01-01 | `photometry(wide=True)`, `myraf phot --wide` and a box in the form give one row for each star, with the radius of the aperture in the names: `mag_3`, `mag_5`. The image is in the column `image` in the table of photometry, too, and not in `file` (question 117, issue #220). |
 | v0.0.180 | 2027-01-01 | `cosmic_clean` keeps the brightness of stars that a cosmic ray hit: it takes the light of the stars off, by the profile of each, before it looks for rays, and fills their pixels from the same profile. `stars=False` is L.A.Cosmic alone (question 116, issue #241). |
 | v0.0.179 | 2027-01-01 | `combine`, the corrections and `cosmic_clean` say in a line what they did, in numbers: the library on the logger `myraflib.summary`, the commands without being asked, and `--format json` under `summary` (question 115, issue #217). |

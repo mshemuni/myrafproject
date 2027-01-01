@@ -32,15 +32,14 @@ from astropy.table import QTable
 from PySide6 import QtWidgets
 
 from myrafgui import style
-from myrafgui.cards import CurrentHeader, show_value
+from myrafgui.cards import Cards, CurrentHeader, show_value
 from myrafgui.forms.base import BaseForm, Operation, name_entries, read_number
-from myrafgui.forms.observatories import read_sites
+from myrafgui.forms.observatories import ObservatoryNames
 from myrafgui.keywords import KeywordPicker
 from myrafgui.ui.ui_header import Ui_Header
 from myrafgui.ui.ui_header_calculator import Ui_HeaderCalculator
 from myrafgui.widgets import offer, search_list
 from myraflib.choices import AIRMASS_TYPES, TIMING_KEYS
-from myraflib.config import config
 from myraflib.fitsarray import FitsArray
 from myraflib.tables import timing_table
 from myraflib.utils import Fixer
@@ -54,6 +53,7 @@ TIME, EXPOSURE = "DATE-OBS", "EXPTIME"  # the library's default keywords
 UNITS = ("s", "min", "h", "d", "month", "year")  # in the order of the form's list
 FORMULAS = ("iraf", "sec z")  # the same, by the names in the settings
 CALCULATOR, MOVED = "edit.timing", "edit.shift_time"
+PLACE = LOCATION, WEST_LONGITUDE = f"{CALCULATOR}.location", f"{CALCULATOR}.west_longitude"  # Light curve has them, too
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -131,6 +131,11 @@ class HselectForm(BaseForm):
         return lambda images: images.hselect(keys)
 
 
+def text_keywords(cards: Cards) -> list[str]:
+    """Return the keywords of a header that hold a text which is no time: a target may be in one of them."""
+    return [key for key, (value, _) in cards.items() if isinstance(value, str) and not DATE.match(value)]
+
+
 def read_place(text: str) -> str | tuple[float, ...] | None:
     """Return the observatory typed: a name or keyword, ``(latitude, longitude, height)``, or ``None`` when empty."""
     parts = text.replace(",", " ").split()
@@ -148,6 +153,7 @@ class HeaderCalculatorForm(BaseForm):
 
     title = "Header calculator"
     makes_images = True
+    shared = PLACE
 
     def build(self) -> None:
         self.form = Ui_HeaderCalculator()
@@ -158,12 +164,10 @@ class HeaderCalculatorForm(BaseForm):
         for names_of, names in ((self.form.airmass, AIRMASS_TYPES), (self.form.formula, FORMULAS),
                                 (self.form.unit, UNITS)):
             name_entries(names_of, names)
-        for box in (self.form.target, self.form.location, self.form.time, self.form.exposure, self.form.shiftKey):
-            search_list(box)
         for box, default in ((self.form.target, "from the header: RA and DEC, else OBJECT"),
-                             (self.form.location, "from the header: OBSGEO or SITELAT"),
                              (self.form.time, "mid-exposure"), (self.form.exposure, EXPOSURE),
                              (self.form.shiftKey, TIME)):
+            search_list(box)
             cast(QtWidgets.QLineEdit, box.lineEdit()).setPlaceholderText(default)
         self.form.shift.toggled.connect(self._update_fields)
         self.form.write.toggled.connect(self._update_fields)
@@ -172,21 +176,18 @@ class HeaderCalculatorForm(BaseForm):
         self.header = CurrentHeader(self.main, self)
         self.header.changed.connect(self._offer)
         self._offer()
-        self.sites: list[str] = []  # astropy's
-        self._offer_places()
-        self.main.observatories_changed.connect(self._offer_places)
-        self.main.jobs.submit("Reading observatory names", read_sites, on_result=self._sites_read)
+        self.places = ObservatoryNames(self.main, self.form.location)
         self._update_fields()
 
     # ----- settings -----------------------------------------------------------
 
     def fields(self) -> Mapping[str, QtWidgets.QWidget]:
         form = self.form
-        timing = {"target": form.target, "location": form.location, "time": form.time, "exposure": form.exposure,
-                  "west_longitude": form.westLongitude, "airmass": form.airmass, "formula": form.formula,
-                  "scale": form.scale, "write": form.write, "iraf_keys": form.irafKeys}
+        timing = {"target": form.target, "time": form.time, "exposure": form.exposure, "airmass": form.airmass,
+                  "formula": form.formula, "scale": form.scale, "write": form.write, "iraf_keys": form.irafKeys}
         moved = {"unit": form.unit, "key": form.shiftKey, "output_key": form.outputKey}
-        return {**{f"{CALCULATOR}.{name}": field for name, field in timing.items()},
+        return {LOCATION: form.location, WEST_LONGITUDE: form.westLongitude,
+                **{f"{CALCULATOR}.{name}": field for name, field in timing.items()},
                 **{f"{MOVED}.{name}": field for name, field in moved.items()}}
 
     def values(self) -> dict[str, Any]:
@@ -216,17 +217,10 @@ class HeaderCalculatorForm(BaseForm):
         times = [key for key, value in values.items() if isinstance(value, str) and DATE.match(value)]
         offer(self.form.time, times)
         offer(self.form.shiftKey, times)
-        offer(self.form.target, [key for key, value in values.items() if isinstance(value, str) and key not in times])
+        offer(self.form.target, text_keywords(self.header.cards))
         offer(self.form.exposure, [key for key, value in values.items() if isinstance(value, int | float)
                                    and not isinstance(value, bool) and ("EXP" in key or "TIME" in key)])
         self._update_note()
-
-    def _sites_read(self, sites: list[str]) -> None:
-        self.sites = sites
-        self._offer_places()
-
-    def _offer_places(self) -> None:
-        offer(self.form.location, config.own_observatories() + self.sites)
 
     def _update_note(self) -> None:
         """Say when the file last clicked lacks the exposure keyword: the library then takes 0 seconds."""

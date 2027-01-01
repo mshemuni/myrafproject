@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from myrafcli._complete import attach, column_names
+from myrafcli._complete import attach, column_names, observatories
 from myraflib.choices import TABLE_FILES, TABLE_FORMATS, TableFormat
 
 if TYPE_CHECKING:
@@ -160,6 +160,22 @@ def add_positions(parser: argparse.ArgumentParser, sky: bool = True) -> None:
     add_origin(parser)
 
 
+def add_place(parser: argparse.ArgumentParser) -> None:
+    """Add the ways to say where the observatory is: ``--location`` or ``--site``, and ``--west-longitude``."""
+    place = parser.add_mutually_exclusive_group()
+    attach(place.add_argument("--location", help="an observatory name, or a header keyword holding one "
+                                                 "(default: OBSGEO/SITELAT keywords)"), observatories)
+    place.add_argument("--site", nargs=3, type=float, metavar=("LAT", "LON", "HEIGHT"),
+                       help="the observatory's latitude and east longitude in degrees, height in metres")
+    parser.add_argument("--west-longitude", action=argparse.BooleanOptionalAction, default=False,
+                        help="read SITELONG/LONG-OBS as west-positive (default: no)")
+
+
+def place(args: argparse.Namespace) -> Any:
+    """Return the observatory that was given, as the library takes it."""
+    return tuple(args.site) if args.site else args.location
+
+
 def add_resampling(parser: argparse.ArgumentParser) -> None:
     """Add the resampling options of ``shift``, ``rotate`` and ``align``."""
     from myraflib.choices import BOUNDARIES, INTERPOLANTS
@@ -225,19 +241,15 @@ def positions(args: argparse.Namespace, required: bool = True) -> Any:
         if required:
             raise UsageError("give positions with --xy, --positions" + (" or --sky" if hasattr(args, "sky") else ""))
         return None
-    offset = -1.0 if args.one_based else 0.0
     if args.xy:
-        return np.asarray(args.xy, dtype=np.float64) + offset
-    from myraflib.positions import parse_coords, table_positions
+        return np.asarray(args.xy, dtype=np.float64) - args.one_based
+    from myraflib.positions import parse_coords
     from myraflib.tables import read_table
 
     if getattr(args, "sky", None):
         return parse_coords(skys=args.sky)
     table = read_table(args.positions)
-    try:
-        found = table_positions(table)
-    except KeyError as exc:
-        raise UsageError(f"{args.positions}: {exc.args[0]}") from exc
+    found = _positions_in(args, table)
     if not (isinstance(found, np.ndarray) or hasattr(args, "sky")):
         raise UsageError(f"{args.positions}: it has sky positions, and pixels are needed (x/y columns)")
     rows = _rows_shown(args.positions)
@@ -245,7 +257,48 @@ def positions(args: argparse.Namespace, required: bool = True) -> Any:
         warn(args, f"{args.positions}: it has only {rows} rows; --save writes all")
     if len(found) < len(table):
         warn(args, f"{args.positions}: left out {len(table) - len(found)} row(s) without a position")
-    return found + offset if isinstance(found, np.ndarray) else found
+    return found
+
+
+def stars_in(args: argparse.Namespace, numbers: Sequence[str]) -> Any:
+    """Return the positions of the stars with these ``numbers`` in the table of ``--positions``.
+
+    Each is the ``id`` or the ``label`` of a star there; in a table without them, its row, from 1.
+    """
+    import numpy as np
+
+    from myraflib.tables import read_table
+
+    table = read_table(args.positions)
+    key = next((name for name in ("id", "label") if name in table.colnames), "")
+    known = [str(value) for value in table[key]] if key else [str(row + 1) for row in range(len(table))]
+    rows = []
+    for number in numbers:
+        same = [row for row, value in enumerate(known) if value == number.strip()]
+        if not same:
+            raise UsageError(f"{args.positions}: it has no star with the {key or 'row'} {number}")
+        found = _positions_in(args, table[same])
+        if len(found) < len(same):
+            raise UsageError(f"{args.positions}: the star with the {key or 'row'} {number} has no position")
+        far = np.ptp(found, axis=0) > 0.01 if isinstance(found, np.ndarray) else found.separation(found[0]).deg > 1e-5
+        if np.any(far):
+            raise UsageError(f"{args.positions}: the {key} {number} is there {len(found)} times, at different places: "
+                             "give a table of one image")
+        rows.append(same[0])
+    return _positions_in(args, table[rows])
+
+
+def _positions_in(args: argparse.Namespace, table: Any) -> Any:
+    """Return the positions in ``table``, which is from the file of ``--positions``; pixels from 0."""
+    import numpy as np
+
+    from myraflib.positions import table_positions
+
+    try:
+        found = table_positions(table)
+    except KeyError as exc:
+        raise UsageError(f"{args.positions}: {exc.args[0]}") from exc
+    return found - args.one_based if isinstance(found, np.ndarray) else found
 
 
 def _rows_shown(path: str) -> str:

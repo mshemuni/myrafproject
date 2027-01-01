@@ -16,6 +16,7 @@ from myrafgui.forms.detection import DetectionForm
 from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
 from myrafgui.forms.header import HeaderCalculatorForm, HeaderForm, HselectForm
 from myrafgui.forms.importing import ImportForm
+from myrafgui.forms.light_curve import LightCurveForm
 from myrafgui.forms.log import LogWindow
 from myrafgui.forms.observatories import ObservatoriesWindow
 from myrafgui.forms.photometry import PhotometryForm
@@ -62,6 +63,8 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
              lambda window: window.open_once(DetectionForm, "Detection", 440, 470)),
         Tool("Photometry", "Aperture photometry (phot), with star tracking",
              lambda window: window.open_once(PhotometryForm, "Photometry", 500, 560)),
+        Tool("Light curve", "One star against comparison stars on many images, with BJD and airmass",
+             lambda window: window.open_once(LightCurveForm, "Light curve", 560, 580)),
         Tool("WCS", "Convert between pixels and sky coordinates; objects in the images (Simbad)",
              lambda window: window.open_once(WcsForm, "WCS", 500, 460)),
         Tool("Astrometry", "Plate solving with astrometry.net",

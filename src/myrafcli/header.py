@@ -6,7 +6,7 @@ import argparse
 from typing import Any
 
 from myrafcli import _common
-from myrafcli._complete import attach, header_keys, observatories
+from myrafcli._complete import attach, header_keys
 from myraflib.choices import AIRMASS_TYPES
 
 
@@ -92,18 +92,12 @@ def register(subparsers: Any) -> None:
     _common.add_files(timing)
     timing.add_argument("--target", help="a header keyword, 'RA DEC' or an object name looked up online "
                                          "(default: RA/DEC or OBJECT from the header)")
-    place = timing.add_mutually_exclusive_group()
-    attach(place.add_argument("--location", help="an observatory name, or a header keyword holding one "
-                                                 "(default: OBSGEO/SITELAT keywords)"), observatories)
-    place.add_argument("--site", nargs=3, type=float, metavar=("LAT", "LON", "HEIGHT"),
-                       help="the observatory's latitude and east longitude in degrees, height in metres")
+    _common.add_place(timing)
     attach(timing.add_argument("--time", default="mid",
                                help="'mid' for mid-exposure, or the header keyword holding the time (default: mid)"),
            header_keys)
     timing.add_argument("--exposure", default="EXPTIME",
                         help="exposure in seconds or the keyword holding it (default: EXPTIME)")
-    timing.add_argument("--west-longitude", action=argparse.BooleanOptionalAction, default=False,
-                        help="read SITELONG/LONG-OBS as west-positive (default: no)")
     timing.add_argument("--airmass", choices=AIRMASS_TYPES, default="effective",
                         help="which airmass over the exposure (default: effective, IRAF's)")
     timing.add_argument("--scale", type=float, default=750.0,
@@ -173,10 +167,9 @@ def run_hcalc(args: argparse.Namespace) -> int:
             args.amount, args.unit, key=args.key, output_key=args.output_key, save_to=save_to))
     from myraflib.utils import Fixer
 
-    location = tuple(args.site) if args.site else args.location
     exposure = Fixer.text_value(args.exposure)
     scale = None if args.sec_z else args.scale
-    options = {"target": args.target, "location": location, "time": args.time, "exposure": exposure,
+    options = {"target": args.target, "location": _common.place(args), "time": args.time, "exposure": exposure,
                "west_longitude": args.west_longitude, "airmass": args.airmass, "scale": scale}
     if args.dry_run and (args.output_dir or (args.overwrite and not args.save) or args.iraf_keys):
         raise _common.UsageError("--dry-run changes no file: it takes no --output-dir, --overwrite or --iraf-keys")

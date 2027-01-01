@@ -560,6 +560,17 @@ def test_fits_photometry_takes_sky_positions(sample: Fits) -> None:
         sample.photometry(sky["sky"], [1, 2])
 
 
+def test_a_place_that_the_image_cannot_show_is_off_the_image(sample: Fits) -> None:
+    """The other side of the sky has no pixel in the projection of an image: it was an error of numpy."""
+    here = sample.pixels_to_skys([318.6], [322.4])["sky"][0]
+    both = SkyCoord([here, SkyCoord(here.ra + 180 * u.deg, -here.dec)])
+    for options in ({}, {"fwhm_gauss": True}, {"calgorithm": "none", "salgorithm": "median"}):
+        table = sample.photometry(both, apertures=[3, 5], **options)
+        assert table["flag"].tolist() == ["", "", P.FLAG_OFF_IMAGE, P.FLAG_OFF_IMAGE]
+        assert table["pier"].tolist()[2:] == [301, 301] and np.isnan(table["mag"][2:].value).all()
+        assert np.isfinite(table["mag"][:2].value).all()
+
+
 def test_sky_positions_need_wcs() -> None:
     plain = Fits.from_data_header(np.zeros((20, 20)))
     with pytest.raises(NotSolvedError):

@@ -76,12 +76,15 @@ def test_both_ways_give_the_same_light_curve(spent: dict[str, dict[str, Spent]],
 # ----- what the commands print ------------------------------------------------------------------------
 
 
-# Every command that prints a table: {f} is the image or the images, {stars} a list of positions.
+# Every command that prints a table: {f} is the image or the images, {stars} a list of positions, and {own} has those of
+# stars that are there.
 PRINTING = {
     "header": "{f}", "hselect": "{f} -k OBJECT FILTER EXPTIME", "group": "{f} -k DATE-OBS", "history": "{f}",
     "hcalc timing": "{f} --target '20:20:00 +04:38:00' --site 36.82 30.34 2500 --exposure 60 --dry-run",
     "value": "{f} --xy 10 12", "info": "{f} --stars", "stat": "{f}", "background": "{f}", "extract": "{f}",
     "daofind": "{f} --fwhm 5 --threshold 10", "phot": "{f} -p {stars} -a 3 5 8", "p2s": "{f} --xy 10 12",
+    "lightcurve": "{f} -p {own} --star 1 --comparison 2 3 --check 4 -a 5 --itime 60 --target '20:20:00 +04:38:00' "
+                  "--site 36.82 30.34 2500",
     "s2p": "{f} --sky '05:41:00 -02:27:00'",
 }
 # Every command that writes files; {out} is a new name.
@@ -132,7 +135,11 @@ def images(tmp_path_factory: pytest.TempPathFactory) -> dict[str, list[str]]:
     fits.writeto(folder / "cube.fits", np.array(cube))
     ys, xs = np.mgrid[20:140:15, 20:140:15]
     Table({"x": xs.ravel(), "y": ys.ravel()}).write(folder / "stars.csv")
-    return {"one": [str(Path(myraflib.__file__).with_name("sample.fits"))], "many": [str(path) for path in many],
+    there = {"one": [(44, 80.5), (131.8, 8.2), (135.6, 23), (9.5, 133.2)], "many": [star[:2] for star in STARS]}
+    for which, places in there.items():
+        Table(rows=places, names=("x", "y"), dtype=(float, float)).write(folder / f"{which}.csv")
+    return {**{f"{which}-own": [str(folder / f"{which}.csv")] for which in there},
+            "one": [str(Path(myraflib.__file__).with_name("sample.fits"))], "many": [str(path) for path in many],
             "cube": [str(folder / "cube.fits")], "stars": [str(folder / "stars.csv")],
             **{kind: [str(folder / "night" / f"{kind}-0.fits")] for kind in ("zero", "dark", "flat")}}
 
@@ -141,7 +148,7 @@ def said(capsys: pytest.CaptureFixture[str], images: dict[str, list[str]], which
          out: Path) -> str:
     """Run a command in this process, and return all that it prints, without the names of the folders."""
     config.set("workers", 1)
-    names = images | {"f": images[which], "out": [str(out / "new")]}
+    names = images | {"f": images[which], "own": images.get(f"{which}-own", []), "out": [str(out / "new")]}
     words = [text for word in shlex.split(line) for text in
              (names[word[1:-1]] if word[1:-1] in names else [word.replace("{out}", str(out / "new"))])]
     code = main([*command.split(), *words])

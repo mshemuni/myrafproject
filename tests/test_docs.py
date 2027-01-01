@@ -65,7 +65,7 @@ NOT_RUN = {"myraf solve", "myraf map2sky", "myraf gui", "myraf analyze --restore
 """Examples that need the internet, a window, or what a stopped job left behind: only their form is tested."""
 WITH_EXAMPLES = {
     *(f"FitsArray.{name}" for name in ("from_pattern", "group_by", "ccdproc", "combine", "zero_combine", "dark_combine",
-                                       "flat_combine", "align", "photometry", "save")),
+                                       "flat_combine", "align", "photometry", "light_curve", "save")),
     *(f"Fits.{name}" for name in ("from_path", "save", "extract", "ccdproc", "cosmic_clean", "imarith", "solve_field")),
 }
 """Methods that must have an example (question 106 of the plan)."""

@@ -54,9 +54,10 @@ for old, new in zip(before, clean):
     assert not changed[ys.round().astype(int), xs.round().astype(int)].any()  # no star is taken for one
 """,
     "light-curve": """
-assert len(table) == 240 and set(table["flag"]) == {""} and set(table.meta["tracking"].values()) == {"match"}
-assert np.ptp(star[2]["mag"].value) > 0.25  # the clouds
-assert np.ptp(difference[:14]) < 0.03  # gone, in the difference
+assert len(curve) == 40 and set(curve["flag"]) == {""} and set(curve.meta["tracking"].values()) == {"match"}
+assert np.ptp(curve["mag_comparison1"].value) > 0.25  # the clouds
+difference = curve["dmag"].value
+assert np.ptp(difference[:14]) < 0.03 and np.ptp(curve["dmag_check"].value) < 0.05  # gone, in the difference
 assert abs(difference.argmax() - 24) <= 1 and abs(np.ptp(difference) - 0.555) < 0.03  # the eclipse, 40 % deep
 first, all_ = (image.background_level()["rms"][0] for image in (images[0], deep))
 assert all_ < first / 5

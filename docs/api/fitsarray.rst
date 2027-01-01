@@ -138,6 +138,7 @@ Photometry
    :toctree: generated
 
    FitsArray.photometry
+   FitsArray.light_curve
 
 Sky positions
 -------------

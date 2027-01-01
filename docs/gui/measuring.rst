@@ -9,7 +9,7 @@ measure opens as a :doc:`table <tables>`.
 Marking positions
 -----------------
 
-Statistics, Photometry and WCS can work on positions, and have the same list for them.
+Statistics, Photometry, Light curve and WCS can work on positions, and have the same list for them.
 
 .. figure:: /images/gui-picking.png
    :alt: The Photometry form with a list of positions, and the image with a numbered mark on each
@@ -82,31 +82,45 @@ Photometry
 
 - *Header columns* adds keywords of the header to the table, such as the filter.
 
+With *Track the stars through the images* the images need not be aligned. The image you marked the stars on is the
+*Reference*. MYRaf matches each of the others to it by the pattern of its stars, or by the WCS if that fails. Without any
+positions, all clean stars of the reference are measured. An image that cannot be matched keeps its rows, with a *flag* that
+says so.
+
 On the command line: :doc:`/cli/phot`. :meth:`~myraflib.Fits.photometry` explains the columns of the table.
 
-.. _light-curve:
+.. _tool-light-curve:
 
-A light curve
-~~~~~~~~~~~~~
+Light curve
+-----------
 
-To follow stars through a night, the images need not be aligned:
+:menuselection:`Measure --> Light curve` compares one star with others that do not vary, on every image of a night. Clouds and
+the airmass make all the stars of an image fainter alike, so the difference shows what the star itself does. The images need
+not be aligned:
 
 #. Open one good image, and select all images of the night in the list.
-#. In the Photometry form, mark your star and some others to compare it with. *Snap to star* helps.
-#. Tick *Track the stars through the images*. The image you marked the stars on is the *Reference*. MYRaf matches each of
-   the others to it by the pattern of its stars, or by the WCS if that fails.
-#. On *Measurement*, set the aperture and the exposure time, and press :guilabel:`Run`.
-#. In the table, write ``id = 1`` in the filter to see the first star only, and press :guilabel:`Plot…`. It starts with the
-   magnitude over the time, with bright at the top.
+#. On *Stars*, mark your star first, and then some others to compare it with. *Snap to star* helps.
+#. On *Measurement*, set the aperture and the gain, as in :ref:`Photometry <tool-photometry>`. Both tools have the same
+   settings there. An empty *Exposure time* stands for ``EXPTIME`` here.
+#. On *Times*, choose your observatory, if the headers do not have it. Where the star is on the sky follows from the WCS, or
+   from the header. If neither has it, write it in *Target*.
+#. Press :guilabel:`Run`. The table opens, and the plot of the magnitude over the time, with bright at the top.
 
 .. figure:: /images/gui-light-curve.png
-   :alt: The table of a night, filtered to one star, and the plot of its magnitude over the time
+   :alt: The form with five marked stars, and the plot of the difference in magnitude over the time
    :align: center
 
    A star that varies, in 40 simulated images.
 
-Without any positions, all clean stars of the reference are measured. An image that cannot be matched keeps its rows, with a
-*flag* that says so.
+The first star of the list is compared with all others together. To choose others, write their numbers in *Star* and
+*Comparison stars*. A *Check star* is one more that does not vary. It is compared with the same stars, and if its difference
+changes, one of them varies.
+
+The table has a row for each image, with the time as BJD, the airmass, and the difference in magnitude, ``dmag``. The flux and
+the magnitude of each star follow. Everything measured has its error. If a star is missing on an image, ``dmag`` is empty there
+and *flag* says why.
+
+On the command line: :doc:`/cli/lightcurve`. :meth:`~myraflib.FitsArray.light_curve` explains the columns of the table.
 
 .. _tool-wcs:
 
