@@ -81,13 +81,11 @@ def dark_scale(header: Mapping[str, Any], dark: Mapping[str, Any], exposure: str
     """Return the factor the dark is multiplied by before subtracting.
 
     ``exposure="auto"``: ``DARKTIME`` if both images have it, else ``EXPTIME``
-    if both have it, else 1 (logged). A keyword name uses that keyword;
-    ``None`` means no scaling. ``header`` and ``dark`` are the headers.
+    if both have it, else 1. A keyword name uses that keyword; ``None`` means
+    no scaling. ``header`` and ``dark`` are the headers.
     """
     key = _scale_key(header, dark, exposure)
     if key is None:
-        if exposure is not None:
-            logger.warning("no DARKTIME or EXPTIME in both images; the dark is not scaled")
         return 1.0
     of_dark = _header.number(dark, key)
     if not of_dark:
@@ -106,17 +104,19 @@ def check_masters(image: Outline, masters: Mapping[str, Outline], exposure: str 
         Checker.shape(shape, master_shape, what)
         if what != "flat":  # it is divided by its mean, so it has no unit
             Checker.unit(unit, master_unit, what, convert=True)
-    if "dark" in masters and _scale_key(header, masters["dark"][0], exposure) is not None:
+    if "dark" in masters:
         dark_scale(header, masters["dark"][0], exposure)
 
 
 def dark_correction(ccd: CCDData, dark: CCDData, dark_name: str, exposure: str | None = "auto",
                     force: bool = False) -> CCDData:
-    """Return ``ccd - dark × scale`` (see :func:`dark_scale`)."""
+    """Return ``ccd - dark × scale`` (see :func:`dark_scale`), with a warning when no keyword tells the scale."""
     Checker.not_corrected(ccd.meta, DARK_KEY, "dark", force)
     Checker.shape(ccd.shape, dark.shape, "dark")
     Checker.unit(ccd.unit, dark.unit, "dark", convert=True)
     scale = dark_scale(ccd.meta, dark.meta, exposure)
+    if exposure is not None and _scale_key(ccd.meta, dark.meta, exposure) is None:
+        logger.warning("no DARKTIME or EXPTIME in both images; the dark is not scaled")
     result = ccdproc.subtract_dark(_as_float(ccd), _as_float(dark), dark_exposure=1 * u.s,
                                    data_exposure=scale * u.s, scale=True)
     note = f"Dark current image is {dark_name}" + (f" scaled by {scale:g}" if scale != 1 else "")
@@ -149,8 +149,8 @@ def report_dead(flat: CCDData, flat_name: str) -> None:
 # ----- cosmic rays ---------------------------------------------------------------
 
 
-def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
-    """Return ``ccd`` cleaned with L.A.Cosmic (astroscrappy, through ccdproc).
+def cosmic_clean(ccd: CCDData, **params: Any) -> tuple[CCDData, np.ndarray]:
+    """Return ``ccd`` cleaned with L.A.Cosmic (astroscrappy, through ccdproc), and which pixels were hit.
 
     ``params`` go to ``ccdproc.cosmicray_lacosmic`` unchanged. The mask stays
     as it was: ccdproc adds the repaired pixels to it, but then photometry would
@@ -187,7 +187,7 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> CCDData:
     unit = ccd.unit * u.electron / u.adu if applied and not ccd.unit.is_equivalent(u.electron) else ccd.unit
     factor = params.get("gain", 1.0) if applied else 1.0
     return ccd_like(ccd, np.where(hit, result.data[inside], data * factor).astype(np.float32), unit=unit, mask=mask,
-                    uncertainty=_scaled(ccd.uncertainty, factor))
+                    uncertainty=_scaled(ccd.uncertainty, factor)), hit
 
 
 def _scaled(uncertainty: NDUncertainty | None, factor: float) -> NDUncertainty | None:
@@ -297,28 +297,27 @@ def joined(parts: Sequence[CCDData]) -> CCDData:
 
 
 def _imcombined(ccds: Sequence[CCDData], scales: np.ndarray, **options: Any) -> tuple[np.ndarray, np.ndarray]:
-    """Return the images combined as IRAF does (see ``_imcombine.combine``), and where no value was left."""
+    """Return the images combined as IRAF does (see ``_imcombine.combine``), and how many values each pixel had."""
     _, doscale, doscale1 = _imcombine.normalise(scales)
     masks = None
     if any(ccd.mask is not None for ccd in ccds):
         masks = np.stack([np.zeros(ccd.shape, bool) if ccd.mask is None else np.asarray(ccd.mask, bool)
                           for ccd in ccds])
-    data, counts = _imcombine.combine(
+    return _imcombine.combine(
         np.stack([np.asarray(ccd.data, np.float32) for ccd in ccds]), masks, scales=scales, doscale=doscale,
         doscale1=doscale1, integer=_imcombine.is_short([ccd.data for ccd in ccds]), **options)
-    return data, counts == 0
 
 
 def _sigclipped(ccds: Sequence[CCDData], scales: np.ndarray, method: str, lsigma: float,
                 hsigma: float) -> tuple[np.ndarray, np.ndarray]:
-    """Return the images combined with ccdproc's sigma clipping about the median, and where no value was left."""
+    """Return the images combined with ccdproc's clipping about the median, and how many values each pixel had."""
     combiner = ccdproc.Combiner([_as_float(ccd) for ccd in ccds], dtype=np.float64)
     if np.any(scales != 1):
         combiner.scaling = 1.0 / scales.astype(np.float64)
     combiner.sigma_clipping(low_thresh=lsigma, high_thresh=hsigma, func="median", dev_func="std")
     result = {"average": combiner.average_combine, "median": combiner.median_combine,
               "sum": combiner.sum_combine}[method]()
-    return result.data, np.zeros(result.shape, bool) if result.mask is None else np.asarray(result.mask, bool)
+    return result.data, len(ccds) - np.ma.getmaskarray(combiner.data_arr).sum(axis=0)
 
 
 def combine(
@@ -337,6 +336,7 @@ def combine(
     samples: Sequence[np.ndarray] | None = None,
     lowest: Sequence[float | None] | None = None,
     check: Callable[[], object] = lambda: None,
+    count: Callable[[int, int], object] = lambda used, there: None,
 ) -> CCDData:
     """Return the images in ``ccds`` combined pixel by pixel, as IRAF ``combine``.
 
@@ -353,6 +353,7 @@ def combine(
     - ``lowest``: for each image what its lower pixels are raised to first, before the scales are measured; see
       :func:`lowest_values`.
     - ``check``: called again and again during the work; it may raise an error to stop it.
+    - ``count``: told how many values were used, of how many that are not masked, for some lines after the others.
 
     Masked pixels are left out; pixels with no values get ``blank`` and are
     masked. The result is float32 with the first image's header and WCS;
@@ -390,9 +391,12 @@ def combine(
         for part, low in zip(block, lowest, strict=True):
             part.data = _raised(part.data, low)
         if reject == "sigclip":
-            data[lines], empty[lines] = _sigclipped(block, scales, method, lsigma, hsigma)
+            data[lines], used = _sigclipped(block, scales, method, lsigma, hsigma)
         else:
-            data[lines], empty[lines] = _imcombined(block, scales, method=method, reject=reject, nlow=nlow, nhigh=nhigh,
-                                                    nkeep=nkeep, lsigma=lsigma, hsigma=hsigma)
+            data[lines], used = _imcombined(block, scales, method=method, reject=reject, nlow=nlow, nhigh=nhigh,
+                                            nkeep=nkeep, lsigma=lsigma, hsigma=hsigma)
+        empty[lines] = used == 0
+        masked = sum(int(np.count_nonzero(part.mask)) for part in block if part.mask is not None)
+        count(int(used.sum()), sum(part.data.size for part in block) - masked)
     data[empty] = blank
     return ccd_like(first, data, meta=_output_header(ccds, scales), mask=empty if empty.any() else None)

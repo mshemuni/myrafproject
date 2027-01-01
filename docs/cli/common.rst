@@ -44,6 +44,10 @@ writes nothing, unless you add ``--overwrite``. Then the old files are replaced 
 fails, they stay as they were.
 An image that you name twice, for example with two patterns, is taken once.
 
+:doc:`combine`, :doc:`ccdproc` and :doc:`clean` also say what they did, in the numbers that one would look at first. Up to three
+images have a line each. More have one line for all, with the lowest and the highest of each number. ``--quiet`` hides these
+lines, too.
+
 Files with several images
 -------------------------
 
@@ -170,6 +174,8 @@ With ``--format json`` a command prints one JSON object, with all that a person 
    * - ``files``, ``in_place``
      - For a command that writes images: which files it wrote, and whether these are the files you gave, changed
        (``true``), or new ones (``false``).
+   * - ``summary``
+     - What :doc:`combine`, :doc:`ccdproc` and :doc:`clean` did: a list with their lines, but not with ``--quiet``.
    * - ``warnings``
      - The warnings, and what was left out of the input. With ``--quiet``, too.
 

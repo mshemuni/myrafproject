@@ -25,11 +25,16 @@ their median. Any option you add changes that.
 .. code-block:: console
 
    $ myraf combine "zero*.fits" --kind zero --output master-zero.fits
-   wrote master-zero.fits
+   wrote master-zero.fits: average of 4 images, minmax left out 25 %: median 99.89 to 100 -> 98.23 adu, noise 4.88 to 5.04 -> 2.59, values 87.34 to 108.1
    $ myraf combine "dark*.fits" --kind dark --reject avsigclip --output master-dark.fits
-   wrote master-dark.fits
+   wrote master-dark.fits: average of 4 images scaled by exposure, avsigclip left out 0.84 %: median 130 -> 130 adu, noise 4.91 to 5 -> 2.57, values 116.8 to 140.7
    $ myraf combine "m51-*.fits" --method median --output m51.fits
-   wrote m51.fits
+   wrote m51.fits: median of 4 images: median 1500 -> 1500 adu, noise 4.94 to 5.06 -> 2.76, values 1488 to 1510
+
+The note has the numbers that one would look at first: which part of the values was left out, the median, the noise, and the
+lowest and the highest value of the new image. Before an arrow stands what the images had, from the lowest to the highest, and
+after it what the new one has. Here four images together have half the noise of one. It is the noise from one pixel to the next,
+without stars and slopes. For flats the differences between the pixels are in it, and those do not get less.
 
 What the kinds start with:
 
@@ -64,7 +69,7 @@ does not have this problem. For the same master flat as IRAF's, add ``--scale mo
 .. code-block:: console
 
    $ myraf combine "flat*.fits" --kind flat --scale mode --output master-flat-iraf.fits
-   wrote master-flat-iraf.fits
+   wrote master-flat-iraf.fits: average of 4 images scaled by mode, avsigclip left out 0.81 %: median 20000 -> 20000 adu, noise 4.98 to 5.07 -> 2.61, values 19984 to 20011
 
 Where the camera has dead pixels, a flat is 0 or below, and an image divided by it would be infinite there. So
 ``--kind flat`` first raises every pixel below 1 to 1, like ``minreplace`` of IRAF's ``ccdproc``. Correct the flats with the
@@ -73,7 +78,7 @@ zero and the dark before. ``--minreplace`` sets another value:
 .. code-block:: console
 
    $ myraf combine "flat*.fits" --kind flat --minreplace 100 --output master-flat.fits
-   wrote master-flat.fits
+   wrote master-flat.fits: average of 4 images scaled by median, avsigclip left out 0.85 %: median 20000 -> 20000 adu, noise 4.98 to 5.07 -> 2.6, values 19987 to 20011
 
 Flats that you brought to a mean of 1 are left as they are, with a warning, as normal pixels are below 1 too. For them give a
 small value, such as ``--minreplace 0.001``.

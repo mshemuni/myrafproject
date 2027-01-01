@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 Handler = Callable[[argparse.Namespace], int]
 
 FORMAT_VARIABLE = "MYRAF_FORMAT"  # the format of tables for all commands, in the environment
+SUMMARY = "myraflib.summary"  # the logger on which the library says what an operation did
 
 COMMANDS: dict[str, tuple[str, ...]] = {}
 """Every command, with the library methods it calls (read by the parity test)."""
@@ -270,10 +271,10 @@ def warn(args: argparse.Namespace, message: str) -> None:
 
 
 class _Keeper(logging.Handler):
-    """Keeps the text of each warning that is logged, once."""
+    """Keeps the text of each warning that is logged, or of all from another ``level`` on, once."""
 
-    def __init__(self, texts: list[str]) -> None:
-        super().__init__(logging.WARNING)
+    def __init__(self, texts: list[str], level: int = logging.WARNING) -> None:
+        super().__init__(level)
         self.texts = texts
         self.heard = 0
 
@@ -311,6 +312,30 @@ def warnings_kept(args: argparse.Namespace) -> Iterator[None]:
         logging.getLogger().removeHandler(keeper)
 
 
+@contextmanager
+def summary_kept(args: argparse.Namespace) -> Iterator[None]:
+    """Keep in ``args.summary`` what the library says that it did; with ``--quiet`` it is not even measured."""
+    if getattr(args, "quiet", False):
+        yield
+        return
+    logger, keeper = logging.getLogger(SUMMARY), _Keeper(args.summary, logging.INFO)
+    level, propagate = logger.level, logger.propagate
+    logger.addHandler(keeper)
+    logger.setLevel(min(logging.INFO, logger.getEffectiveLevel()))
+    logger.propagate = False  # it is printed with the note, and not again as a message of the log
+    try:
+        yield
+    finally:
+        logger.propagate = propagate
+        logger.setLevel(level)
+        logger.removeHandler(keeper)
+
+
+def summary(args: argparse.Namespace) -> list[str]:
+    """Return what the library said that it did, a line for each image or one for all; JSON has it itself."""
+    return [] if getattr(args, "format", None) == "json" else args.summary
+
+
 def write_images(args: argparse.Namespace, images: FitsArray,
                  run: Callable[[FitsArray, str | Path | None], FitsArray]) -> int:
     """Do what :func:`change_images` does, and print the files with ``--format json``; return the exit code."""
@@ -322,6 +347,8 @@ def change_images(args: argparse.Namespace, images: FitsArray,
                   run: Callable[[FitsArray, str | Path | None], FitsArray]) -> dict[str, Any]:
     """Run ``run(images, save_to)``: in place, or as copies in ``--output-dir``; return what JSON says of the files.
 
+    What the library says that it did is printed, and a note about the files.
+
     - No ``--output-dir``: the files themselves change (``save_to=None``).
     - ``--output-dir``: each copy is written there as soon as it is made; if one of the
       files exists, nothing is done.
@@ -332,13 +359,13 @@ def change_images(args: argparse.Namespace, images: FitsArray,
         if args.overwrite and not getattr(args, "save", None):
             raise UsageError("--overwrite needs --output-dir (without it the files themselves are changed)")
         changed = run(images, None)
-        note(args, f"changed {len(images)} image(s) in place")
+        note(args, "\n".join([*summary(args), f"changed {len(images)} image(s) in place"]))
         return written(changed.files(), in_place=True)
     from myraflib.files import replace_files
 
     made = (replace_files(args.output_dir, lambda folder: run(images, folder), images) if args.overwrite
             else run(images, args.output_dir))
-    note(args, f"wrote {len(made)} image(s) to {args.output_dir}")
+    note(args, "\n".join([*summary(args), f"wrote {len(made)} image(s) to {args.output_dir}"]))
     return written(made.files())
 
 
@@ -459,8 +486,9 @@ def print_groups(args: argparse.Namespace, keys: Sequence[str], groups: dict[tup
 
 
 def print_json(args: argparse.Namespace, result: dict[str, Any]) -> int:
-    """Print the result of a command as JSON, with the warnings that came before it; return the exit code."""
-    return print_value({**result, "warnings": args.warned})
+    """Print the result of a command as JSON, with what was done and the warnings; return the exit code."""
+    done = {"summary": args.summary} if args.summary else {}
+    return print_value({**result, **done, "warnings": args.warned})
 
 
 def print_error(args: argparse.Namespace, kind: str, message: str, advice: str = "") -> None:

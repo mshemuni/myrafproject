@@ -60,8 +60,9 @@ def makes_image[Method: Callable[..., Any]](method: Method) -> Method:
     @wraps(method)
     def operation(self: Any, *args: Any, **kwargs: Any) -> Any:
         _refuse_old(method, kwargs, COPIES)
-        made = method(self, *args, **kwargs)
-        return self._settle(made, args[place] if len(args) > place else kwargs.get("save_to"))
+        with _log.batch([self.label]):  # what was done is said when the image is where it belongs
+            made = method(self, *args, **kwargs)
+            return self._settle(made, args[place] if len(args) > place else kwargs.get("save_to"))
 
     _add_text(operation, IMAGE)
     return cast(Method, operation)
@@ -83,7 +84,7 @@ def makes_file[Method: Callable[..., Any]](method: Method) -> Method:
 def _answering[Method: Callable[..., Any]](method: Method, instead: dict[str, str]) -> Method:
     """Return ``method``, saying what to use ``instead`` when it gets an argument of MYRaf 3.
 
-    All that it does is one batch for the warnings about its images (see ``_log``).
+    All that it does is one batch for what is said about its images (see ``_log``).
     """
     @wraps(method)
     def operation(self: Any, *args: Any, **kwargs: Any) -> Any:

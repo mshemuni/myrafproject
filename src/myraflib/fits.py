@@ -30,7 +30,7 @@ from photutils.background import Background2D
 
 from myraflib import (
     _arith, _astrometry, _calibration, _convert, _detection, _extensions, _geometry, _header, _info, _log,
-    _photometry, _plotting, _storage, _timing,
+    _photometry, _plotting, _storage, _summary, _timing,
 )
 from myraflib._ccd import ccd_like
 from myraflib._image import StoredImage
@@ -610,7 +610,7 @@ class Fits(StoredImage, Operators):
         The result is float32 and has ``ZEROCOR`` in its header. An image that has it already is
         refused unless ``force=True``.
         """
-        result = _calibration.zero_correction(self._loaded(), zero._loaded(), zero.label, force)
+        result = self._corrected(zero=zero, force=force)
         return self._derived(result, "zero_correction", {"zero": zero, "force": force})
 
     @makes_image
@@ -623,7 +623,7 @@ class Fits(StoredImage, Operators):
         and has ``DARKCOR`` in its header. An image that has it already is refused unless
         ``force=True``.
         """
-        result = _calibration.dark_correction(self._loaded(), dark._loaded(), dark.label, exposure, force)
+        result = self._corrected(dark=dark, exposure=exposure, force=force)
         return self._derived(result, "dark_correction", {"dark": dark, "exposure": exposure, "force": force})
 
     @makes_image
@@ -635,7 +635,7 @@ class Fits(StoredImage, Operators):
         the wrong sign, and a warning says for how many pixels. A master flat made by
         :meth:`FitsArray.flat_combine` has no such pixels.
         """
-        result = _calibration.flat_correction(self._loaded(), flat._as_flat(), flat.label, force)
+        result = self._corrected(flat=flat, force=force)
         return self._derived(result, "flat_correction", {"flat": flat, "force": force})
 
     def _as_flat(self) -> CCDData:
@@ -661,7 +661,8 @@ class Fits(StoredImage, Operators):
 
         Give at least one of the three masters. ``exposure`` is as for :meth:`dark_correction`; an
         image that has one of the corrections already is refused unless ``force=True``. A flat with
-        pixels at or below 0 gives a warning, as for :meth:`flat_correction`.
+        pixels at or below 0 gives a warning, as for :meth:`flat_correction`. Python's log has the
+        numbers to check: see :ref:`what-was-done`.
 
         >>> zero, dark, flat = (Fits.from_path(f"master/{kind}.fits") for kind in ("zero", "dark", "flat"))
         >>> image = Fits.from_path("night/object-00.fits")
@@ -669,16 +670,27 @@ class Fits(StoredImage, Operators):
         """
         if zero is None and dark is None and flat is None:
             raise ValueError("give at least one of zero, dark or flat")
-        ccd = self._loaded()
-        if zero is not None:
-            ccd = _calibration.zero_correction(ccd, zero._loaded(), zero.label, force)
-        if dark is not None:
-            ccd = _calibration.dark_correction(ccd, dark._loaded(), dark.label, exposure, force)
-        if flat is not None:
-            ccd = _calibration.flat_correction(ccd, flat._as_flat(), flat.label, force)
-        return self._derived(ccd, "ccdproc", {
+        return self._derived(self._corrected(zero, dark, flat, exposure, force), "ccdproc", {
             "zero": zero, "dark": dark, "flat": flat, "exposure": exposure, "force": force,
         })
+
+    def _corrected(self, zero: Fits | None = None, dark: Fits | None = None, flat: Fits | None = None,
+                   exposure: str | None = None, force: bool = False) -> CCDData:
+        """Return the image with the corrections given, and say what they did (see ``_summary``)."""
+        before = ccd = self._loaded()
+        masters, scale = [], 1.0
+        if zero is not None:
+            ccd = _calibration.zero_correction(ccd, zero._loaded(), zero.label, force)
+            masters.append("zero")
+        if dark is not None:
+            ccd = _calibration.dark_correction(ccd, dark._loaded(), dark.label, exposure, force)
+            masters.append("dark")
+            scale = _calibration.dark_scale(before.meta, dark._loaded().meta, exposure)
+        if flat is not None:
+            ccd = _calibration.flat_correction(ccd, flat._as_flat(), flat.label, force)
+            masters.append("flat")
+        _summary.corrected(self.label, before, ccd, masters, scale)
+        return ccd
 
     @makes_image
     def cosmic_clean(
@@ -704,7 +716,8 @@ class Fits(StoredImage, Operators):
         - ``niter``: how many times to search.
         - ``cleantype``: how pixels that were hit are filled; ``"median"`` does the same as ``"medmask"``.
 
-        The result is in electrons: ``gain_apply=False`` keeps ADU.
+        The result is in electrons: ``gain_apply=False`` keeps ADU. Python's log says how many cosmic
+        rays there were, and which stars they hit: see :ref:`what-was-done`.
 
         >>> cleaned = Fits.from_path("image.fits").cosmic_clean(gain=1.5, readnoise=6, save_to="cleaned")
         """
@@ -715,7 +728,8 @@ class Fits(StoredImage, Operators):
             "psfk": None if psfk is None else np.asarray(psfk, dtype=np.float32), "psfbeta": psfbeta,
             "gain_apply": gain_apply,
         }
-        result = _calibration.cosmic_clean(self._loaded(), **params)
+        result, hit = _calibration.cosmic_clean(self._loaded(), **params)
+        _summary.cleaned(self.label, result, hit)
         return self._derived(result, "cosmic_clean", params)
 
     # ----- detection ----------------------------------------------------

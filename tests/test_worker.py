@@ -98,13 +98,15 @@ def _answers(tasks: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
 def test_serve_answers_each_kind(tmp_path: Path) -> None:
     image = Fits.from_data_header(np.arange(12, dtype=np.float32).reshape(3, 4))
     answers = _answers([
-        {"level": 30, "method": "_made", "args": ["crop", 0, 0, 2, 2], "kwargs": {}, "frames": [(0, image, {}, None)]},
-        {"level": 30, "method": "_made", "args": ["crop", 0, 0, 2, 2], "kwargs": {},
+        {"levels": {"myraflib": 30}, "method": "_made", "args": ["crop", 0, 0, 2, 2], "kwargs": {},
+         "frames": [(0, image, {}, None)]},
+        {"levels": {"myraflib": 30}, "method": "_made", "args": ["crop", 0, 0, 2, 2], "kwargs": {},
          "frames": [(3, image, {}, (tmp_path / "a.fits", False))]},
-        {"level": 30, "method": "imstat", "args": [], "kwargs": {}, "frames": [(1, image, {}, None)]},
-        {"level": 30, "method": "crop", "args": [0, 0, 9, 9], "kwargs": {},
+        {"levels": {"myraflib": 30}, "method": "imstat", "args": [], "kwargs": {}, "frames": [(1, image, {}, None)]},
+        {"levels": {"myraflib": 30}, "method": "crop", "args": [0, 0, 9, 9], "kwargs": {},
          "frames": [(2, image, {}, None), (5, image, {}, None)]},
-        {"level": 30, "method": "crop", "args": [0, 0, 2, 2], "kwargs": {}, "frames": [(4, image, {}, None)]},
+        {"levels": {"myraflib": 30}, "method": "crop", "args": [0, 0, 2, 2], "kwargs": {},
+         "frames": [(4, image, {}, None)]},
     ])
     kinds = [answer[0] for answer in answers]
     # an error skips the rest; an image changed in place comes back as itself

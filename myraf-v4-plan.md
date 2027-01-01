@@ -46,6 +46,7 @@ src/myraflib/
   _storage.py        lazy loading path -> CCDData, unit from BUNIT else ADU, WCS keywords put back into the header, save() and dtype choice
   _extensions.py     files with several images: finding them, changing some in place, writing copies as given (issue #177)
   _info.py           what an image is, for `info`: from its header, and the sky and the width of its stars (issue #202)
+  _summary.py        what an operation did, in the numbers that one would check (issue #217)
   guide.md           the guide for LLMs, at most 4300 characters; `myraflib.guide()` returns it (issue #206)
   choices.py         what the options of the operations can be, and their defaults; imports nothing, so the command line and Tab completion read them from here (issue #138)
   positions.py       public door to the functions for positions: coordinates as text, in tables, pixels <-> sky, the star next to a pixel (issue #138)
@@ -884,12 +885,27 @@ Decide these before writing code. Each one names the place in this plan it affec
 114. ~~**What `cleantype="median"` does**~~ Decided in v0.0.178 ([#239](https://github.com/mshemuni/myrafproject/issues/239)): the same as `medmask`, the median of the 5 x 5 pixels around without those that were hit. astroscrappy 1.3.0 has a typing mistake in its `median`, still there in its source on 2027-01-01, and sets the pixels to about 0.
     - **Why not an own median:** its values are no closer to those of a corrected astroscrappy. Those of `medmask` differ from them by 1.6 ADU where the noise is at least 12, and are equally close to the truth.
     - **The choice stays**, as in astroscrappy and ccdproc, and the history of the image names what was asked for. The help and the docstring say what it does.
+115. ~~**What an operation says that it did**~~ Decided in v0.0.179 ([#217](https://github.com/mshemuni/myrafproject/issues/217)): `combine`, the corrections and `cosmic_clean` say in a line what they did, with the numbers that one would check:
+
+    ```
+    master/zero.fits: average of 5 images, minmax left out 20 %: median 1002 -> 1002 adu, noise 4.73 -> 2.35, values 984.8 to 1019
+    object-00.fits: zero, 0.5 x dark, flat: median 1435 -> 427.8 adu, corners/middle 0.942 -> 0.999
+    25 images: 52 to 71 cosmic rays, 0.19 to 0.25 % of the pixels, 0 to 3 stars hit
+    ```
+
+    - **Why:** in the tests of #216 LLM agents calculated again what these three had done, or measured it, in every task, and their own scripts are two thirds of what they cost. These are the numbers that they looked for: the level of masters and images, dead and hot pixels, the scale of the dark, whether the corners are as bright as the middle, how many pixels were cleaned and whether a star was hit, and the noise of a sum against that of one image. IRAF says such things, too: `imcombine` on the terminal, `ccdproc` in its log, `cosmicrays` in the header.
+    - **Where:** the library says it, on the logger `myraflib.summary` with the level `INFO`, where all that is worth knowing goes. So a script gets it with `logging.basicConfig(level="INFO")`, and the window has it in its log. The commands print it without being asked, but not with `--quiet`; `--format json` has it under `summary`, and not on stderr.
+    - **How much:** up to three images have a line each, more have one line for all, with the lowest and the highest of each number. With the level `DEBUG` each image has its own, as with warnings (question 101).
+    - **When:** at the end, when the files are written, and not after an error. When nobody listens, nothing is measured.
+    - **The numbers:** the median is that of up to 262,144 pixels. The noise comes from how far a pixel is from the middle between the two that are 3 pixels before and after it in its line, without outliers, so that slopes and stars do not count. The corners are 1/8 of each side, the middle is 1/4, and they are compared when there is a flat. A star counts as hit when one of the filled pixels is above the median of the 25 x 25 pixels around by more than 5 times the noise; its place is the peak that the light leads to from there.
+    - **Only these three** at first, in all of their forms. Whether agents then leave their own checks out is not known; the same tasks will show it. `align`, `convert` and the others follow if they do.
 
 ## Version
-The document is at **v0.0.178**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
+The document is at **v0.0.179**. This is the version of this design document, not of the package. Update the plan design first and write the code later. Raise the document version whenever the design changes, and add a row at the top of the table (newest first).
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.0.179 | 2027-01-01 | `combine`, the corrections and `cosmic_clean` say in a line what they did, in numbers: the library on the logger `myraflib.summary`, the commands without being asked, and `--format json` under `summary` (question 115, issue #217). |
 | v0.0.178 | 2027-01-01 | `cosmic_clean(cleantype="median")` does the same as `medmask`: astroscrappy's own `median` sets the pixels that were hit to about 0 (question 114, issue #239). |
 | v0.0.177 | 2027-01-01 | `cosmic_clean` finds cosmic rays at the border, too, and hardly ever takes stars near it for one: the image is continued by its outer pixels while it is cleaned, as by IRAF's filters. Pixels without a ray do not change at all (question 113, issue #238). |
 | v0.0.176 | 2026-12-31 | A `TNX` or `ZPX` WCS with half cross terms is read right when the orders of its two axes differ, as in IRAF (question 89, issue #232). |

@@ -90,7 +90,7 @@ WRITING = {
     "arith": "{f} + 3 -o {out}", "show": "{f} --output {out}.gif", "bin": "{f} --factor 2 -o {out}",
     "crop": "{f} --x 0 --y 0 --width 50 --height 50 -o {out}", "rotate": "{f} --degrees 10 -o {out}",
     "shift": "{f} --dx 1 -o {out}", "align": "{f} -o {out}", "clean": "{f} -o {out}",
-    "ccdproc": "{f} --zero {zero} -o {out}", "combine": "{f} --output {out}.fits",
+    "ccdproc": "{f} --zero {zero} --dark {dark} --flat {flat} -o {out}", "combine": "{f} --output {out}.fits",
     "convert": "{f} --to cube --output {out}.fits", "from-cube": "{cube} -o {out}",
 }
 # The others: they print one thing, need the internet or a file that MYRaf does not make, or are for people.
@@ -133,8 +133,8 @@ def images(tmp_path_factory: pytest.TempPathFactory) -> dict[str, list[str]]:
     ys, xs = np.mgrid[20:140:15, 20:140:15]
     Table({"x": xs.ravel(), "y": ys.ravel()}).write(folder / "stars.csv")
     return {"one": [str(Path(myraflib.__file__).with_name("sample.fits"))], "many": [str(path) for path in many],
-            "zero": [str(folder / "night" / "zero-0.fits")], "cube": [str(folder / "cube.fits")],
-            "stars": [str(folder / "stars.csv")]}
+            "cube": [str(folder / "cube.fits")], "stars": [str(folder / "stars.csv")],
+            **{kind: [str(folder / "night" / f"{kind}-0.fits")] for kind in ("zero", "dark", "flat")}}
 
 
 def said(capsys: pytest.CaptureFixture[str], images: dict[str, list[str]], which: str, command: str, line: str,
@@ -175,3 +175,13 @@ def test_a_command_that_writes_says_little(command: str, images: dict[str, list[
                                            capsys: pytest.CaptureFixture[str]) -> None:
     text = said(capsys, images, "many", command, WRITING[command], tmp_path)
     assert any(tmp_path.iterdir()) and 0 < len(text) <= NOTE, text
+
+
+@pytest.mark.parametrize("command", ["ccdproc", "clean", "combine"])
+def test_what_was_done_takes_few_characters(command: str, images: dict[str, list[str]], tmp_path: Path,
+                                            capsys: pytest.CaptureFixture[str]) -> None:
+    """Agents measured these results themselves, with scripts of about 1000 characters each (issue #217)."""
+    few = images | {"few": images["many"][:3]}
+    text = said(capsys, few, "few", command, WRITING[command], tmp_path)
+    assert len(text.splitlines()) == (1 if command == "combine" else 4)
+    assert all(len(line) <= NOTE / 1.5 for line in text.splitlines()), text

@@ -135,11 +135,11 @@ def test_batches_in_threads_have_their_own_warnings(caplog: pytest.LogCaptureFix
 
 
 def test_a_worker_sends_what_it_and_other_packages_say(caplog: pytest.LogCaptureFixture) -> None:
-    sent: list[tuple[str, int, str, str]] = []
+    sent: list[tuple[str, int, str | _log.Numbers, str]] = []
     package, shown = logging.getLogger("myraflib"), warnings.showwarning
     before = package.level
-    with _log.sending(lambda *what: sent.append(what)) as set_level, _log.image("a.fits"):
-        set_level(logging.WARNING)
+    with _log.sending(lambda *what: sent.append(what)) as set_levels, _log.image("a.fits"):
+        set_levels({"myraflib": logging.WARNING})
         logger.info("not sent")
         logger.warning("%d zeros", 3)
         warnings.warn("a strange card", UserWarning, stacklevel=1)

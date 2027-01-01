@@ -130,4 +130,4 @@ def run_combine(args: argparse.Namespace) -> int:
     output = Path(args.output).expanduser()
     combine = images.combine if args.kind == "plain" else getattr(images, f"{args.kind}_combine")
     combine(output, overwrite=args.overwrite, **options)
-    return _common.print_files(args, [output], f"wrote {output}")
+    return _common.print_files(args, [output], f"wrote {next(iter(_common.summary(args)), output)}")
