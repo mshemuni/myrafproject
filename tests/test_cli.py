@@ -639,6 +639,28 @@ def test_phot_positions_errors(capsys: pytest.CaptureFixture[str], star_file: Pa
     assert code == 2 and "--reference needs --track" in err
 
 
+def test_phot_with_one_row_for_each_star(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    saved = tmp_path / "wide.ecsv"
+    phot = ("phot", str(star_file), "--xy", "15", "12", "--xy", "40", "30", "--xy", "25", "38", "--itime", "EXPTIME")
+    code, out, err = run(capsys, *phot, "--wide", "-a", "3", "5.5", "--save", str(saved), "--columns", "id", "mag_3",
+                         "mag_5.5", "--sort", "mag_5.5", "--limit", "1", "-f", "csv")
+    table = QTable.read(saved)
+    assert code == 0 and len(table) == 3 and tuple(table.colnames) == choices.wide_columns([3, 5.5])
+    first, names, *shown = out.splitlines()
+    assert first == f"# rows: 1 of 3, smallest mag_5.5 first; all in {saved}" and names == "id,mag_3,mag_5.5"
+    brightest = table[int(np.argmin(table["mag_5.5"].value))]
+    assert [float(value) for line in shown for value in line.split(",")] == [
+        brightest["id"], brightest["mag_3"].value, brightest["mag_5.5"].value]
+    code, out, _ = run(capsys, *phot, "--wide", "-f", "json")
+    assert code == 0 and [row["id"] for row in rows(out)] == [1, 2, 3] and "mag_3" in rows(out)[0]
+    monkeypatch.setattr(FitsArray, "photometry", lambda *args, **options: pytest.fail("it began to work"))
+    for options, lacking in ((("--wide",), "mag"), (("--wide", "-a", "3"), "mag_5"), ((), "mag_3")):
+        code, _, err = run(capsys, *phot, *options, "--sort", lacking)
+        assert code == 2 and f"--sort {lacking}: there is no such column; choose from order, image, " in err
+        assert ("mag_err_3" in err) == bool(options)
+
+
 def test_phot_tracking(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Path) -> None:
     run(capsys, "shift", str(star_file), "--dx", "2", "--dy", "1", "-o", str(tmp_path / "moved"))
     frames = [str(star_file), str(tmp_path / "moved" / "stars.fits")]
@@ -965,6 +987,9 @@ def test_tab_completion_through_argcomplete(tmp_path: Path) -> None:
     assert set(complete("myraf combine --kind ")) == {"plain", "zero", "dark", "flat"}
     assert complete("myraf extract a.fits --sort kron_flux_") == ["kron_flux_err"]
     assert set(complete("myraf phot a.fits --columns id ma")) == {"mag", "mag_err"}
+    assert set(complete("myraf phot a.fits --wide -a 3 5.5 --sort mag")) == {
+        "mag_3", "mag_err_3", "mag_5.5", "mag_err_5.5"}
+    assert complete("myraf phot a.fits --headers FILTER GAIN --sort FILT") == ["FILTER_hea"]
 
 
 def test_progress_only_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:

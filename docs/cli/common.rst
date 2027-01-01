@@ -97,9 +97,9 @@ Only the table goes to the output; notes, errors and the progress bar do not. So
    night3.fits,30000,9173.5,1505.92,3759,22466
    night4.fits,7500,10481.5,1867.49,5261.25,21906.8
 
-A compact table says once, in the lines with ``#``, what is the same in every row. It has the columns that one needs first,
-the digits that mean something, and 20 rows at most: the brightest stars if they are all on one image, else the first rows. So
-take a table from ``--save`` for more work, and the compact one to read:
+A compact table says once, in the lines with ``#``, what is the same in every row, also in those that it leaves out. It has
+the columns that one needs first, the digits that mean something, and 20 rows at most: the brightest stars if they are all on
+one image, else the first rows. So take a table from ``--save`` for more work, and the compact one to read:
 
 .. code-block:: console
 

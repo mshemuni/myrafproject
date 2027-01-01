@@ -46,6 +46,8 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
 - A compact format for tables, `--format compact`, with what one needs first in few characters. `MYRAF_FORMAT` or the
   setting `format` choose a format for all commands, and `--save` writes the whole table to a file.
 - `--columns`, `--sort` and `--limit` choose what a command prints of its table. `--sort -flux` has the largest first.
+- Photometry with one row for each star, also in several apertures: `photometry(..., wide=True)`, `myraf phot --wide` and a
+  box in the window. What depends on the aperture has its radius in its name, such as `mag_3` and `mag_5`.
 - In a batch the same warning is said once, with the number of images and the first of them, and no longer for every
   image. The window's log has the warnings of all processes.
 - `myraf info`, `info()` and the window's *Statistics* say what an image is: its size, filter, exposure and date, where it

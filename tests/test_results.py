@@ -35,7 +35,7 @@ def window(qtbot: Any) -> MainWindow:
 def table() -> QTable:
     """Photometry-like: files, times, a sky position, magnitudes with a NaN, ids with a missing one."""
     return QTable({
-        "file": ["/data/v2.fits", "/data/v1.fits", "/data/R3.fits", "/data/v4.fits"],
+        "image": ["/data/v2.fits", "/data/v1.fits", "/data/R3.fits", "/data/v4.fits"],
         "datetime": Time(["2026-01-02T00:00:00", "2026-01-01T00:00:00", "2026-01-03T00:00:00",
                           "2026-01-04T00:00:00"]),
         "id": MaskedColumn([10, 9, 2, 1], mask=[False, False, False, True]),
@@ -71,11 +71,11 @@ def _click_title(results: ResultWindow, qtbot: Any, name: str) -> None:
 
 def test_cells_titles_and_tooltips(results: ResultWindow) -> None:
     model = results.model
-    assert model.names == ["file", "datetime", "id", "x", "ra", "dec", "mag"]
+    assert model.names == ["image", "datetime", "id", "x", "ra", "dec", "mag"]
     across = QtCore.Qt.Orientation.Horizontal
-    assert model.headerData(3, across) == "x (pix)" and model.headerData(0, across) == "file"
+    assert model.headerData(3, across) == "x (pix)" and model.headerData(0, across) == "image"
     assert model.headerData(0, QtCore.Qt.Orientation.Vertical) is None
-    assert _shown(model, "file") == ["v2.fits", "v1.fits", "R3.fits", "v4.fits"]
+    assert _shown(model, "image") == ["v2.fits", "v1.fits", "R3.fits", "v4.fits"]
     assert _shown(model, "id") == ["10", "9", "2", ""]
     assert _shown(model, "mag") == ["15.123456789", "14", "nan", "14"]
     tip, align = QtCore.Qt.ItemDataRole.ToolTipRole, QtCore.Qt.ItemDataRole.TextAlignmentRole
@@ -116,17 +116,17 @@ def test_sorting_keeps_missing_values_last(results: ResultWindow) -> None:
     model.sort(number, DESCENDING)
     assert _shown(model, "id") == ["10", "9", "2", ""]
     model.sort(mag, ASCENDING)
-    assert _shown(model, "file") == ["v1.fits", "v4.fits", "v2.fits", "R3.fits"]  # ties in the table's order
+    assert _shown(model, "image") == ["v1.fits", "v4.fits", "v2.fits", "R3.fits"]  # ties in the table's order
     model.sort(mag, DESCENDING)
-    assert _shown(model, "file") == ["v2.fits", "v1.fits", "v4.fits", "R3.fits"]
+    assert _shown(model, "image") == ["v2.fits", "v1.fits", "v4.fits", "R3.fits"]
 
 
 def test_clicking_a_title_sorts_then_reverses_then_restores(results: ResultWindow, qtbot: Any) -> None:
     results.ui.table.setColumnWidth(0, 150)
     orders = []
     for _ in range(3):
-        _click_title(results, qtbot, "file")
-        orders.append(_shown(results.model, "file"))
+        _click_title(results, qtbot, "image")
+        orders.append(_shown(results.model, "image"))
     assert orders == [["R3.fits", "v1.fits", "v2.fits", "v4.fits"], ["v4.fits", "v2.fits", "v1.fits", "R3.fits"],
                       ["v2.fits", "v1.fits", "R3.fits", "v4.fits"]]
     assert results.ui.table.columnWidth(0) == 150  # the user's widths stay
@@ -144,21 +144,31 @@ def test_clicking_a_title_sorts_then_reverses_then_restores(results: ResultWindo
     ("id >= 2 id<10", ["v1", "R3"]),
     ("id > 0", ["v2", "v1", "R3"]),  # nor does a missing value
     ("datetime > 2026-01-02T12", ["R3", "v4"]),
-    ('file = "/data/r3.fits"', ["R3"]),
+    ('image = "/data/r3.fits"', ["R3"]),
     ("v mag <= 14 x > 3", ["v4"]),
     ("mag <", ["v2", "v1", "R3", "v4"]),  # still being typed
     ("nothing like this", []),
 ])
 def test_filter(results: ResultWindow, text: str, files: list[str]) -> None:
     results.model.filter(text)
-    assert _shown(results.model, "file") == [f"{name}.fits" for name in files]
+    assert _shown(results.model, "image") == [f"{name}.fits" for name in files]
+
+
+def test_a_condition_on_a_name_with_a_dot(window: MainWindow) -> None:
+    """Photometry with one row for each star has such names, and the filter found no row at all."""
+    model = window.show_table(QTable({"id": [1, 2], "mag_5.5": [14.0, 15.0] * u.mag}), "phot").model
+    for text, ids in (("mag_5.5 < 14.5", ["1"]), ("mag_5.5>=14.5 id=2", ["2"]), ("mag_5.5 > 15", [])):
+        model.filter(text)
+        assert _shown(model, "id") == ids, text
+    with pytest.raises(ValueError, match="no column mag_5.4"):
+        model.filter("mag_5.4 < 14")
 
 
 def test_filter_box(results: ResultWindow, qtbot: Any) -> None:
-    results.model.sort(results.model.names.index("file"), DESCENDING)
+    results.model.sort(results.model.names.index("image"), DESCENDING)
     results.ui.filter.setText("mag < 15")
     qtbot.waitUntil(lambda: results.model.rowCount() == 2, timeout=5000)  # once the typing pauses
-    assert _shown(results.model, "file") == ["v4.fits", "v1.fits"]  # still sorted
+    assert _shown(results.model, "image") == ["v4.fits", "v1.fits"]  # still sorted
     assert results.ui.summary.text().startswith("2 of 4 rows")
     for text, reason in (("colour > 3", "no column colour"), ("mag > faint", "mag: faint is not a number")):
         results.ui.filter.setText(text)
@@ -175,7 +185,7 @@ def test_copy_the_selection_or_everything(results: ResultWindow, qtbot: Any) -> 
     model.filter("mag < 16")
     results.ui.copyButton.click()
     lines = clipboard.text().splitlines()
-    titles = ["file", "datetime", "id", "x (pix)", "ra (deg)", "dec (deg)", "mag (mag)"]
+    titles = ["image", "datetime", "id", "x (pix)", "ra (deg)", "dec (deg)", "mag (mag)"]
     assert len(lines) == 4 and lines[0].split("\t") == titles
     assert lines[1].split("\t")[0] == "/data/v2.fits" and lines[1].endswith("15.123456789012344")
     selection = QtCore.QItemSelection(model.index(1, 2), model.index(2, 3))
@@ -210,7 +220,7 @@ def test_export_what_is_shown(results: ResultWindow, tmp_path: Path, monkeypatch
     assert asked == ["Photometry_Night_1.ecsv"]
     if extension == ".csv":
         text = path.read_text()
-        assert text.startswith("# pixel positions count from 0 (add 1 for IRAF/DS9)\nfile,datetime,id,x,ra,dec,mag\n")
+        assert text.startswith("# pixel positions count from 0 (add 1 for IRAF/DS9)\nimage,datetime,id,x,ra,dec,mag\n")
         read = QTable.read(path, format="ascii.csv", comment="#")
     else:
         read = QTable.read(path)

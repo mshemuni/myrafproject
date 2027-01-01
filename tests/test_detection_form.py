@@ -386,7 +386,7 @@ def test_marks_menu(window: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPa
 
 def test_position_columns_and_colours() -> None:
     assert mark_columns(["image", "x", "y"]) == ("image", "x", "y")
-    assert mark_columns(["file", "x", "y", "x_centroid", "y_centroid"]) == ("file", "x_centroid", "y_centroid")
+    assert mark_columns(["image", "x", "y", "x_centroid", "y_centroid"]) == ("image", "x_centroid", "y_centroid")
     assert mark_columns(["x", "y"]) is None and mark_columns(["image", "x"]) is None
     layers = Layers()
     tables = [TableMarks(np.array(["a.fits"]), np.array([1.0]), np.array([np.nan]), ["1"])

@@ -83,7 +83,7 @@ class PhotometryForm(BaseForm):
         """Return the fields whose setting is what they hold."""
         names = {"annulus": self.form.annulus, "dannulus": self.form.dannulus, "cbox": self.form.cbox,
                  "exposure": self.form.itime, "epadu": self.form.epadu, "readnoise": self.form.readnoise,
-                 "fwhm_gauss": self.form.fwhmGauss, "track": self.form.track}
+                 "fwhm_gauss": self.form.fwhmGauss, "wide": self.form.wide, "track": self.form.track}
         return {"ZMag": self.form.zmag, **{f"{SETTINGS}.{name}": field for name, field in names.items()}}
 
     def load_settings(self, read: Callable[[str], Any] | None = None) -> None:
@@ -170,7 +170,8 @@ class PhotometryForm(BaseForm):
             "zmag": number(form.zmag, "zero point"),
             "itime": number_or_key(form.itime, "exposure time") if given else None,
             "epadu": number_or_key(form.epadu, "gain"), "readnoise": number(form.readnoise, "read noise"),
-            "headers": self.headers.chosen(), "fwhm_gauss": form.fwhmGauss.isChecked(), "track": track,
+            "headers": self.headers.chosen(), "fwhm_gauss": form.fwhmGauss.isChecked(),
+            "wide": form.wide.isChecked(), "track": track,
         }
         self.tracked = track
         self.warnings = warnings = []

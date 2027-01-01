@@ -93,6 +93,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ImportError:  # pragma: no cover - argcomplete is a dependency
         pass
     else:
+        argcomplete.safe_actions.add(argparse._ExtendAction)  # so that completers see --apertures and --headers
         argcomplete.autocomplete(parser)
     args = _parsed(parser, _joined(sys.argv[1:] if argv is None else argv))
     if not hasattr(args, "func"):

@@ -24,14 +24,10 @@ from myraflib.tables import position_columns
 COLOURS = ("deepskyblue", "magenta", "yellow", "tomato")  # one for each table with marks, then again
 
 
-IMAGE_COLUMNS = ("image", "file")  # which image a row is of: photometry's tables call it file
-
-
 def mark_columns(names: Sequence[str]) -> tuple[str, str, str] | None:
     """Return the columns with the image and the pixel position, or ``None`` for a table without them."""
-    image = next((name for name in IMAGE_COLUMNS if name in names), None)
     pair = position_columns(names)
-    return None if image is None or pair is None else (image, *pair)
+    return None if "image" not in names or pair is None else ("image", *pair)
 
 
 class TableMarks(QtCore.QObject):

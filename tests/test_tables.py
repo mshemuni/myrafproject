@@ -132,7 +132,7 @@ def stars() -> QTable:
     """Like the photometry of 30 stars on one image, the brightest last; one has no magnitude."""
     count = 30
     table = QTable({
-        "file": [str(Path.cwd() / "night" / "a.fits")] * count, "id": np.arange(1, count + 1),
+        "image": [str(Path.cwd() / "night" / "a.fits")] * count, "id": np.arange(1, count + 1),
         "x_centroid": (np.arange(count) + 0.123456) * u.pix, "y_centroid": np.full(count, 7.0) * u.pix,
         "aperture": np.full(count, 5.0) * u.pix, "flux": np.arange(count) * 1000.123456 * u.adu,
         "cier": np.zeros(count, dtype=int), "flag": ["low SNR"] + [""] * (count - 1),
@@ -147,7 +147,8 @@ def test_compact_shows_the_brightest_stars_of_one_image(stars: QTable) -> None:
     said = lines(compact(stars, rest="all in a.ecsv"))
     assert said[:4] == [
         "# rows: 20 of 30, the brightest; columns: 8 of 10; all in a.ecsv",
-        f"# file={Path('night') / 'a.fits'}, y_centroid=7, aperture=5, mag_err=2e-05, itime=1, epadu=GAIN, zmag=25",
+        f"# all rows: image={Path('night') / 'a.fits'}, y_centroid=7, aperture=5, mag_err=2e-05, itime=1, epadu=GAIN, "
+        "zmag=25",
         "# pixels count from 0; aperture in pix",
         "id,x_centroid,mag,flag",
     ]
@@ -157,17 +158,17 @@ def test_compact_shows_the_brightest_stars_of_one_image(stars: QTable) -> None:
 
 def test_compact_shows_all_of_a_short_table_in_its_order(stars: QTable) -> None:
     said = lines(compact(stars[:5], rest="more"))
-    assert said[0] == "# rows: 5; columns: 8 of 10; more"
+    assert said[0] == "# rows: 5; columns: 8 of 10; more" and said[1].startswith("# image=")
     assert said[4:] == ["1,0.12,20,low SNR", "2,1.12,19.9,", "3,2.12,19.8,", "4,3.12,,", "5,4.12,19.6,"]
     assert lines(compact(stars[["id", "flag"]][:2], rest="more")) == ["# rows: 2", "id,flag", "1,low SNR", "2,"]
 
 
 def test_compact_of_several_images_shows_the_first_rows(stars: QTable) -> None:
-    stars["file"] = [str(Path.cwd() / "night" / f"{number // 2}.fits") for number in range(30)]
+    stars["image"] = [str(Path.cwd() / "night" / f"{number // 2}.fits") for number in range(30)]
     said = lines(compact(stars, limit=3))
     assert said[0] == "# rows: 3 of 30, the first; columns: 8 of 10"
-    assert said[1].startswith("# folder=night, y_centroid=7,")
-    assert said[3:] == ["file,id,x_centroid,mag,flag", "0.fits,1,0.12,20,low SNR", "0.fits,2,1.12,19.9,",
+    assert said[1].startswith("# all rows: folder=night, y_centroid=7,")
+    assert said[3:] == ["image,id,x_centroid,mag,flag", "0.fits,1,0.12,20,low SNR", "0.fits,2,1.12,19.9,",
                         "1.fits,3,2.12,19.8,"]
 
 
@@ -184,9 +185,22 @@ def test_compact_with_columns_and_an_order(stars: QTable) -> None:
             compact(stars, **options)  # type: ignore[arg-type]
 
 
+def test_compact_of_one_row_for_each_star() -> None:
+    places = [(107, 519), (325, 590), (797, 132), (60, 2)]  # the last is too near the edge for the large aperture
+    table = Fits.sample().photometry(places, apertures=[5, 1.5], wide=True, headers=["OBJECT"])
+    said = lines(compact(table, limit=3))
+    assert said[0] == f"# rows: 3 of 4, the brightest; columns: 11 of {len(table.colnames)}"
+    assert said[1].startswith("# all rows: image=") and ', flag_5="", flag_1.5="", OBJECT_hea=' in said[1]
+    assert said[2:4] == ["# pixels count from 0", "id,x_centroid,y_centroid,mag_5,mag_err_5,mag_1.5,mag_err_1.5"]
+    brightest = np.argsort(table["mag_5"].value)[:3]  # in the first aperture; NaN comes last
+    assert [line.split(",")[0] for line in said[4:]] == [str(table["id"][row]) for row in brightest]
+    assert np.isnan(table["mag_5"][3].value) and lines(compact(table))[-1].startswith("4,60,2,,,")
+
+
 def test_compact_counts_pixels_from_1_when_asked(stars: QTable) -> None:
     said = lines(compact(stars, columns=["x_centroid", "y_centroid"], limit=1, origin=1))
-    assert said[1].startswith("# y_centroid=8") and said[2:] == ["# pixels count from 1", "x_centroid", "30.12"]
+    assert said[1].startswith("# all rows: y_centroid=8")
+    assert said[2:] == ["# pixels count from 1", "x_centroid", "30.12"]
     assert stars["x_centroid"][0].value == 0.123456
 
 

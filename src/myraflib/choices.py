@@ -15,6 +15,7 @@ It imports neither numpy nor astropy until :func:`simbad_servers` is called, so 
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, Literal, TypedDict, get_args
 
 # ----- arithmetic ------------------------------------------------------------------
@@ -180,8 +181,8 @@ TABLE_FILES = {".ecsv": "ascii.ecsv", ".csv": "ascii.csv", ".fits": "fits", ".vo
 STAR_COLUMNS = ("sky", "noise", "fwhm", "stars", "saturated")
 #: The columns of the result tables of ``FitsArray``, by the method that makes them: ``TABLE_COLUMNS["extract"]``. The
 #: names are those of :func:`myraflib.tables.plain_table`, which are printed. ``photometry`` adds ``KEY_hea`` for each
-#: keyword of ``headers``; ``info`` has :data:`STAR_COLUMNS` with ``stars=True``; ``timing`` stands for
-#: :func:`myraflib.tables.timing_table`.
+#: keyword of ``headers``, and has those of :func:`wide_columns` with ``wide=True``; ``info`` has :data:`STAR_COLUMNS`
+#: with ``stars=True``; ``timing`` stands for :func:`myraflib.tables.timing_table`.
 TABLE_COLUMNS = {
     "background_level": ("image", "background", "rms"),
     "daofind": ("image", "id", "x_centroid", "y_centroid", "sharpness", "roundness1", "roundness2", "n_pixels", "peak",
@@ -197,7 +198,7 @@ TABLE_COLUMNS = {
     "info": ("image", "size", "type", "unit", "kind", "object", "filter", "exposure", "gain", "date", "keywords", "ra",
              "dec", "scale", "field", "corrected", "combined", "planes", "in_file", *STAR_COLUMNS),
     "map_to_sky": ("image", "name", "x", "y", "ra", "dec"),
-    "photometry": ("order", "file", "datetime", "method", "id", "x", "y", "x_centroid", "y_centroid", "ra", "dec",
+    "photometry": ("order", "image", "datetime", "method", "id", "x", "y", "x_centroid", "y_centroid", "ra", "dec",
                    "aperture", "flux", "flux_error", "sky", "sky_std", "nsky", "area", "cier", "sier", "pier", "flag",
                    "snr", "fwhm_gauss", "fwhm_moment", "fwhm_radial", "mag", "mag_err"),
     "pixels_to_skys": ("image", "x", "y", "ra", "dec"),
@@ -205,3 +206,26 @@ TABLE_COLUMNS = {
     "timing": ("image", "MY-JD", "MY-HJD", "MY-BJD", "MY-ARMSS", "altitude"),
     "value": ("image", "x", "y", "value"),
 }
+#: The columns of ``photometry`` that depend on the aperture.
+APERTURE_COLUMNS = ("flux", "flux_error", "area", "pier", "flag", "snr", "mag", "mag_err")
+
+
+def aperture_column(name: str, radius: float) -> str:
+    """Return what ``photometry`` calls one of :data:`APERTURE_COLUMNS` with ``wide=True``.
+
+    >>> from myraflib.choices import aperture_column
+    >>> aperture_column("mag", 3.0), aperture_column("mag_err", 5.5)
+    ('mag_3', 'mag_err_5.5')
+    """
+    return f"{name}_{radius:.10g}"  # 2.3, and not 2.3000000000000003
+
+
+def wide_columns(apertures: Iterable[float]) -> tuple[str, ...]:
+    """Return the columns of ``photometry`` with ``wide=True``: first those of the star, then those of each aperture.
+
+    >>> from myraflib.choices import wide_columns
+    >>> [name for name in wide_columns([3, 5]) if name.startswith("mag")]
+    ['mag_3', 'mag_err_3', 'mag_5', 'mag_err_5']
+    """
+    star = [name for name in TABLE_COLUMNS["photometry"] if name not in ("aperture", *APERTURE_COLUMNS)]
+    return *star, *dict.fromkeys(aperture_column(name, radius) for radius in apertures for name in APERTURE_COLUMNS)

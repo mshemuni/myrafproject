@@ -11,10 +11,11 @@ import glob
 from collections.abc import Callable
 from typing import Any
 
-from myraflib.choices import IRAF_TIMING_KEYS, TABLE_COLUMNS, TIMING_KEYS
+from myraflib.choices import IRAF_TIMING_KEYS, TABLE_COLUMNS, TIMING_KEYS, wide_columns
 
 SHELLS = ("bash", "zsh", "fish")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+APERTURES = (3.0,)  # of ``phot`` without --apertures
 
 
 def observatories(**_: Any) -> list[str]:
@@ -64,6 +65,8 @@ def column_names(table: str) -> Callable[..., list[str]]:
     """Return a completer for the columns of ``table``, a name in ``choices.TABLE_COLUMNS``."""
     def names(parsed_args: Any = None, **_: Any) -> list[str]:
         found = list(TABLE_COLUMNS[table])
+        if getattr(parsed_args, "wide", False):
+            found = list(wide_columns(parsed_args.apertures or APERTURES))
         if getattr(parsed_args, "iraf_keys", False):
             renamed = {TIMING_KEYS[value]: key for value, key in IRAF_TIMING_KEYS.items()}
             found = [renamed.get(name, name) for name in found]

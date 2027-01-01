@@ -35,11 +35,10 @@ POSITION_COLUMNS = (("x_centroid", "y_centroid"), ("x", "y"), ("xcentroid", "yce
 #: How many rows :func:`compact` shows at most, unless it is told otherwise.
 COMPACT_ROWS = 20
 
-_FILE_COLUMNS = ("image", "file")
 # What ``compact`` shows of the tables with many columns, which it knows by a column that only they have; and the
 # column that says which stars are the brightest (``-``: the largest value).
 _MAIN_COLUMNS = {
-    "cier": (("file", "id", "x_centroid", "y_centroid", "aperture", "mag", "mag_err", "flag"), "mag"),  # photometry
+    "cier": (("image", "id", "x_centroid", "y_centroid", "aperture", "mag", "mag_err", "flag"), "mag"),  # photometry
     "kron_flux": (("image", "label", "x_centroid", "y_centroid", "kron_flux", "flags"), "-kron_flux"),  # extract
     "daofind_mag": (("image", "id", "x_centroid", "y_centroid", "flux"), "-flux"),  # daofind
     "comment": (("image", "key", "value"), ""),  # header and hselect
@@ -133,7 +132,7 @@ def compact(table: Any, columns: Sequence[str] | None = None, sort: str | None =
     """Return ``table`` as a short CSV that says once what others repeat in every row.
 
     It is made for LLMs, which pay for each character, and for a quick look. Lines with ``#`` come first:
-    how many rows there are, the columns that are the same in all of them, and the units.
+    how many rows there are, the columns that are the same in all of them, also in those left out, and the units.
 
     - ``columns``: which columns to show, by their names in :func:`plain_table`. Without it the main ones of
       photometry, ``extract``, ``daofind`` and headers, and all of other tables.
@@ -159,17 +158,16 @@ def compact(table: Any, columns: Sequence[str] | None = None, sort: str | None =
     """
     known = plain_table(moved_positions(table, origin) if origin else table)
     main, brightest = _main_columns(known)
-    one_image = all(_is_same(known[name]) for name in _FILE_COLUMNS if name in known.colnames)
+    one_image = "image" not in known.colnames or _is_same(known["image"])
     names, rows, said_rows = _chosen(known, columns or main, sort, limit, brightest if one_image else "")
     count = len(known)
 
     exact = {name for name in table.colnames if getattr(table[name], "dtype", None) == object}
     cells = {name: _texts(known[name], rows, name in exact) for name in names}
     folder = ""
-    for name in _FILE_COLUMNS:
-        if name in cells:
-            folder, short = short_names([str(value) for value in known[name]])
-            cells[name] = [short[row] for row in rows]
+    if "image" in cells:
+        folder, short = short_names([str(value) for value in known["image"]])
+        cells["image"] = [short[row] for row in rows]
     same = [name for name in names if count > 1 and _is_same(known[name])]
     shown = [name for name in names if name not in same] or names[:1]
 
@@ -178,6 +176,8 @@ def compact(table: Any, columns: Sequence[str] | None = None, sort: str | None =
         parts.append(f"columns: {len(names)} of {len(known.colnames)}")
     lines = ["; ".join([*parts, *([rest] if rest and (said_rows or len(parts) > 1) else [])])]
     said = [*([f"folder={folder}"] if folder else []), *(f"{name}={cells[name][0] or '\"\"'}" for name in same)]
+    if said and said_rows:  # not only those that are shown
+        said[0] = f"all rows: {said[0]}"
     if "cier" in known.colnames:
         said += [f"{name}={_number(known.meta[name])}" for name in _OPTIONS if name in known.meta]
     lines += [", ".join(said)] if said else []
@@ -356,6 +356,11 @@ def _main_columns(plain: Any) -> tuple[list[str], str]:
     """Return the columns that ``compact`` shows of a table, and how to sort it to have the brightest stars first."""
     for mark, (names, brightest) in _MAIN_COLUMNS.items():
         if mark in plain.colnames:
+            radii = [name.removeprefix("mag_err_") for name in plain.colnames
+                     if name.startswith("mag_err_") and not name.endswith("_hea")]
+            if radii:  # photometry with ``wide=True``
+                names += tuple(f"{name}_{radius}" for radius in radii for name in ("mag", "mag_err", "flag"))
+                brightest = f"mag_{radii[0]}"
             asked = [name for name in plain.colnames if name.endswith("_hea")]  # with ``headers=``
             if plain.meta.get("fwhm_gauss"):
                 asked.append("fwhm_gauss")

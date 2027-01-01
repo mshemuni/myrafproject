@@ -227,6 +227,11 @@ class Ui_Photometry(object):
 
         self.optionsLayout.setWidget(8, QFormLayout.ItemRole.FieldRole, self.fwhmGauss)
 
+        self.wide = QCheckBox(self.optionsPage)
+        self.wide.setObjectName(u"wide")
+
+        self.optionsLayout.setWidget(9, QFormLayout.ItemRole.FieldRole, self.wide)
+
         self.pages.addWidget(self.optionsPage)
         self.headersPage = QWidget()
         self.headersPage.setObjectName(u"headersPage")
@@ -325,6 +330,10 @@ class Ui_Photometry(object):
         self.fwhmGauss.setText(QCoreApplication.translate("Photometry", u"Also fit a Gaussian to each star (slow)", None))
 #if QT_CONFIG(tooltip)
         self.fwhmGauss.setToolTip(QCoreApplication.translate("Photometry", u"Adds the width of a fitted 2-D Gaussian, fwhm_gauss", None))
+#endif // QT_CONFIG(tooltip)
+        self.wide.setText(QCoreApplication.translate("Photometry", u"One row for each star", None))
+#if QT_CONFIG(tooltip)
+        self.wide.setToolTip(QCoreApplication.translate("Photometry", u"Puts the apertures beside each other, as mag_3 and mag_5. Without it each aperture has its own row", None))
 #endif // QT_CONFIG(tooltip)
         pass
     # retranslateUi

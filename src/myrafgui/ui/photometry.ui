@@ -397,6 +397,16 @@
          </property>
         </widget>
        </item>
+       <item row="9" column="1">
+        <widget class="QCheckBox" name="wide">
+         <property name="text">
+          <string>One row for each star</string>
+         </property>
+         <property name="toolTip">
+          <string>Puts the apertures beside each other, as mag_3 and mag_5. Without it each aperture has its own row</string>
+         </property>
+        </widget>
+       </item>
       </layout>
      </widget>
      <widget class="QWidget" name="headersPage">

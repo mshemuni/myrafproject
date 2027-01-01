@@ -84,7 +84,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
             "apertures": [3.0],
             "headers_to_extract": [],
             "annulus": 10.0, "dannulus": 10.0, "salgorithm": "mode", "calgorithm": "auto", "cbox": 5.0, "epadu": "1",
-            "readnoise": 0.0, "fwhm_gauss": False, "track": False,
+            "readnoise": 0.0, "fwhm_gauss": False, "wide": False, "track": False,
             "sextractor": {
                 "find": "extract",  # what the Detection form looks for: extract, daofind or background
                 "background": {"rms": False},  # its map: the background, or its RMS

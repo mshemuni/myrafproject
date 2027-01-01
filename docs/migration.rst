@@ -243,9 +243,6 @@ Some columns have another name:
      - ``merr``
      - ``mag_err``
    * - ``photometry``
-     - the index ``image``
-     - ``file``
-   * - ``photometry``
      - ``FILTER``, and others of ``headers``
      - ``FILTER_hea``
 
@@ -264,7 +261,8 @@ There is one method, :meth:`~myraflib.Fits.photometry`, which works as IRAF's ``
   the more so the fainter the star.
 - ``rs`` is now ``apertures``, ``exposure`` is ``itime``, and ``ZMag`` is ``zmag``.
 - The errors are those of IRAF. They need the gain, ``epadu``, in electrons per ADU.
-- Each star has one row for each aperture. MYRaf 3 had two, as it measured with two packages.
+- Each star has one row for each aperture. MYRaf 3 had two, as it measured with two packages. With ``wide=True`` a star has
+  one row for all apertures.
 
 Do not mix magnitudes of the two versions in one light curve: measure the old images again.
 

@@ -164,6 +164,15 @@ def test_a_compact_table_is_short(command: str, which: str, images: dict[str, li
     assert len(rows) <= 20, text  # however many images there are
 
 
+def test_one_row_for_each_star_says_the_same_in_fewer_characters(
+        images: dict[str, list[str]], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Without it agents made such a table themselves, with a script (issue #220)."""
+    line = f"{PRINTING['phot']} -f compact --limit 1000"
+    each, wide = (said(capsys, images | {"first": images["many"][:1]}, "first", "phot", words, tmp_path)
+                  for words in (line, f"{line} --wide"))
+    assert wide.count("\n") < each.count("\n") / 2 and len(wide) <= 0.8 * len(each), wide
+
+
 def test_what_an_image_is_takes_few_characters(images: dict[str, list[str]], tmp_path: Path,
                                                capsys: pytest.CaptureFixture[str]) -> None:
     for line in ("{f} -f compact", "{f} --stars -f compact"):
