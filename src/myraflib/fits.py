@@ -550,7 +550,8 @@ class Fits(StoredImage, Operators):
         - ``interpolant``: how pixels between pixels are calculated: ``nearest``, ``linear`` or
           ``spline3``; with ``match_iraf`` also ``poly3``, ``poly5``, ``sinc``, ``lsinc`` or ``drizzle``.
         - ``boundary``: what comes in at the edges: ``nearest`` (the edge again), ``constant`` (the
-          value ``constant``), ``reflect`` or ``wrap``.
+          value ``constant``), ``reflect`` or ``wrap``. But for ``wrap`` it is masked, as the image does not
+          cover it: photometry and :meth:`FitsArray.combine` leave it out.
         - ``match_iraf``: calculate every pixel exactly as IRAF does.
         """
         result = _geometry.shift(self._loaded(), x_shift, y_shift, interpolant, boundary, constant, match_iraf)
@@ -566,8 +567,8 @@ class Fits(StoredImage, Operators):
 
         The size stays the same, so the corners may be cut off, and the WCS stays right. When
         every pixel lands on a pixel, as in a half turn, they are copied exactly; otherwise new
-        ones are calculated, in float32. ``interpolant``, ``boundary``, ``constant`` and ``match_iraf``
-        are as for :meth:`shift`.
+        ones are calculated, in float32. What the image does not cover is masked. ``interpolant``,
+        ``boundary``, ``constant`` and ``match_iraf`` are as for :meth:`shift`.
         """
         result = _geometry.rotate(self._loaded(), angle, interpolant, boundary, constant, match_iraf)
         return self._derived(result, "rotate", {
@@ -587,8 +588,8 @@ class Fits(StoredImage, Operators):
           no WCS is needed.
         - ``wcs``: through RA and Dec, pixel by pixel; both images need a WCS.
 
-        The result has the size and the WCS of the reference. ``interpolant``, ``boundary``,
-        ``constant`` and ``match_iraf`` are as for :meth:`shift`.
+        The result has the size and the WCS of the reference. What the image does not cover is masked.
+        ``interpolant``, ``boundary``, ``constant`` and ``match_iraf`` are as for :meth:`shift`.
 
         >>> reference = Fits.sample()
         >>> moved = reference.rotate(3, save_to="turned")

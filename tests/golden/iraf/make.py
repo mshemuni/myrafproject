@@ -31,6 +31,8 @@ TIMES = [  # DATE-OBS, EXPTIME, RA, DEC
     ("2026-12-26T03:30:00.00", 900.0, "12:30:49.42", "+12:23:28.0"),
 ]
 
+SKIES = (-35, 20, 60, 0, -50, 45, 10, 80, -15, 30, -60, 5)  # what the images with stars have more, and for how long
+SKY_EXPOSURES = (10.0, 10.4, 9.7, 10.2, 9.8, 10.1, 10.6, 9.9, 10.0, 10.3, 9.6, 10.2)
 STARS = [(20.0, 4.0, 900.0), (62.5, 4.5, 4000.0), (100.0, 3.0, 2000.0), (131.0, 5.0, 6000.0)]  # x, y, brightest pixel
 
 # Counted from 0: 5 and 3 pixels from the first and second star, the middle of the sixth, in the ring of the fourth.
@@ -61,7 +63,7 @@ def keep(folder: Path, target: Path, names: list[str]) -> None:
 
 def cases() -> list[tuple[Any, ...]]:
     """The runs of ``combine``: name, images, reject, scale, method, masks, nlow, nhigh, nkeep, lsigma, hsigma,
-    blank."""
+    blank, zero."""
     rows: list[tuple[Any, ...]] = []
     for images, reject, scale, method in product(("real", "short"), ("none", "minmax", "avsigclip"),
                                                  ("none", "mode", "median", "mean", "exposure"), ("average", "median")):
@@ -87,6 +89,23 @@ def cases() -> list[tuple[Any, ...]]:
             (f"stars_{method}", "stars", "avsigclip", "none", method, "none", 1, 1, 1, 3.0, 3.0, 0.0),
             (f"stars_keep5_{method}", "stars", "avsigclip", "none", method, "none", 1, 1, 5, 1.5, 1.0, 0.0),
             (f"stars_masked_{method}", "stars", "avsigclip", "none", method, "goodvalue", 1, 1, 1, 3.0, 3.0, -7.0),
+        ]
+    rows = [(*row, "none") for row in rows]
+    for images, reject, method in product(("real", "short"), ("none", "minmax", "avsigclip"), ("average", "median")):
+        rows.append((f"{images}_{reject}_zero_{method}", images, reject, "none", method, "none", 1, 1, 1, 3.0, 3.0, 0.0,
+                     "median"))
+    for images, reject, (scale, zero) in product(("real", "short"), ("none", "avsigclip"), (
+            ("mode", "mean"), ("exposure", "median"), ("median", "mode"))):
+        rows.append((f"{images}_{reject}_{scale}_zero_{zero}", images, reject, scale, "average", "none", 1, 1, 1, 3.0,
+                     3.0, 0.0, zero))
+    for method in ("average", "median"):
+        rows += [
+            (f"sky_{method}", "sky", "avsigclip", "none", method, "none", 1, 1, 1, 3.0, 3.0, 0.0, "median"),
+            (f"sky_masked_{method}", "sky", "avsigclip", "none", method, "goodvalue", 1, 1, 1, 3.0, 3.0, -7.0,
+             "median"),
+            (f"sky_exposure_{method}", "sky", "avsigclip", "exposure", method, "goodvalue", 1, 1, 1, 3.0, 3.0, -7.0,
+             "median"),
+            (f"sky_keep5_{method}", "sky", "avsigclip", "exposure", method, "none", 1, 1, 5, 1.5, 1.0, 0.0, "mode"),
         ]
     return rows
 
@@ -135,8 +154,9 @@ def combine(folder: Path) -> None:
     for k in range(12):
         write(folder, f"b{k + 1}", borders[k].astype(np.int16))
         write(folder, f"a{k + 1}", stars[k], EXPTIME=10.0, BPM=f"b{k + 1}.pl")
+        write(folder, f"c{k + 1}", stars[k] + np.float32(SKIES[k]), EXPTIME=SKY_EXPOSURES[k], BPM=f"b{k + 1}.pl")
     for name, prefix, count in (("real", "r", 7), ("short", "s", 7), ("three", "r", 3), ("two", "r", 2),
-                                ("stars", "a", 12)):
+                                ("stars", "a", 12), ("sky", "c", 12)):
         (folder / f"{name}.lis").write_text("".join(f"{prefix}{k + 1}.fits\n" for k in range(count)))
     text = "".join(" ".join(map(str, row)) + "\n" for row in cases())
     (folder / "cases.txt").write_text(text)

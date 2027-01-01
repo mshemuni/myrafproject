@@ -30,7 +30,7 @@ from myraflib._output import Name, Output, file_stem, picture_names, single_name
 from myraflib.choices import (
     COMBINE_PRESETS, FILE_KINDS, FITS_KINDS, MINREPLACE, MOVIE_KINDS, PICTURE_KINDS, STATISTICS, TIMING_KEYS,
     AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, CombineMethod, CombineOptions, FileKind,
-    FsMode, Interpolant, Operator, PictureKind, PsfModel, Rejection, Scaling, SkyAlgorithm,
+    FsMode, Interpolant, Operator, PictureKind, PsfModel, Rejection, Scaling, SkyAlgorithm, ZeroLevel,
 )
 from myraflib.errors import (
     Advice, ArgumentError, HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError,
@@ -644,7 +644,8 @@ class FitsArray(Batch, Operators):
 
         ``reference`` is the position of one of these images, at first 0, or any ``Fits``. When it is one
         of these images, all are aligned to it as it was before any of them changed. The options
-        are as for :meth:`Fits.align`.
+        are as for :meth:`Fits.align`. What an image does not cover is masked, and :meth:`combine`
+        leaves it out.
 
         >>> images = FitsArray.from_pattern("reduced/*.fits")
         >>> aligned = images.align(save_to="aligned")
@@ -743,14 +744,16 @@ class FitsArray(Batch, Operators):
 
     @makes_file
     def combine(self, save_to: str | Path, method: CombineMethod = "average", reject: Rejection = "none",
-                scale: Scaling = "none", nlow: int = 1, nhigh: int = 1, nkeep: int = 1, lsigma: float = 3.0,
-                hsigma: float = 3.0, blank: float = 0.0, exposure: str = "EXPTIME", overwrite: bool = False) -> Fits:
+                scale: Scaling = "none", zero: ZeroLevel = "none", nlow: int = 1, nhigh: int = 1, nkeep: int = 1,
+                lsigma: float = 3.0, hsigma: float = 3.0, blank: float = 0.0, exposure: str = "EXPTIME",
+                overwrite: bool = False) -> Fits:
         """Combine the images pixel by pixel into one, like IRAF ``imcombine``, and return it.
 
         It is written to the file ``save_to``; one that is there already is refused unless
         ``overwrite``. The images must have the same size and unit, and they do not change.
 
-        - ``method``: the ``average``, ``median`` or ``sum`` of the values of each pixel.
+        - ``method``: the ``average``, ``median`` or ``sum`` of the values of each pixel. The sum is lower
+          where values are left out, as in IRAF.
         - ``reject``: which values to leave out: ``none``; ``minmax``, the ``nlow`` lowest and the ``nhigh``
           highest; ``avsigclip``, IRAF's averaged sigma clipping, the values more than ``lsigma``
           below or ``hsigma`` above the median; or ``sigclip``, ccdproc's sigma clipping, which gives
@@ -759,22 +762,26 @@ class FitsArray(Batch, Operators):
           may leave out at most.
         - ``scale``: bring the images to the same level first, by their ``mode``, ``median`` or ``mean``,
           or by the ``exposure`` keyword (``scale="exposure"``); ``none`` takes them as they are.
+        - ``zero``: bring their sky to the same level by adding a constant to each image: its ``mode``,
+          ``median`` or ``mean`` becomes the mean of those of all images. ``none`` takes the sky as it is.
+          Aligned images need it if their sky differs: else there is a step where some of them end.
         - ``blank``: the value of a pixel with nothing to combine, which is masked as well.
 
         The result is float32, with the header and the WCS of the first image, the number of
-        images in ``NCOMBINE``, and the mean ``EXPTIME`` and ``DARKTIME``. Masked pixels are left out.
-        Python's log has the numbers to check, such as the noise before and after: see :ref:`what-was-done`.
+        images in ``NCOMBINE``, and the mean ``EXPTIME`` and ``DARKTIME``. Masked pixels are left out, and
+        so is what an image does not cover after :meth:`align`. Python's log has the numbers to check,
+        such as the noise before and after: see :ref:`what-was-done`.
 
         The images need not fit in the memory together: of files that are too large for the budget
         (:func:`myraflib.temp.budget_bytes`) some lines are read at a time.
 
         >>> aligned = FitsArray.from_pattern("reduced/*.fits").align(save_to="aligned")
-        >>> deep = aligned.combine("deep.fits", method="median")
-        >>> total = aligned.combine("total.fits", method="sum", reject="avsigclip")
+        >>> deep = aligned.combine("deep.fits", zero="median")
+        >>> clean = aligned.combine("clean.fits", method="median", zero="median")
         """
         return self._combine("combine", save_to, overwrite, {
-            "method": method, "reject": reject, "scale": scale, "nlow": nlow, "nhigh": nhigh, "nkeep": nkeep,
-            "lsigma": lsigma, "hsigma": hsigma, "blank": blank, "exposure": exposure,
+            "method": method, "reject": reject, "scale": scale, "zero": zero, "nlow": nlow, "nhigh": nhigh,
+            "nkeep": nkeep, "lsigma": lsigma, "hsigma": hsigma, "blank": blank, "exposure": exposure,
         })
 
     @makes_file
@@ -845,7 +852,7 @@ class FitsArray(Batch, Operators):
         Checker.overwrite([target], overwrite)  # before the work, not after it
         labels, parts, samples, lowest = self.labels(), self._parts(), None, None
         summary = _summary.Combining(self._images[0]._pixel_count())
-        if len(parts) > 1 and (minreplace is not None or params["scale"] in STATISTICS):
+        if len(parts) > 1 and (minreplace is not None or {params["scale"], params["zero"]} & set(STATISTICS)):
             samples = self._each("_sample", desc=name, parallel=True)  # a level is that of a whole image
         made = []
         for lines in parts:
@@ -861,7 +868,7 @@ class FitsArray(Batch, Operators):
             params = {**params, "minreplace": minreplace}
         combined = _calibration.joined(made)
         result = self._images[0]._derived(combined, name, {"images": labels, **params}).save(target, overwrite)
-        summary.say(save_to, combined, params["method"], params["reject"], params["scale"])
+        summary.say(save_to, combined, *(params[name] for name in ("method", "reject", "scale", "zero")))
         return result
 
     def _parts(self) -> list[slice]:

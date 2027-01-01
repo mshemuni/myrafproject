@@ -1,8 +1,8 @@
 # IRAF 2.18.1 "combine" outputs for the reference set. Run by make.py in a folder that has the inputs
-# (r1..r7.fits real, s1..s7.fits 16-bit integer, m1..m7.fits their masks; a1..a12.fits with stars, b1..b12.fits
-# their masks) and cases.txt.
-# Parameters not given here have IRAF's defaults (mclip=yes, sigscale=0.1, grow=0, weight and zero none).
-string cname, cimages, creject, cscale, cmethod, cmask
+# (r1..r7.fits real, s1..s7.fits 16-bit integer, m1..m7.fits their masks; a1..a12.fits with stars, c1..c12.fits
+# the same with another sky each, b1..b12.fits their masks) and cases.txt.
+# Parameters not given here have IRAF's defaults (mclip=yes, sigscale=0.1, grow=0, weight none).
+string cname, cimages, creject, cscale, cmethod, cmask, czero
 int clow, chigh, ckeep
 real clsig, chsig, cblank
 noao
@@ -17,11 +17,11 @@ for (i = 1; i <= 12; i += 1)
     imcopy ("b"//i//".fits", "b"//i//".pl", verbose=no)
 
 list = "cases.txt"
-while (fscan (list, cname, cimages, creject, cscale, cmethod, cmask, clow, chigh, ckeep, clsig, chsig, cblank) != EOF) {
+while (fscan (list, cname, cimages, creject, cscale, cmethod, cmask, clow, chigh, ckeep, clsig, chsig, cblank, czero) != EOF) {
     if (cmethod == "sum")          # ccdred's combine has no sum: imcombine of images.immatch
-        imcombine ("@"//cimages//".lis", cname//".fits", combine="sum", reject=creject, scale=cscale, outtype="real", masktype=cmask, maskvalue="0", expname="exptime", nlow=clow, nhigh=chigh, nkeep=ckeep, lsigma=clsig, hsigma=chsig, blank=cblank, logfile="sum.log")
+        imcombine ("@"//cimages//".lis", cname//".fits", combine="sum", reject=creject, scale=cscale, zero=czero, outtype="real", masktype=cmask, maskvalue="0", expname="exptime", nlow=clow, nhigh=chigh, nkeep=ckeep, lsigma=clsig, hsigma=chsig, blank=cblank, logfile="sum.log")
     else
-        combine ("@"//cimages//".lis", cname//".fits", combine=cmethod, reject=creject, scale=cscale, outtype="real", masktype=cmask, maskvalue=0, ccdtype="", subsets=no, nlow=clow, nhigh=chigh, nkeep=ckeep, lsigma=clsig, hsigma=chsig, blank=cblank)
+        combine ("@"//cimages//".lis", cname//".fits", combine=cmethod, reject=creject, scale=cscale, zero=czero, outtype="real", masktype=cmask, maskvalue=0, ccdtype="", subsets=no, nlow=clow, nhigh=chigh, nkeep=ckeep, lsigma=clsig, hsigma=chsig, blank=cblank)
 }
 
 # The three presets as they are, except for what needs the headers of a real camera.

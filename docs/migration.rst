@@ -112,7 +112,7 @@ of the arguments, as in ``daofind(fwhm=3, threshold=5)``: some are in another or
        draws it now. MYRaf 3 had row 0 at the top
    * - ``image.shift(x=3, y=5)``
      - ``image.shift(x_shift=3, y_shift=5)``: also by parts of a pixel. The edge is filled with the nearest pixels, not
-       with the median
+       with the median, and masked
    * - ``image.crop(x, y, width, height)``
      - ``image.crop(x, y, width, height)``: a part that is not all on the image is refused
    * - ``image.align(reference, max_control_points=50, min_area=5)``

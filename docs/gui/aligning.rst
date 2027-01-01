@@ -51,7 +51,8 @@ Align, Shift and Rotate have to work out values between the pixels.
   ones. Some, such as *sinc (as IRAF)*, exist only as IRAF has them: choosing one also ticks the next option.
 - *As IRAF (exact pixels, slower)* works them out as IRAF’s ``imshift``, ``rotate`` and ``geotran`` do.
 - *Boundary* says what goes where the image had no pixels: the *nearest* pixel at the edge, a *constant*, or the image
-  mirrored (*reflect*) or repeated (*wrap*).
+  mirrored (*reflect*) or repeated (*wrap*). But for *wrap* these pixels are masked: Combine leaves them out, and Photometry
+  gives no magnitude for a star there.
 
 The three tools share these options: what you use in one is there in the others the next time. They are also in
 :ref:`Settings <tool-settings>`. The commands do not follow them, so that a script gives the same pixels everywhere: there,

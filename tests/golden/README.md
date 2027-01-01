@@ -42,7 +42,7 @@ All images are made up. Parameters not given in a script have IRAF's defaults.
 
 | Folder | Tasks | Input |
 |---|---|---|
-| `combine/` | `combine`, `zerocombine`, `darkcombine`, `flatcombine` (`noao.imred.ccdred`); `imcombine` (`images.immatch`) for `sum`, which `combine` has not | 7 real and 7 16-bit images of 32 x 24 pixels with outliers, and their masks; 12 images of 150 x 9 pixels with stars that are not quite at the same place, as after aligning, and what lies beyond the border of each; `cases.txt` has the options of each run |
+| `combine/` | `combine`, `zerocombine`, `darkcombine`, `flatcombine` (`noao.imred.ccdred`); `imcombine` (`images.immatch`) for `sum`, which `combine` has not | 7 real and 7 16-bit images of 32 x 24 pixels with outliers, and their masks; 12 images of 150 x 9 pixels with stars that are not quite at the same place, as after aligning, and what lies beyond the border of each; the same 12 with another sky and exposure each, for `zero`; `cases.txt` has the options of each run |
 | `ccdproc/` | `ccdproc` (`noao.imred.ccdred`) | an unsigned 16-bit image, and a zero, dark and flat |
 | `flats/` | `flatcombine` with `process=yes`, so that `ccdproc` corrects the flats first (`noao.imred.ccdred`) | five raw flats with a dead column, two rows without light and a pixel that is always 0, corrected with the zero of `ccdproc/`, with `minreplace` 1 and 400; and the same flats brought to a mean of 1, with nothing left to correct |
 | `phot/` | `phot`, `txdump` (`noao.digiphot.apphot`) | 12 stars, among them two at the edge, one off the image, a hole, and two away from the position given; the same with four bad pixels |
@@ -53,7 +53,7 @@ All images are made up. Parameters not given in a script have IRAF's defaults.
 The images are too small for the sampling of large ones (every j-th row and column) in the scaling statistics. That was
 compared on flats of 2048 x 2048 pixels in phase 9 (issue #100): the master flat was the same in every pixel.
 
-The same as IRAF: `combine` with every rejection, scaling and method, with masks, and its presets (flats with
+The same as IRAF: `combine` with every rejection, scaling, `zero` and method, with masks, and its presets (flats with
 `scale="mode"`), to the last bit;
 flats with dead pixels, corrected and combined, to the last bit;
 `imarith`, to the last bit; `ccdproc` and `imstat`, to rounding; the first step of the centring; the centroid of the sky's

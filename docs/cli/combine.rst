@@ -13,6 +13,9 @@ myraf combine
    ...         header = Header({"EXPTIME": exposure, "BUNIT": "adu"})
    ...         image = Fits.from_data_header(noise.normal(level, 5, (100, 120)), header)
    ...         image = image.save(f"{kind}{number}.fits")
+   >>> for number in range(1, 5):
+   ...     image = Fits.from_path(f"m51-{number}.fits").imarith(20 * number, "+", save_to="aligned")
+   ...     image = image.shift(4 * number - 4)
 
 .. command:: combine
 
@@ -35,6 +38,17 @@ The note has the numbers that one would look at first: which part of the values 
 lowest and the highest value of the new image. Before an arrow stands what the images had, from the lowest to the highest, and
 after it what the new one has. Here four images together have half the noise of one. It is the noise from one pixel to the next,
 without stars and slopes. For flats the differences between the pixels are in it, and those do not get less.
+
+Images of a field are aligned first (:doc:`align`). What an image does not cover is left out, and the note says how many images
+each pixel has. But the sky changes in a night, so there is a step where some of the images end. ``--zero median`` prevents
+it: it adds a constant to each image first, so that the sky of all has one level, the mean of their medians.
+
+.. code-block:: console
+
+   $ myraf combine "aligned/*.fits" --zero median --output deep.fits
+   wrote deep.fits: average of 4 images (at least 1 at each pixel, all at 90 %) brought to one median: median 1520 to 1580 -> 1550 adu, noise 4.94 to 5.06 -> 2.6, values 1535 to 1566
+
+``--method sum`` adds fewer images there, as IRAF does, so the average is the better choice.
 
 What the kinds start with:
 
@@ -69,7 +83,7 @@ does not have this problem. For the same master flat as IRAF's, add ``--scale mo
 .. code-block:: console
 
    $ myraf combine "flat*.fits" --kind flat --scale mode --output master-flat-iraf.fits
-   wrote master-flat-iraf.fits: average of 4 images scaled by mode, avsigclip left out 0.81 %: median 20000 -> 20000 adu, noise 4.98 to 5.07 -> 2.61, values 19984 to 20011
+   wrote master-flat-iraf.fits: average of 4 images scaled by mode, avsigclip left out 0.79 %: median 20000 -> 20000 adu, noise 4.98 to 5.07 -> 2.61, values 19983 to 20010
 
 Where the camera has dead pixels, a flat is 0 or below, and an image divided by it would be infinite there. So
 ``--kind flat`` first raises every pixel below 1 to 1, like ``minreplace`` of IRAF's ``ccdproc``. Correct the flats with the

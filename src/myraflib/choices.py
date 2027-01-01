@@ -56,12 +56,16 @@ COMBINE_METHODS: tuple[CombineMethod, ...] = get_args(CombineMethod)
 Rejection = Literal["none", "minmax", "avsigclip", "sigclip"]
 #: How ``combine`` leaves out values (``reject``).
 REJECTIONS: tuple[Rejection, ...] = get_args(Rejection)
-#: The levels that ``combine`` measures on the pixels, to scale images with them.
-STATISTICS: tuple[Scaling, ...] = ("mode", "median", "mean")
+#: The levels that ``combine`` measures on the pixels, to bring images to one level.
+STATISTICS: tuple[ZeroLevel, ...] = ("mode", "median", "mean")
 #: One of :data:`SCALINGS`.
 Scaling = Literal["none", "mode", "median", "mean", "exposure"]
 #: What ``combine`` can scale the images with (``scale``).
 SCALINGS: tuple[Scaling, ...] = get_args(Scaling)
+#: One of :data:`ZERO_LEVELS`.
+ZeroLevel = Literal["none", "mode", "median", "mean"]
+#: What ``combine`` can bring the sky of the images to one level by, without scaling them (``zero``).
+ZERO_LEVELS: tuple[ZeroLevel, ...] = get_args(ZeroLevel)
 
 # Every option of combine with IRAF's default (imcombine), then with those of zerocombine, darkcombine and flatcombine;
 # checked against IRAF's parameter files in phase 0. Only the scale of flats is not IRAF's (question 109 of the plan).
@@ -70,7 +74,7 @@ SCALINGS: tuple[Scaling, ...] = get_args(Scaling)
 
 #: Every option of ``combine`` with its default, which is that of IRAF's ``imcombine``.
 COMBINE_OPTIONS: dict[str, Any] = {
-    "method": "average", "reject": "none", "scale": "none", "nlow": 1, "nhigh": 1, "nkeep": 1,
+    "method": "average", "reject": "none", "scale": "none", "zero": "none", "nlow": 1, "nhigh": 1, "nkeep": 1,
     "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0, "exposure": "EXPTIME"}
 #: The same for ``combine`` (``plain``), ``zero_combine``, ``dark_combine`` and ``flat_combine``, as in IRAF.
 #: Zeros and darks lose the highest value of each pixel, and darks are scaled with the exposure. Flats are
@@ -90,6 +94,7 @@ class CombineOptions(TypedDict, total=False):
     method: CombineMethod
     reject: Rejection
     scale: Scaling
+    zero: ZeroLevel
     nlow: int
     nhigh: int
     nkeep: int

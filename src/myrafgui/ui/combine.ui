@@ -335,6 +335,49 @@
     </layout>
    </item>
    <item row="7" column="0">
+    <widget class="QLabel" name="zeroLabel">
+     <property name="text">
+      <string>Same sky by</string>
+     </property>
+     <property name="buddy">
+      <cstring>zero</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="7" column="1">
+    <widget class="QComboBox" name="zero">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="toolTip">
+      <string>For aligned images: a constant is added to each, so that their sky has one level (IRAF's zero)</string>
+     </property>
+     <item>
+      <property name="text">
+       <string>none</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>mode</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>median</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>mean</string>
+      </property>
+     </item>
+    </widget>
+   </item>
+   <item row="8" column="0">
     <widget class="QLabel" name="blankLabel">
      <property name="text">
       <string>Blank</string>
@@ -344,7 +387,7 @@
      </property>
     </widget>
    </item>
-   <item row="7" column="1">
+   <item row="8" column="1">
     <widget class="QLineEdit" name="blank">
      <property name="toolTip">
       <string>The value of a pixel with nothing left</string>
@@ -354,7 +397,7 @@
      </property>
     </widget>
    </item>
-   <item row="8" column="0">
+   <item row="9" column="0">
     <widget class="QLabel" name="minreplaceLabel">
      <property name="text">
       <string>Lowest value</string>
@@ -364,7 +407,7 @@
      </property>
     </widget>
    </item>
-   <item row="8" column="1">
+   <item row="9" column="1">
     <widget class="QLineEdit" name="minreplace">
      <property name="toolTip">
       <string>Flats: lower pixels are raised to this first, so that no image is divided by 0 (IRAF's minreplace). Flats with a median below 10 times this are left as they are</string>
@@ -374,7 +417,7 @@
      </property>
     </widget>
    </item>
-   <item row="9" column="1">
+   <item row="10" column="1">
     <widget class="QLabel" name="note">
      <property name="text">
       <string/>

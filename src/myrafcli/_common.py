@@ -183,7 +183,7 @@ def add_resampling(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--interpolant", choices=INTERPOLANTS, default="linear",
                         help="interpolant (poly3, poly5, sinc, lsinc and drizzle need --match-iraf; default: linear)")
     parser.add_argument("--boundary", choices=BOUNDARIES, default="nearest",
-                        help="how pixels outside the image are filled (default: nearest)")
+                        help="how the masked pixels outside the image are filled (default: nearest)")
     parser.add_argument("--constant", type=float, default=0.0, help="the value for --boundary constant (default: 0)")
     parser.add_argument("--match-iraf", action=argparse.BooleanOptionalAction, default=False,
                         help="compute the pixels exactly as IRAF does (slower; default: no)")

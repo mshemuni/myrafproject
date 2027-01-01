@@ -46,6 +46,8 @@ _SCIPY_MODE: dict[str, _ScipyMode] = {
 }
 # Positions closer than this to a whole pixel count as whole (exact copy).
 _WHOLE_PIXEL = 1e-9
+# Places so little outside an image are on its edge: those of IRAF are float32, which is no better in a large image.
+_ON_EDGE = 1e-3
 
 Matrix = npt.NDArray[np.float64]
 
@@ -185,31 +187,42 @@ def _sample(ccd: CCDData, in_x: npt.NDArray[np.float64], in_y: npt.NDArray[np.fl
     """Return a new image whose pixel ``(row, col)`` is ``ccd`` at ``(in_x[row, col], in_y[row, col])``."""
     near_x, near_y = np.rint(in_x), np.rint(in_y)
     whole = np.all(np.abs(in_x - near_x) < _WHOLE_PIXEL) and np.all(np.abs(in_y - near_y) < _WHOLE_PIXEL)
-    std = std_of(ccd)
 
-    if whole:
-        rows, cols = near_y.astype(np.int64), near_x.astype(np.int64)
-        data = _gather(np.asarray(ccd.data), rows, cols, boundary, constant)
-        if std is not None:
-            std = _gather(std, rows, cols, boundary, 0.0).astype(np.float32)
-    else:
-        order = _SPLINE_ORDER[interpolant]
-        mode = _SCIPY_MODE[boundary]
-        coordinates = np.stack([in_y, in_x])
-        data = ndimage.map_coordinates(np.asarray(ccd.data, dtype=np.float64), coordinates, order=order,
-                                       mode=mode, cval=constant).astype(np.float32)
-        if std is not None:
-            std = ndimage.map_coordinates(std.astype(np.float64), coordinates, order=order,
-                                          mode=mode, cval=0.0).astype(np.float32)
-    mask = None if ccd.mask is None else _nearest_mask(ccd.mask, in_x, in_y, boundary)
-    return ccd_like(ccd, data, std, wcs=wcs, mask=mask)
+    def sampled(pixels: npt.NDArray[Any], outside: str, fill: float) -> npt.NDArray[Any]:
+        if whole:
+            return _gather(pixels, near_y.astype(np.int64), near_x.astype(np.int64), outside, fill)
+        return np.asarray(ndimage.map_coordinates(
+            pixels.astype(np.float64), np.stack([in_y, in_x]), order=_SPLINE_ORDER[interpolant],
+            mode=_SCIPY_MODE[outside], cval=fill).astype(np.float32))
+
+    return _moved(ccd, sampled, in_x, in_y, wcs, boundary, constant)
 
 
-def _nearest_mask(mask: npt.ArrayLike, in_x: npt.NDArray[np.float64], in_y: npt.NDArray[np.float64],
-                  boundary: str) -> npt.NDArray[np.bool_]:
-    """Return ``mask`` at the pixels nearest to ``(in_x, in_y)``; with ``constant`` nothing outside is masked."""
-    rows, cols = np.rint(in_y).astype(np.int64), np.rint(in_x).astype(np.int64)
-    return np.asarray(_gather(np.asarray(mask, bool), rows, cols, boundary, False), dtype=bool)
+def _moved(ccd: CCDData, sampled: Callable[[npt.NDArray[Any], str, float], npt.NDArray[Any]],
+           in_x: npt.NDArray[np.float64], in_y: npt.NDArray[np.float64], wcs: WCS | None, boundary: str,
+           constant: float) -> CCDData:
+    """Return the image whose pixels are ``ccd`` at ``(in_x, in_y)``, with what ``ccd`` does not cover masked.
+
+    ``sampled(pixels, boundary, constant)`` returns the values there. An image ends half a pixel from the centres of
+    its outer pixels. With ``constant`` it ends at these centres, as beyond them the constant is a part of the values;
+    with ``wrap`` it repeats, and has no end. The mask of ``ccd`` follows the nearest pixels.
+    """
+    spreads = boundary == "constant" and not np.isfinite(constant)  # NaN would be in pixels that are covered, too
+    if spreads:
+        boundary = "nearest"
+    data, std = sampled(np.asarray(ccd.data), boundary, constant), std_of(ccd)
+    if std is not None:
+        std = sampled(std, boundary, 0.0).astype(np.float32)
+    height, width = ccd.shape
+    reach = np.inf if boundary == "wrap" else _ON_EDGE + (0.0 if boundary == "constant" else 0.5)
+    covered = (in_x >= -reach) & (in_x <= width - 1 + reach) & (in_y >= -reach) & (in_y <= height - 1 + reach)
+    mask = ~covered
+    if ccd.mask is not None:
+        rows, cols = (np.rint(np.where(covered, place, 0)).astype(np.int64) for place in (in_y, in_x))
+        mask |= _gather(np.asarray(ccd.mask, bool), rows, cols, "wrap" if boundary == "wrap" else "nearest", 0)
+    if spreads:
+        data = np.where(covered, _with_room_for(constant, data), np.float32(constant))
+    return ccd_like(ccd, data, std, wcs=wcs, mask=mask if ccd.mask is not None or mask.any() else None)
 
 
 # ----- operations --------------------------------------------------------------
@@ -287,20 +300,18 @@ def shift(ccd: CCDData, x_shift: float, y_shift: float, interpolant: str = "line
 
 def _iraf_shift(ccd: CCDData, x_shift: float, y_shift: float, interpolant: str, boundary: str,
                 constant: float) -> CCDData:
-    """``shift`` with IRAF ``imshift``'s pixel values; the mask follows the nearest pixels, the WCS moves."""
+    """``shift`` with IRAF ``imshift``'s pixel values."""
     shape = (int(ccd.shape[0]), int(ccd.shape[1]))
     whole = _interp.whole_shift(x_shift, y_shift, interpolant, shape)
     if whole is not None:
         return _resample(ccd, np.eye(2), whole, shape, "nearest", boundary, constant)
-    data = _interp.imshift(np.asarray(ccd.data), x_shift, y_shift, interpolant, boundary, constant)
-    std = std_of(ccd)
-    if std is not None:
-        std = _interp.imshift(std, x_shift, y_shift, interpolant, boundary, 0.0)
-    mask = None
-    if ccd.mask is not None:
-        mask = _nearest_mask(ccd.mask, *_affine_lookup(np.eye(2), (x_shift, y_shift), shape), boundary)
+
+    def sampled(pixels: npt.NDArray[Any], outside: str, fill: float) -> npt.NDArray[Any]:
+        return _interp.imshift(pixels, x_shift, y_shift, interpolant, outside, fill)
+
+    in_x, in_y = _affine_lookup(np.eye(2), (x_shift, y_shift), shape)
     wcs = transform_wcs(ccd.wcs, np.eye(2), (x_shift, y_shift), shape) if ccd.wcs is not None else None
-    return ccd_like(ccd, data, std, wcs=wcs, mask=mask)
+    return _moved(ccd, sampled, in_x, in_y, wcs, boundary, constant)
 
 
 def rotation_matrix(angle: float) -> Matrix:
@@ -340,17 +351,13 @@ def rotate(ccd: CCDData, angle: float, interpolant: str = "linear", boundary: st
 
 def _iraf_sample(ccd: CCDData, mapping: _interp.Mapping, shape: tuple[int, int], wcs: WCS | None,
                  interpolant: str, boundary: str, constant: float) -> CCDData:
-    """``_sample`` with IRAF ``geotran``'s pixel values; the mask follows the nearest pixels."""
-    data = _interp.geotran(np.asarray(ccd.data), mapping, shape, interpolant, boundary, constant)
-    std = std_of(ccd)
-    if std is not None:
-        std = _interp.geotran(std, mapping, shape, interpolant, boundary, 0.0)
-    mask = None
-    if ccd.mask is not None:
-        rows, cols = np.indices(shape)
-        in_x, in_y = mapping((cols + 1).astype(np.float32), (rows + 1).astype(np.float32))
-        mask = _nearest_mask(ccd.mask, in_x.astype(np.float64) - 1, in_y.astype(np.float64) - 1, boundary)
-    return ccd_like(ccd, data, std, wcs=wcs, mask=mask)
+    """``_sample`` with IRAF ``geotran``'s pixel values."""
+    def sampled(pixels: npt.NDArray[Any], outside: str, fill: float) -> npt.NDArray[Any]:
+        return _interp.geotran(pixels, mapping, shape, interpolant, outside, fill)
+
+    rows, cols = np.indices(shape)
+    in_x, in_y = mapping((cols + 1).astype(np.float32), (rows + 1).astype(np.float32))
+    return _moved(ccd, sampled, in_x.astype(np.float64) - 1, in_y.astype(np.float64) - 1, wcs, boundary, constant)
 
 
 Lookup = Callable[[npt.NDArray[np.float64], npt.NDArray[np.float64]],

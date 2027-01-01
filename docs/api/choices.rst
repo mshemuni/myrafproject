@@ -33,6 +33,8 @@ Calibration
 .. autodata:: STATISTICS
 .. autodata:: SCALINGS
 .. autodata:: Scaling
+.. autodata:: ZERO_LEVELS
+.. autodata:: ZeroLevel
 .. autodata:: COMBINE_OPTIONS
 .. autodata:: COMBINE_PRESETS
    :no-value:
