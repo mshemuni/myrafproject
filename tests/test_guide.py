@@ -206,7 +206,7 @@ def test_how_low_the_guide_says_that_masters_are(count: int, tmp_path: Path) -> 
 
 
 COPYING = ["imarith", "align", "solve_field", "zero_correction", "dark_correction", "flat_correction", "ccdproc",
-           "shift", "rotate", "crop", "bin", "cosmic_clean"]
+           "shift", "rotate", "crop", "bin", "cosmic_clean", "fix_sky"]
 COMBINING = ["combine", "zero_combine", "dark_combine", "flat_combine"]
 
 

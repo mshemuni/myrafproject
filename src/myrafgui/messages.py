@@ -11,6 +11,7 @@ WORDS = {  # the argument or the method an advice names, and the field, button o
     "delete": "Delete",
     "FitsArray.from_adv": "Import pictures, video or cube",
     "FitsArray.from_cube": "Import pictures, video or cube",
+    "FitsArray.fix_sky": "Fix sky",
     "force": "Correct again",
     "location": "Observatory",
     "match_iraf": "As IRAF (exact pixels, slower)",

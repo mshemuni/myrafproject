@@ -1,15 +1,17 @@
 """Choosing a second image, or a group, for a form that works on the files selected in the tree.
 
 :class:`ImageBox` takes one image: a file of the tree, listed with its group,
-or the path of any other file, typed or browsed for. :class:`GroupList` lists
-the tree's groups. Both follow the tree, and keep what was chosen when groups
-are renamed, merged or removed.
+or the path of any other file, typed or browsed for. :class:`SkyBox` takes the
+level of the sky, which an image can give, too. :class:`GroupList` lists the
+tree's groups. All follow the tree, and keep what was chosen when groups are
+renamed, merged or removed.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from PySide6 import QtCore, QtWidgets
 
@@ -17,6 +19,8 @@ from myrafgui import references
 from myrafgui.forms.base import BaseForm
 from myrafgui.ui.ui_image_box import Ui_ImageBox
 from myrafgui.widgets import FITS_FILES, offer, search_list
+from myraflib.choices import STATISTICS
+from myraflib.utils import Fixer
 
 
 def _follow_tree(form: BaseForm, owner: QtCore.QObject) -> QtCore.QTimer:
@@ -32,6 +36,7 @@ class ImageBox(QtWidgets.QWidget):
     """A field for one image; see the module's description. Empty means what ``placeholder`` says."""
 
     changed = QtCore.Signal()
+    words: Sequence[str] = ()  # what the list has before the images
 
     def __init__(self, form: BaseForm, placeholder: str) -> None:
         super().__init__(form)
@@ -39,6 +44,7 @@ class ImageBox(QtWidgets.QWidget):
         self.ui = Ui_ImageBox()
         self.ui.setupUi(self)
         self.listed: dict[str, Path] = {}
+        offer(self.ui.image, self.words)
         cast(QtWidgets.QLineEdit, self.ui.image.lineEdit()).setPlaceholderText(placeholder)
         search_list(self.ui.image)
         self.ui.browseButton.clicked.connect(lambda checked=False: self.browse())
@@ -57,7 +63,7 @@ class ImageBox(QtWidgets.QWidget):
             return
         chosen = self.listed.get(self.ui.image.currentText())
         self.listed = listed
-        offer(self.ui.image, list(listed))
+        offer(self.ui.image, [*self.words, *listed])
         if chosen is not None:
             self.set_path(chosen)
 
@@ -92,6 +98,28 @@ class ImageBox(QtWidgets.QWidget):
                 return
             path = images[names.index(chosen)]
         self.set_path(path)
+
+
+class SkyBox(ImageBox):
+    """A field for the level that the sky of images gets: a word, a number, or an image that has it."""
+
+    words = (*STATISTICS, "none")
+
+    def __init__(self, form: BaseForm) -> None:
+        super().__init__(form, "none")
+        self.ui.image.setToolTip("mean, median or mode: the mean of what all images have; 200.0: this level; 0: that "
+                                 "of the first image; or an image that has it; none: the sky stays as it is")
+
+    def level(self) -> Any:
+        """Return what ``fix_sky`` and ``combine`` take as ``zero``; raise ``ValueError`` when there is no file."""
+        text = self.ui.image.currentText().strip() or "none"
+        level = Fixer.sky_level(text)
+        return level if text in self.words or not isinstance(level, str) else self.path()
+
+    def setting(self, key: str) -> dict[str, str]:
+        """Return the setting ``key`` for Run to store: only a word, as the others belong to one set of images."""
+        text = self.ui.image.currentText().strip() or "none"
+        return {key: text} if text in self.words else {}
 
 
 class GroupList(QtCore.QObject):

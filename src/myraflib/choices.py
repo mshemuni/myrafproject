@@ -16,7 +16,10 @@ It imports neither numpy nor astropy until :func:`simbad_servers` is called, so 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any, Literal, TypedDict, get_args
+
+import myraflib
 
 # ----- arithmetic ------------------------------------------------------------------
 
@@ -56,35 +59,41 @@ COMBINE_METHODS: tuple[CombineMethod, ...] = get_args(CombineMethod)
 Rejection = Literal["none", "minmax", "avsigclip", "sigclip"]
 #: How ``combine`` leaves out values (``reject``).
 REJECTIONS: tuple[Rejection, ...] = get_args(Rejection)
-#: The levels that ``combine`` measures on the pixels, to bring images to one level.
-STATISTICS: tuple[ZeroLevel, ...] = ("mode", "median", "mean")
+#: One of :data:`STATISTICS`.
+Statistic = Literal["mean", "median", "mode"]
+#: What ``combine`` and ``fix_sky`` can measure on the pixels of an image, to bring images to one level.
+STATISTICS: tuple[Statistic, ...] = get_args(Statistic)
+#: The level that the sky of images gets (``zero``): one of :data:`STATISTICS` for the mean of what is measured of each
+#: image; a ``float`` for the level itself; an ``int`` for that of one of the images, by its place from 0; a file or a
+#: ``Fits`` for that of this image; or ``None``, which leaves the sky as it is. The three words are never files: one
+#: that is called just ``mean`` is ``"./mean"`` or ``Path("mean")``.
+type SkyLevel = Statistic | float | str | Path | myraflib.Fits | None
 #: One of :data:`SCALINGS`.
 Scaling = Literal["none", "mode", "median", "mean", "exposure"]
 #: What ``combine`` can scale the images with (``scale``).
 SCALINGS: tuple[Scaling, ...] = get_args(Scaling)
-#: One of :data:`ZERO_LEVELS`.
-ZeroLevel = Literal["none", "mode", "median", "mean"]
-#: What ``combine`` can bring the sky of the images to one level by, without scaling them (``zero``).
-ZERO_LEVELS: tuple[ZeroLevel, ...] = get_args(ZeroLevel)
 
 # Every option of combine with IRAF's default (imcombine), then with those of zerocombine, darkcombine and flatcombine;
-# checked against IRAF's parameter files in phase 0. Only the scale of flats is not IRAF's (question 109 of the plan).
+# checked against IRAF's parameter files in phase 0. Only the scale of flats and the zero of combine are not IRAF's
+# (questions 109 and 121 of the plan).
 # The rest reads them from here. Where they must be written out, in the signatures and in the settings, which have v3's
 # names and numbers, tests compare them with these.
 
-#: Every option of ``combine`` with its default, which is that of IRAF's ``imcombine``.
+#: Every option of ``combine`` with its default, which is that of IRAF's ``imcombine``. Only ``zero`` is not: IRAF
+#: leaves the sky of the images as it is.
 COMBINE_OPTIONS: dict[str, Any] = {
-    "method": "average", "reject": "none", "scale": "none", "zero": "none", "nlow": 1, "nhigh": 1, "nkeep": 1,
+    "method": "average", "reject": "none", "scale": "none", "zero": "mean", "nlow": 1, "nhigh": 1, "nkeep": 1,
     "lsigma": 3.0, "hsigma": 3.0, "blank": 0.0, "exposure": "EXPTIME"}
 #: The same for ``combine`` (``plain``), ``zero_combine``, ``dark_combine`` and ``flat_combine``, as in IRAF.
 #: Zeros and darks lose the highest value of each pixel, and darks are scaled with the exposure. Flats are
 #: scaled with their median, lose values by ``avsigclip``, and have 1 where no value is left. Only that median is
 #: not as in IRAF, which takes the ``mode``: it can be several percent off where the corners of a flat are darker.
+#: These three have no sky that would need one level, so their ``zero`` is ``None``.
 COMBINE_PRESETS: dict[str, dict[str, Any]] = {
     "plain": COMBINE_OPTIONS,
-    "zero": {**COMBINE_OPTIONS, "reject": "minmax", "nlow": 0, "nhigh": 1},
-    "dark": {**COMBINE_OPTIONS, "reject": "minmax", "nlow": 0, "nhigh": 1, "scale": "exposure"},
-    "flat": {**COMBINE_OPTIONS, "reject": "avsigclip", "scale": "median", "blank": 1.0},
+    "zero": {**COMBINE_OPTIONS, "zero": None, "reject": "minmax", "nlow": 0, "nhigh": 1},
+    "dark": {**COMBINE_OPTIONS, "zero": None, "reject": "minmax", "nlow": 0, "nhigh": 1, "scale": "exposure"},
+    "flat": {**COMBINE_OPTIONS, "zero": None, "reject": "avsigclip", "scale": "median", "blank": 1.0},
 }
 
 
@@ -94,7 +103,7 @@ class CombineOptions(TypedDict, total=False):
     method: CombineMethod
     reject: Rejection
     scale: Scaling
-    zero: ZeroLevel
+    zero: SkyLevel
     nlow: int
     nhigh: int
     nkeep: int

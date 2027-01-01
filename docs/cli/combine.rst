@@ -32,7 +32,7 @@ their median. Any option you add changes that.
    $ myraf combine "dark*.fits" --kind dark --reject avsigclip --output master-dark.fits
    wrote master-dark.fits: average of 4 images scaled by exposure, avsigclip left out 0.84 %: median 130 -> 130 adu, noise 4.91 to 5 -> 2.57, values 116.8 to 140.7
    $ myraf combine "m51-*.fits" --method median --output m51.fits
-   wrote m51.fits: median of 4 images: median 1500 -> 1500 adu, noise 4.94 to 5.06 -> 2.76, values 1488 to 1510
+   wrote m51.fits: median of 4 images brought to one mean: median 1500 -> 1500 adu, noise 4.94 to 5.06 -> 2.76, values 1488 to 1510
 
 The note has the numbers that one would look at first: which part of the values was left out, the median, the noise, and the
 lowest and the highest value of the new image. Before an arrow stands what the images had, from the lowest to the highest, and
@@ -40,13 +40,17 @@ after it what the new one has. Here four images together have half the noise of 
 without stars and slopes. For flats the differences between the pixels are in it, and those do not get less.
 
 Images of a field are aligned first (:doc:`align`). What an image does not cover is left out, and the note says how many images
-each pixel has. But the sky changes in a night, so there is a step where some of the images end. ``--zero median`` prevents
-it: it adds a constant to each image first, so that the sky of all has one level, the mean of their medians.
+each pixel has. The sky changes in a night, so there would be a step where some of the images end. To prevent it, a constant is
+added to each image first, and the sky of all has one level, the mean of their means.
 
 .. code-block:: console
 
-   $ myraf combine "aligned/*.fits" --zero median --output deep.fits
-   wrote deep.fits: average of 4 images (at least 1 at each pixel, all at 90 %) brought to one median: median 1520 to 1580 -> 1550 adu, noise 4.94 to 5.06 -> 2.6, values 1535 to 1566
+   $ myraf combine "aligned/*.fits" --output deep.fits
+   wrote deep.fits: average of 4 images (at least 1 at each pixel, all at 90 %) brought to one mean: median 1520 to 1580 -> 1550 adu, noise 4.94 to 5.06 -> 2.6, values 1535 to 1566
+
+``--zero`` chooses another level, with the same values as in :doc:`fix-sky`. ``median`` is more exact, as a few bright pixels
+change a mean; ``0.0`` is without the sky; ``0`` is the sky of the first image. ``none`` leaves the sky as it is, as IRAF does. An
+average does not change by it where every image has the pixel.
 
 ``--method sum`` adds fewer images there, as IRAF does, so the average is the better choice.
 
@@ -59,22 +63,27 @@ What the kinds start with:
      - Method
      - Left out
      - Scaled by
+     - Sky
    * - ``plain``
      - average
      - nothing
      - nothing
+     - one mean
    * - ``zero``
      - average
      - the highest value (minmax)
      - nothing
+     - as it is
    * - ``dark``
      - average
      - the highest value (minmax)
      - the exposure
+     - as it is
    * - ``flat``
      - average
      - values far from the others (avsigclip)
      - the median
+     - as it is
 
 IRAF scales flats by their mode, the most frequent value. Where the corners of a flat are darker, no value is much more
 frequent than the others, and IRAF's estimate can be several percent off. Then pixels of the master flat can be wrong. The median

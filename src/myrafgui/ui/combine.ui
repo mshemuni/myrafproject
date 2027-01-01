@@ -337,45 +337,12 @@
    <item row="7" column="0">
     <widget class="QLabel" name="zeroLabel">
      <property name="text">
-      <string>Same sky by</string>
-     </property>
-     <property name="buddy">
-      <cstring>zero</cstring>
+      <string>Sky level</string>
      </property>
     </widget>
    </item>
    <item row="7" column="1">
-    <widget class="QComboBox" name="zero">
-     <property name="sizePolicy">
-      <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
-       <horstretch>0</horstretch>
-       <verstretch>0</verstretch>
-      </sizepolicy>
-     </property>
-     <property name="toolTip">
-      <string>For aligned images: a constant is added to each, so that their sky has one level (IRAF's zero)</string>
-     </property>
-     <item>
-      <property name="text">
-       <string>none</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-       <string>mode</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-       <string>median</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-       <string>mean</string>
-      </property>
-     </item>
-    </widget>
+    <layout class="QVBoxLayout" name="zeroLayout"/>
    </item>
    <item row="8" column="0">
     <widget class="QLabel" name="blankLabel">

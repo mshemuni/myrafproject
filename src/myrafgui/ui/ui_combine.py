@@ -17,7 +17,7 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QHBoxLayout,
     QLabel, QLineEdit, QSizePolicy, QSpinBox,
-    QWidget)
+    QVBoxLayout, QWidget)
 
 class Ui_Combine(object):
     def setupUi(self, Combine):
@@ -176,16 +176,10 @@ class Ui_Combine(object):
 
         self.combineLayout.setWidget(7, QFormLayout.ItemRole.LabelRole, self.zeroLabel)
 
-        self.zero = QComboBox(Combine)
-        self.zero.addItem("")
-        self.zero.addItem("")
-        self.zero.addItem("")
-        self.zero.addItem("")
-        self.zero.setObjectName(u"zero")
-        sizePolicy.setHeightForWidth(self.zero.sizePolicy().hasHeightForWidth())
-        self.zero.setSizePolicy(sizePolicy)
+        self.zeroLayout = QVBoxLayout()
+        self.zeroLayout.setObjectName(u"zeroLayout")
 
-        self.combineLayout.setWidget(7, QFormLayout.ItemRole.FieldRole, self.zero)
+        self.combineLayout.setLayout(7, QFormLayout.ItemRole.FieldRole, self.zeroLayout)
 
         self.blankLabel = QLabel(Combine)
         self.blankLabel.setObjectName(u"blankLabel")
@@ -220,7 +214,6 @@ class Ui_Combine(object):
         self.sigmaLabel.setBuddy(self.lsigma)
         self.nkeepLabel.setBuddy(self.nkeep)
         self.scaleLabel.setBuddy(self.scale)
-        self.zeroLabel.setBuddy(self.zero)
         self.blankLabel.setBuddy(self.blank)
         self.minreplaceLabel.setBuddy(self.minreplace)
 #endif // QT_CONFIG(shortcut)
@@ -291,15 +284,7 @@ class Ui_Combine(object):
         self.exposure.setToolTip(QCoreApplication.translate("Combine", u"The keyword of the exposure time", None))
 #endif // QT_CONFIG(tooltip)
         self.exposure.setText(QCoreApplication.translate("Combine", u"EXPTIME", None))
-        self.zeroLabel.setText(QCoreApplication.translate("Combine", u"Same sky by", None))
-        self.zero.setItemText(0, QCoreApplication.translate("Combine", u"none", None))
-        self.zero.setItemText(1, QCoreApplication.translate("Combine", u"mode", None))
-        self.zero.setItemText(2, QCoreApplication.translate("Combine", u"median", None))
-        self.zero.setItemText(3, QCoreApplication.translate("Combine", u"mean", None))
-
-#if QT_CONFIG(tooltip)
-        self.zero.setToolTip(QCoreApplication.translate("Combine", u"For aligned images: a constant is added to each, so that their sky has one level (IRAF's zero)", None))
-#endif // QT_CONFIG(tooltip)
+        self.zeroLabel.setText(QCoreApplication.translate("Combine", u"Sky level", None))
         self.blankLabel.setText(QCoreApplication.translate("Combine", u"Blank", None))
 #if QT_CONFIG(tooltip)
         self.blank.setToolTip(QCoreApplication.translate("Combine", u"The value of a pixel with nothing left", None))

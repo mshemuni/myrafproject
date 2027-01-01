@@ -25,7 +25,7 @@ from astropy.table import QTable
 
 from myraflib.choices import (
     AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, FsMode, Interpolant, Operator, PsfModel,
-    SkyAlgorithm,
+    SkyAlgorithm, SkyLevel,
 )
 from myraflib.inputs import Angles, Location, Pixels, Positions, SkyPositions, Target
 
@@ -102,6 +102,8 @@ class ImageOps(Protocol):
         psffwhm: float = ..., psfsize: int = ..., psfk: npt.ArrayLike | None = ..., psfbeta: float = ...,
         gain_apply: bool = ..., stars: bool = ..., save_to: str | Path | None = ...,
     ) -> Self: ...
+
+    def fix_sky(self, zero: SkyLevel, save_to: str | Path | None = ...) -> Self: ...
 
     # ----- detection and photometry -------------------------------------
 

@@ -1,7 +1,8 @@
-"""The calibration forms: CCDProc, Combine and Cosmic clean.
+"""The calibration forms: CCDProc, Fix sky, Combine and Cosmic clean.
 
 - CCDProc (``ccdproc``) corrects the files with a master zero, dark and flat,
   each chosen as in the other forms that take a second image.
+- Fix sky (``fix_sky``) brings the sky of the files to one level.
 - Combine (``combine`` and its zero, dark and flat kinds) makes one file from
   many. Each kind has its own options in the settings, IRAF's to begin with, but
   flats are scaled by their median.
@@ -20,19 +21,21 @@ from typing import Any
 from PySide6 import QtWidgets
 
 from myrafgui import style
-from myrafgui.choosing import ImageBox
-from myrafgui.forms.base import BaseForm, Operation, name_entries, read_number
+from myrafgui.choosing import ImageBox, SkyBox
+from myrafgui.forms.base import BaseForm, Operation, read_number
 from myrafgui.ui.ui_ccdproc import Ui_CCDProc
 from myrafgui.ui.ui_combine import Ui_Combine
 from myrafgui.ui.ui_cosmic_clean import Ui_CosmicClean
+from myrafgui.ui.ui_fix_sky import Ui_FixSky
 from myrafgui.widgets import align_labels
-from myraflib.choices import COMBINE_PRESETS, MINREPLACE, SCALINGS, ZERO_LEVELS
+from myraflib.choices import COMBINE_PRESETS, MINREPLACE, SCALINGS
 from myraflib.config import config
 from myraflib.files import read_kernel
 from myraflib.fits import Fits
 
 KINDS = ("plain", "zero", "dark", "flat")  # COMBINE_PRESETS, as the form lists them
-IRAF = {"flat": {"scale": "mode"}}  # what IRAF's task has otherwise than COMBINE_PRESETS
+IRAF: dict[str, dict[str, Any]] = {  # what IRAF's tasks have otherwise than COMBINE_PRESETS
+    "plain": {"zero": None}, "flat": {"scale": "mode"}}
 SETTINGS = {"plain": "combine", "zero": "zerocombine", "dark": "darkcombine", "flat": "flatcombine"}  # and IRAF's tasks
 METHODS = ("average", "average", "median", "sum")  # by v3's number: it listed average and mean, which are the same
 CLIPPINGS = ("none", "sigclip", "minmax", "avsigclip")  # by v3's number; the last one is new in v4
@@ -77,6 +80,32 @@ class CCDProcForm(BaseForm):
         return correct
 
 
+class FixSkyForm(BaseForm):
+    """Bring the sky of the files to one level."""
+
+    title = "Fix sky"
+    makes_images = True
+
+    def build(self) -> None:
+        self.form = Ui_FixSky()
+        self.form.setupUi(self.ui.body)
+        style.set_role(self.form.note, "dim")
+        self.zero = SkyBox(self)
+        self.form.zeroLayout.addWidget(self.zero)
+
+    def fields(self) -> Mapping[str, QtWidgets.QWidget]:
+        return {"operations.fix_sky.zero": self.zero.ui.image}
+
+    def values(self) -> dict[str, Any]:
+        return self.zero.setting("operations.fix_sky.zero")
+
+    def operation(self) -> Operation:
+        zero = self.zero.level()
+        if zero is None:
+            raise ValueError("choose a level: with none there is nothing to do")
+        return lambda images, save_to: images.fix_sky(zero, save_to=save_to)
+
+
 class CombineForm(BaseForm):
     """Combine the files into one."""
 
@@ -87,10 +116,12 @@ class CombineForm(BaseForm):
     def build(self) -> None:
         self.form = Ui_Combine()
         self.form.setupUi(self.ui.body)
-        name_entries(self.form.zero, ZERO_LEVELS)
         style.set_role(self.form.note, "dim")
+        self.zero = SkyBox(self)
+        self.form.zeroLayout.addWidget(self.zero)
+        self.zero.changed.connect(self._update_fields)
         self.form.kind.currentIndexChanged.connect(lambda row: self.load_settings())
-        for box in (self.form.method, self.form.reject, self.form.scale, self.form.zero):
+        for box in (self.form.method, self.form.reject, self.form.scale):
             box.currentIndexChanged.connect(self._update_fields)
         for spin in (self.form.nlow, self.form.nhigh, self.form.nkeep):
             spin.valueChanged.connect(self._update_fields)
@@ -106,9 +137,11 @@ class CombineForm(BaseForm):
 
     def fields(self) -> Mapping[str, QtWidgets.QWidget]:
         """Return the fields of the kind chosen whose setting is what they hold; the lists have v3's numbers."""
-        names = ("nlow", "nhigh", "nkeep", "lsigma", "hsigma", "zero", "blank")
-        return {f"operations.combine.{SETTINGS[self.kind]}.{name}": getattr(self.form, name)
-                for name in (*names, "minreplace") if name in names or self.kind == "flat"}
+        names = ("nlow", "nhigh", "nkeep", "lsigma", "hsigma", "blank")
+        prefix = f"operations.combine.{SETTINGS[self.kind]}"
+        return {**{f"{prefix}.{name}": getattr(self.form, name)
+                   for name in (*names, "minreplace") if name in names or self.kind == "flat"},
+                f"{prefix}.zero": self.zero.ui.image}
 
     def load_settings(self, read: Callable[[str], Any] | None = None) -> None:
         """Fill the fields with the options of the kind chosen."""
@@ -129,7 +162,10 @@ class CombineForm(BaseForm):
         """Return the options of the kind chosen."""
         prefix, scaling = f"operations.combine.{SETTINGS[self.kind]}", self.form.scale.currentText()
         weight = {"none": "None", "exposure": self.form.exposure.text().strip()}.get(scaling, scaling)
-        return {**super().values(), f"{prefix}.method": METHODS.index(self.form.method.currentText()),
+        values = super().values()
+        del values[f"{prefix}.zero"]
+        return {**values, **self.zero.setting(f"{prefix}.zero"),
+                f"{prefix}.method": METHODS.index(self.form.method.currentText()),
                 f"{prefix}.clipping": CLIPPINGS.index(self.form.reject.currentText()), f"{prefix}.weight": weight}
 
     # ----- fields -------------------------------------------------------------
@@ -155,7 +191,7 @@ class CombineForm(BaseForm):
         """Return the options in use, as ``combine`` takes them; raise ``ValueError`` to refuse."""
         reject, scaling = self.form.reject.currentText(), self.form.scale.currentText()
         options: dict[str, Any] = {"method": self.form.method.currentText(), "reject": reject, "scale": scaling,
-                                   "zero": self.form.zero.currentText(),
+                                   "zero": self.zero.level(),
                                    "blank": read_number(self.form.blank.text().strip(), "blank")}
         if reject == "minmax":
             options |= {"nlow": self.form.nlow.value(), "nhigh": self.form.nhigh.value()}

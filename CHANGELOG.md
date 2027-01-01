@@ -39,8 +39,9 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
 - Shift, rotate and bin can give the same pixels as IRAF; they are compared with the output of IRAF 2.18.1.
 - What an image does not cover after it was shifted, rotated or aligned is masked. Combining leaves it out and says how many
   images each pixel has, and photometry gives no magnitude for a star there.
-- `combine(zero="median")`, `myraf combine --zero median` and *Same sky by* in the window bring the sky of the images to one
-  level before they are combined, as `zero` of IRAF's `combine`. Otherwise there is a step where some of the images end.
+- `combine` brings the sky of the images to one level first, the mean of all. Otherwise there is a step where some of them end.
+  `zero` says which level, as in IRAF or a number, an image or its place, and `zero=None` leaves the sky as it is.
+- `fix_sky`, `myraf fix-sky` and *Fix sky* in the window do the same without combining.
 - Images with a `TNX` or `ZPX` WCS, as those of KPNO and of IRAF's `mscred`, keep it with its polynomial when they are
   cropped, binned, shifted, rotated or aligned, so IRAF and astropy find the same positions. It is also read when a
   `WAT` card ends with a blank, where astropy alone finds no WCS, and with all of its coefficients when one of them is

@@ -10,7 +10,7 @@ from myrafgui.forms.align import AlignForm
 from myrafgui.forms.analyze import StorageForm
 from myrafgui.forms.arithmetic import ArithmeticForm
 from myrafgui.forms.astrometry import AstrometryForm
-from myrafgui.forms.calibration import CCDProcForm, CombineForm, CosmicCleanForm
+from myrafgui.forms.calibration import CCDProcForm, CombineForm, CosmicCleanForm, FixSkyForm
 from myrafgui.forms.converting import ConvertForm
 from myrafgui.forms.detection import DetectionForm
 from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
@@ -46,6 +46,8 @@ GROUPS: dict[str, tuple[Tool, ...]] = {
              lambda window: window.open_once(CombineForm, "Combine", 460, 460)),
         Tool("Cosmic clean", "Remove cosmic rays",
              lambda window: window.open_once(CosmicCleanForm, "Cosmic clean", 640, 440)),
+        Tool("Fix sky", "Bring the sky of images to one level, or take it off",
+             lambda window: window.open_once(FixSkyForm, "Fix sky", 500, 270)),
     ),
     "Geometry": (
         Tool("Align", "Align images on their stars or WCS",

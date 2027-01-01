@@ -98,6 +98,7 @@ RUNS: dict[str, list[Callable[[Any, Path], object]]] = {
         _set(form, kind=kind), form.ui.folder.setText("new.fits"), form.form.scale.setCurrentText("exposure"),
         form.form.reject.setCurrentText(reject)) for kind in range(4) for reject in ("minmax", "avsigclip")],
     "Cosmic clean": [lambda form, path: _set(form, fsmode=1, psfmodel=form.form.psfmodel.findText("moffat"))],
+    "Fix sky": [lambda form, path: None],
     "Align": [lambda form, path: None],
     "Shift": [lambda form, path: _set(form, xShift="1")],
     "Rotate": [lambda form, path: _set(form, angle="1")],
@@ -256,7 +257,8 @@ def _change(widget: QtWidgets.QWidget) -> None:
     if isinstance(widget, QtWidgets.QAbstractButton):
         widget.setChecked(not widget.isChecked())
     elif isinstance(widget, QtWidgets.QComboBox) and widget.isEditable():
-        widget.setEditText("SKYPOS")
+        row = widget.findText(widget.currentText())
+        widget.setEditText("SKYPOS" if row < 0 else widget.itemText(row == 0))  # the first, or else the second
     elif isinstance(widget, QtWidgets.QComboBox):
         widget.setCurrentIndex((widget.currentIndex() + 1) % widget.count())
     elif isinstance(widget, QtWidgets.QSpinBox | QtWidgets.QDoubleSpinBox):

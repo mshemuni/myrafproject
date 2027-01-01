@@ -31,16 +31,17 @@ Combine
 :menuselection:`Calibrate --> Combine` makes one image from many, pixel by pixel.
 
 - *Kind* sets the other options as IRAF's ``combine``, ``zerocombine``, ``darkcombine`` or ``flatcombine`` do. You can
-  change them, and a line under them says what is not as in IRAF. Each kind remembers its own options. For flats it names
-  *scale* from the start: MYRaf scales them by their median, IRAF by their mode, which is less exact where the corners are
-  darker.
+  change them, and a line under them says what is not as in IRAF. Each kind remembers its own options. From the start the line
+  names ``zero`` for *plain*, as IRAF does not bring the sky to one level, and ``scale`` for flats: MYRaf scales them by
+  their median, IRAF by their mode, which is less exact where the corners are darker.
 - *Method* says how the values of a pixel become one: *average*, *median* or *sum*.
 - *Reject* leaves out values first, for example those a cosmic ray has hit. *minmax* leaves out the lowest and the highest.
   *avsigclip* and *sigclip* leave out what is too many sigma away.
 - *Scale by* first brings the images to one level, for example by their exposure. For flats that is important, as the sky or
   the lamp is not always equally bright.
-- *Same sky by* is for aligned images of a field. It adds a constant to each, so that their sky has one level. The sky changes
-  in a night, and without this there is a step where some of the images end.
+- *Sky level* adds a constant to each image, so that the sky of all has one level. The sky changes in a night, and without this
+  there is a step where some of the aligned images end. You have the same choices as in :ref:`Fix sky <tool-fix-sky>`. *none*
+  leaves the sky as it is, and zeros, darks and flats start with it.
 - *Lowest value* is for flats: lower pixels are raised to it first, so that no image is divided by 0 where the camera has dead
   pixels. If you brought the flats to a mean of 1, give a small value, such as 0.001. With 1 they are left as they are, and a
   line in the log says so.
@@ -85,3 +86,24 @@ left alone. That level is in electrons, so a camera that saturates at 65535 ADU 
 Try it on one image first, with a folder in *Save to*, and compare the two (:menuselection:`View --> Compare`).
 
 On the command line: :doc:`/cli/clean`.
+
+.. _tool-fix-sky:
+
+Fix sky
+-------
+
+:menuselection:`Calibrate --> Fix sky` brings the sky of the images to one level: it adds a constant to each. Combine does this by
+itself. You need it for a video without flicker, for example, or to compare images by eye.
+
+*Sky level* says which one:
+
+- *mean*, *median* or *mode* is measured in every image, and all get the mean of it. The median is the most exact, as a few
+  bright pixels change a mean.
+- A number with a point, such as ``200.0``, is the level itself. ``0.0`` takes the sky off.
+- An image gives the level that it has. The list shows the files you have imported, and :guilabel:`Browse…` takes any other. A
+  whole number is an image, too: its place among those that you selected, from 0.
+
+The form remembers only the three words, as the others belong to one set of images. Remove cosmic rays before: how much noise a
+pixel may have depends on the level of the sky.
+
+On the command line: :doc:`/cli/fix-sky`.

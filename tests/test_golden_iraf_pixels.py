@@ -31,14 +31,14 @@ def _image(name: str, **cards: Any) -> Fits:
 
 
 def _stack(images: str, masked: bool = False) -> FitsArray:
-    """The images of one ``.lis`` file of ``golden/iraf/make.py``."""
+    """The images of one ``.lis`` file of ``golden/iraf/make.py``; ``whole`` were real numbers only for IRAF."""
     if images in ("stars", "sky"):
         pixels, masks = _golden("combine/input_stars"), _golden("combine/input_borders")
         skies, exposures = (SKIES, SKY_EXPOSURES) if images == "sky" else ([0] * 12, [10.0] * 12)
         return FitsArray([Fits(ccd=CCDData(pixels[k] + np.float32(skies[k]), unit="adu",
                                            mask=masks[k] if masked else None,
                                            meta=fits.Header({"EXPTIME": exposures[k]}))) for k in range(len(pixels))])
-    pixels = _golden("combine/input_short" if images == "short" else "combine/input_real")
+    pixels = _golden("combine/input_short" if images in ("short", "whole") else "combine/input_real")
     masks = _golden("combine/input_masks")
     count = {"three": 3, "two": 2}.get(images, 7)
     return FitsArray([Fits(ccd=CCDData(pixels[k], unit="adu", mask=masks[k] if masked else None,
@@ -56,8 +56,9 @@ def test_combine(case: list[str], tmp_path: Path) -> None:
     """Every rejection, scaling, level and method gives IRAF's pixels to the last bit, for real and 16-bit images."""
     name, images, reject, scale, method, masks, nlow, nhigh, nkeep, lsigma, hsigma, blank, zero = case
     out = _stack(images, masks != "none").combine(
-        tmp_path / "out.fits", method=method, reject=reject, scale=scale, zero=zero, nlow=int(nlow), nhigh=int(nhigh),
-        nkeep=int(nkeep), lsigma=float(lsigma), hsigma=float(hsigma), blank=float(blank))
+        tmp_path / "out.fits", method=method, reject=reject, scale=scale, zero=None if zero == "none" else zero,
+        nlow=int(nlow), nhigh=int(nhigh), nkeep=int(nkeep), lsigma=float(lsigma), hsigma=float(hsigma),
+        blank=float(blank))
     np.testing.assert_array_equal(out.data(), _golden(f"combine/{name}"))
 
 
@@ -78,7 +79,8 @@ def test_presets(task: str, images: str, tmp_path: Path) -> None:
 @pytest.mark.parametrize("name", ["real_minmax_mode_average", "real_none_exposure_median"])
 def test_exposures_of_a_scaled_result(name: str, tmp_path: Path) -> None:
     images, reject, scale, method = name.split("_")
-    _check_header(_stack(images).combine(tmp_path / "out.fits", method=method, reject=reject, scale=scale), name)
+    out = _stack(images).combine(tmp_path / "out.fits", method=method, reject=reject, scale=scale, zero=None)
+    _check_header(out, name)
 
 
 def _check_header(out: Fits, name: str) -> None:

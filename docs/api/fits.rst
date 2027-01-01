@@ -87,6 +87,7 @@ Calibration
    Fits.dark_correction
    Fits.flat_correction
    Fits.cosmic_clean
+   Fits.fix_sky
 
 The master frames are made by :meth:`FitsArray.zero_combine`, :meth:`FitsArray.dark_combine` and
 :meth:`FitsArray.flat_combine`.

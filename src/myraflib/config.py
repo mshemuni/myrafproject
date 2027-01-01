@@ -59,9 +59,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "combine": {
             # IRAF's options, but flats by the median. method: average, mean (the same), median, sum; clipping: none,
             # sigclip, minmax and, new in v4, avsigclip; weight, what the images are scaled by: None, mode, median,
-            # mean or a keyword; zero, new in v4: as the option.
+            # mean or a keyword; zero, new in v4: mean, median, mode or none.
             "combine": {"method": 0, "clipping": 0, "weight": "None", "nlow": 1, "nhigh": 1, "nkeep": 1,
-                        "lsigma": 3.0, "hsigma": 3.0, "zero": "none", "blank": 0.0},
+                        "lsigma": 3.0, "hsigma": 3.0, "zero": "mean", "blank": 0.0},
             "zerocombine": {"method": 0, "clipping": 2, "weight": "None", "nlow": 0, "nhigh": 1, "nkeep": 1,
                             "lsigma": 3.0, "hsigma": 3.0, "zero": "none", "blank": 0.0},
             "darkcombine": {"method": 0, "clipping": 2, "weight": "EXPTIME", "nlow": 0, "nhigh": 1, "nkeep": 1,
@@ -76,6 +76,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
             "bin": {"x": 2, "y": 2, "method": "average"},
         },
         "ccdproc": {"exposure": "auto", "force": False},
+        "fix_sky": {"zero": "mean"},  # the form's: mean, median, mode or none
         "convert": {"kind": "single", "fps": 10.0},  # the form's; kind: as save_as of FitsArray.save
         "light_curve": {"track": True},  # the form's; the rest is photometry's
         "photometry": {

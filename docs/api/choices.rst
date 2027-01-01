@@ -31,10 +31,10 @@ Calibration
 .. autodata:: REJECTIONS
 .. autodata:: Rejection
 .. autodata:: STATISTICS
+.. autodata:: Statistic
+.. autotype:: SkyLevel
 .. autodata:: SCALINGS
 .. autodata:: Scaling
-.. autodata:: ZERO_LEVELS
-.. autodata:: ZeroLevel
 .. autodata:: COMBINE_OPTIONS
 .. autodata:: COMBINE_PRESETS
    :no-value:
