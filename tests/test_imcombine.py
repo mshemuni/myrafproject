@@ -266,6 +266,15 @@ def test_avsigclip_skipped_for_too_few_images() -> None:
     assert counts[0, 0] == 2 and data[0, 0] == F32(500.5)
 
 
+def test_avsigclip_rejection_loop_terminates_issue_245() -> None:
+    """The issue's multi-pixel sample must finish instead of oscillating."""
+    cube = np.random.default_rng(1).normal(100, 1, (9, 4, 300)).astype(np.float32)
+    cube[:, 2, 150] = [100, 100, 100, 100, 500, 501, 502, 900, 900]
+    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", np.ones(9, np.float32), False, False)
+    assert np.isfinite(data).all()
+    assert counts[2, 150] >= 1
+
+
 def test_kept_order() -> None:
     order = _imcombine.kept_order(np.array([1, 3, 2]), np.array([3, 2, 4]), 6)
     assert order[:3, 0].tolist() == [0, 1, 2]  # nothing clipped low

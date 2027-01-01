@@ -307,7 +307,13 @@ def avsigclip(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool, sig
             r_high = ((d - med[None, :]) / spread).astype(np.float32)
         window = (rows >= nl[None, :]) & (rows <= n2[None, :])
         first, found = _first_true(window & (r_low <= lo))
-        new_nl = np.where(run, np.where(found, first + 1, n2 + 1), nl)
+        # ``nl`` is a position in the sorted values, while ``n2`` is the
+        # number of values left at the start of this pass.  High-side
+        # clipping can make ``nl`` larger than ``n2``; in that case there is
+        # no low-side window left to inspect.  Resetting ``nl`` to ``n2 + 1``
+        # would move the lower bound backwards and re-introduce values that
+        # were already rejected, making the loop oscillate (issue #245).
+        new_nl = np.where(run, np.where(found, first + 1, np.maximum(nl, n2 + 1)), nl)
         window = (rows >= new_nl[None, :]) & (rows <= nh[None, :])
         keep_high = window & (r_high <= hi)
         last = nvals - 1 - np.argmax(keep_high[::-1], axis=0)
