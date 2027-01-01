@@ -20,6 +20,9 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
   cancelled.
 - Photometry as IRAF's `phot`, with the sky from a ring around each star. It can follow the stars through a night, so
   the images need not be aligned.
+- Light curves in one step: `light_curve`, `myraf lightcurve` and *Light curve* in the window compare a star with one or more
+  others on every image of a night. The table has the time (BJD), the airmass and the difference in magnitude, and the flux
+  and the magnitude of each star, all with their errors. A check star shows whether the others are constant.
 - Images are kept in memory, and only what is asked for is read. Several processes share the work on many images, and
   results that are too large for the memory go to temporary files.
 - Every operation is written to the header's history.

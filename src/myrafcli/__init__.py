@@ -38,6 +38,7 @@ MODULES = (header, arith, view, geometry, calibration, detection, photometry, as
 WORDS = {  # for the advice of an error; the other arguments and methods have the name of their option or command
     "save_to": "--output-dir",
     "xs": "--xy",
+    "location": "--site LAT LON HEIGHT, or --location NAME",
     "config.add_observatory": "myraf observatory add",
 }
 

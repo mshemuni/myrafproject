@@ -181,8 +181,9 @@ TABLE_FILES = {".ecsv": "ascii.ecsv", ".csv": "ascii.csv", ".fits": "fits", ".vo
 STAR_COLUMNS = ("sky", "noise", "fwhm", "stars", "saturated")
 #: The columns of the result tables of ``FitsArray``, by the method that makes them: ``TABLE_COLUMNS["extract"]``. The
 #: names are those of :func:`myraflib.tables.plain_table`, which are printed. ``photometry`` adds ``KEY_hea`` for each
-#: keyword of ``headers``, and has those of :func:`wide_columns` with ``wide=True``; ``info`` has :data:`STAR_COLUMNS`
-#: with ``stars=True``; ``timing`` stands for :func:`myraflib.tables.timing_table`.
+#: keyword of ``headers``, and has those of :func:`wide_columns` with ``wide=True``; ``light_curve`` has those of
+#: :func:`light_curve_columns`, here with one comparison star; ``info`` has :data:`STAR_COLUMNS` with ``stars=True``;
+#: ``timing`` stands for :func:`myraflib.tables.timing_table`.
 TABLE_COLUMNS = {
     "background_level": ("image", "background", "rms"),
     "daofind": ("image", "id", "x_centroid", "y_centroid", "sharpness", "roundness1", "roundness2", "n_pixels", "peak",
@@ -197,6 +198,9 @@ TABLE_COLUMNS = {
     "imstat": ("image", "npix", "mean", "stddev", "min", "max"),
     "info": ("image", "size", "type", "unit", "kind", "object", "filter", "exposure", "gain", "date", "keywords", "ra",
              "dec", "scale", "field", "corrected", "combined", "planes", "in_file", *STAR_COLUMNS),
+    "light_curve": ("image", "aperture", "bjd", "airmass", "dmag", "dmag_err", "flux_star", "flux_error_star",
+                    "mag_star", "mag_err_star", "flux_comparison1", "flux_error_comparison1", "mag_comparison1",
+                    "mag_err_comparison1", "flag"),
     "map_to_sky": ("image", "name", "x", "y", "ra", "dec"),
     "photometry": ("order", "image", "datetime", "method", "id", "x", "y", "x_centroid", "y_centroid", "ra", "dec",
                    "aperture", "flux", "flux_error", "sky", "sky_std", "nsky", "area", "cier", "sier", "pier", "flag",
@@ -206,6 +210,8 @@ TABLE_COLUMNS = {
     "timing": ("image", "MY-JD", "MY-HJD", "MY-BJD", "MY-ARMSS", "altitude"),
     "value": ("image", "x", "y", "value"),
 }
+#: What ``light_curve`` has of each star, in columns with its name: ``mag_star``, ``mag_comparison1``.
+LIGHT_CURVE_VALUES = ("flux", "flux_error", "mag", "mag_err")
 #: The columns of ``photometry`` that depend on the aperture.
 APERTURE_COLUMNS = ("flux", "flux_error", "area", "pier", "flag", "snr", "mag", "mag_err")
 
@@ -229,3 +235,25 @@ def wide_columns(apertures: Iterable[float]) -> tuple[str, ...]:
     """
     star = [name for name in TABLE_COLUMNS["photometry"] if name not in ("aperture", *APERTURE_COLUMNS)]
     return *star, *dict.fromkeys(aperture_column(name, radius) for radius in apertures for name in APERTURE_COLUMNS)
+
+
+def light_curve_stars(comparisons: int = 1, check: bool = False) -> tuple[str, ...]:
+    """Return what the columns of ``light_curve`` call its stars, with so many comparison stars.
+
+    >>> from myraflib.choices import light_curve_stars
+    >>> light_curve_stars(2, check=True)
+    ('star', 'comparison1', 'comparison2', 'check')
+    """
+    return "star", *(f"comparison{number}" for number in range(1, comparisons + 1)), *(["check"] if check else [])
+
+
+def light_curve_columns(comparisons: int = 1, check: bool = False) -> tuple[str, ...]:
+    """Return the columns of ``light_curve`` with so many comparison stars, and with or without a check star.
+
+    >>> from myraflib.choices import light_curve_columns
+    >>> [name for name in light_curve_columns(check=True) if name.startswith("dmag")]
+    ['dmag', 'dmag_err', 'dmag_check', 'dmag_err_check']
+    """
+    stars = [f"{name}_{star}" for star in light_curve_stars(comparisons, check) for name in LIGHT_CURVE_VALUES]
+    checked = ("dmag_check", "dmag_err_check") if check else ()
+    return "image", "aperture", "bjd", "airmass", "dmag", "dmag_err", *checked, *stars, "flag"

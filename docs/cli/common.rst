@@ -216,7 +216,7 @@ Commands that need positions take them in one of three ways:
 - ``--positions stars.csv``, a table with the columns ``x`` and ``y``, ``x_centroid`` and ``y_centroid``, ``sky``, or ``ra`` and
   ``dec``.
 
-``--xy`` and ``--sky`` can be repeated.
+``--xy`` and ``--sky`` can be repeated. :doc:`lightcurve` has to know which star is which, and has options of its own.
 
 Pixels count from 0, so the centre of the first one is 0, 0. IRAF, DS9 and SExtractor count from 1. With ``--one-based`` a command
 reads and prints positions their way. The first line of a table says which it is, but that line is not read again: if you made

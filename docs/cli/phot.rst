@@ -48,3 +48,5 @@ others is matched to it by the pattern of its stars.
 
 Without positions, ``--track`` measures all the clean stars of the reference. :meth:`~myraflib.Fits.photometry` explains the
 columns of the table. In the window: :menuselection:`Measure --> Photometry`.
+
+To compare one star with others through a night, use :doc:`lightcurve`.

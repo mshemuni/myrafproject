@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from astropy import units as u
 from astropy.coordinates import AltAz, EarthLocation, SkyCoord
+from astropy.coordinates.name_resolve import NameResolveError
 from astropy.io import fits
 from astropy.time import Time
 
@@ -126,8 +127,19 @@ def test_resolve_target_by_name() -> None:
     with mock.patch.object(SkyCoord, "from_name", side_effect=RuntimeError("offline")):
         with pytest.raises(CoordinateError, match="'Nowhere'.*offline"):
             T.resolve_target("Nowhere")
-    with pytest.raises(HeaderKeyError, match="no target"):
+    with pytest.raises(HeaderKeyError, match=r"no RA/DEC or OBJECT keywords.*; give the target \(target=\.\.\.\)"):
         T.resolve_target(None, fits.Header())
+
+
+def test_the_error_about_a_name_is_one_short_line() -> None:
+    """Sesame's answer lists every address that was asked, and what each said: 700 characters, and no help."""
+    answer = ("All Sesame queries failed. Unable to retrieve coordinates. See errors per URL below: \n"
+              "https://a.org/cgi-bin/nph-sesame/SNV?nova: timed out\nhttp://b.org/SNV?nova: Moved Permanently")
+    with mock.patch.object(SkyCoord, "from_name", side_effect=NameResolveError(answer)):
+        with pytest.raises(CoordinateError) as error:
+            T.resolve_target("nova")
+    assert str(error.value) == ("cannot find the target 'nova': All Sesame queries failed; "
+                                "give its RA and Dec (target=...)")
 
 
 def test_a_name_is_looked_up_once() -> None:
@@ -186,7 +198,7 @@ def test_resolve_location() -> None:
     with pytest.raises(ValueError, match="latitude, longitude, height"):
         T.resolve_location((1, 2))
     assert T.location_from_header(fits.Header()) is None
-    with pytest.raises(HeaderKeyError, match="no observatory"):
+    with pytest.raises(HeaderKeyError, match=r"no OBSGEO/SITELAT/.*; give the observatory \(location=\.\.\.\)"):
         T.resolve_location(None, fits.Header())
     with mock.patch.object(EarthLocation, "of_site", return_value=LA_PALMA) as site:
         assert T.resolve_location("OBSERVAT", fits.Header({"OBSERVAT": "lapalma"})) is LA_PALMA

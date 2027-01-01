@@ -45,6 +45,7 @@ The others use images like the sample that comes with MYRaf. This makes it:
    extract
    daofind
    phot
+   lightcurve
    p2s
    s2p
    map2sky
@@ -84,7 +85,7 @@ Calibrating
 Measuring
 ---------
 
-.. commands:: background extract daofind phot
+.. commands:: background extract daofind phot lightcurve
 
 Sky positions
 -------------

@@ -323,7 +323,7 @@ def brightest(data: Any, count: int) -> list[tuple[float, float]]:
 
 
 def light_curve(folder: Path) -> None:
-    """A star followed through 40 images, its table and its light curve (Measuring)."""
+    """A star followed through 40 images and compared with four others: the form and the plot (Measuring)."""
     session = Session(folder)
     start = datetime(2026, 8, 14, 20)
     paths = []
@@ -331,32 +331,26 @@ def light_curve(folder: Path) -> None:
         phase = number / 40
         dimmed = 1 - 0.45 * np.exp(-((phase - 0.5) / 0.1) ** 2)
         paths.append(simulate(folder / f"night1-{number + 1:03}.fits", changed=float(dimmed),
-                              shift=(0.35 * number, -0.2 * number),
+                              shift=(0.35 * number, -0.2 * number), RA="20:20:00", DEC="+04:38:00",
                               **{"DATE-OBS": (start + timedelta(minutes=5 * number)).isoformat()}))
     group = session.load(paths)
     tree = session.main.files.tree
     tree.setCurrentItem(group.child(0))
     session.main.files.display()
     session.settle()
-    form = session.tool("Photometry", "PhotometryForm")
+    form = session.tool("Light curve", "LightCurveForm")
     form.positions.pick()
     for x, y in brightest(form.positions.picker.data(), 5):
         form.positions.picker.place(x, y, 5)
     form.positions.finish()
-    form.form.track.setChecked(True)
-    form.form.optionsTab.click()
+    form.more.check.setText("5")
+    form.more.location.setEditText("36.82 30.34 2500")
     form.form.apertures.setText("5")
-    form.form.itime.setEditText("EXPTIME")
     tree.setCurrentItem(group)
     form.ui.runButton.click()
     session.settle()
-    result = session.windows("ResultWindow")[0]
-    result.widget().ui.filter.setText("id = 1")
-    result.widget().apply_filter()
-    result.widget().ui.plotButton.click()
-    session.settle()
-    session.picture("gui-light-curve.png", (result, 0, 0, 740, 500),
-                    (session.windows("PlotWindow")[0], 740, 0, 560, 500))
+    session.picture("gui-light-curve.png", (session.windows("LightCurveForm")[0], 0, 0, 580, 500),
+                    (session.windows("PlotWindow")[0], 580, 0, 640, 500))
     session.close()
 
 

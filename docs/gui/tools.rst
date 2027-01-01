@@ -29,9 +29,9 @@ On the command line: :doc:`/cli/arith`.
 Observatories
 -------------
 
-:menuselection:`Tools --> Observatories` keeps your observatories, for the :ref:`tool-header-calculator` and the command
-line. Write its name, latitude, longitude and height, and press :guilabel:`Add`. Astropy already knows many large ones: look
-for yours in the list first.
+:menuselection:`Tools --> Observatories` keeps your observatories, for the :ref:`tool-header-calculator`, :ref:`tool-light-curve`
+and the command line. Write its name, latitude, longitude and height, and press :guilabel:`Add`. Astropy already knows many
+large ones: look for yours in the list first.
 
 On the command line: :doc:`/cli/observatory`.
 

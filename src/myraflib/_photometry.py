@@ -50,6 +50,7 @@ logger = _log.logger(__name__)
 METHOD = BACKENDS[0]
 
 ITIME = 1.0  # seconds, IRAF's exposure when none is given
+MAG_ERROR = 1.0857  # 2.5 / ln 10 as IRAF has it: the error of a magnitude is this times the relative one of the flux
 
 # IRAF centerpars / fitskypars values used here.
 MAX_SHIFT = 1.0
@@ -92,6 +93,11 @@ def _box(shape: tuple[int, ...], x: float, y: float, half: int) -> tuple[slice, 
 def _inside(shape: tuple[int, ...], x: float, y: float) -> bool:
     height, width = shape
     return -0.5 <= x < width - 0.5 and -0.5 <= y < height - 0.5
+
+
+def _somewhere(x: float, y: float) -> bool:
+    """Return whether ``(x, y)`` is a place: the other side of the sky has no pixel in most projections."""
+    return bool(np.isfinite(x) and np.isfinite(y))
 
 
 def _marginal_centre(values: FloatArray, start: int) -> float | None:
@@ -198,6 +204,8 @@ def _histogram_centroid(values: FloatArray, std: float) -> float:
 def fit_sky(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float, y: float, inner: float,
             width: float, algorithm: str) -> Sky:
     """Return the sky in the annulus ``inner .. inner + width`` around ``(x, y)`` (pixel centres)."""
+    if not _somewhere(x, y):
+        return Sky(np.nan, np.nan, 0, 201)
     annulus = CircularAnnulus((x, y), inner, inner + width).to_mask(method="center")
     full = annulus.data > 0
     cut = annulus.cutout(data, fill_value=np.nan)
@@ -242,6 +250,8 @@ def aperture_sum(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float,
     IRAF: the part inside would make the star fainter than it is. Masked and
     NaN pixels are left out of the sum and the area.
     """
+    if not _somewhere(x, y):
+        return ApertureSum(np.nan, 0.0, 301)
     weights = CircularAperture((x, y), radius).to_mask(method="exact")
     cut = weights.cutout(data, fill_value=np.nan)
     if cut is None:
@@ -264,9 +274,11 @@ def aperture_sum(data: FloatArray, mask: npt.NDArray[np.bool_] | None, x: float,
 
 def fwhm_moment(data: FloatArray, x: float, y: float, sky: float, radius: float) -> float:
     """Return the FWHM from second moments of the sky-subtracted light within ``radius``."""
+    if not np.isfinite(sky):
+        return np.nan
     weights = CircularAperture((x, y), radius).to_mask(method="center")
     cut = weights.cutout(data, fill_value=np.nan)
-    if cut is None or not np.isfinite(sky):
+    if cut is None:
         return np.nan
     light = np.where((weights.data > 0) & np.isfinite(cut), cut - sky, 0.0)
     light[light < 0] = 0
@@ -282,9 +294,11 @@ def fwhm_moment(data: FloatArray, x: float, y: float, sky: float, radius: float)
 
 def fwhm_radial(data: FloatArray, x: float, y: float, sky: float, radius: float) -> float:
     """Return twice the radius where the radial profile falls to half its centre value (like ``imexam``)."""
+    if not np.isfinite(sky):
+        return np.nan
     weights = CircularAperture((x, y), radius).to_mask(method="center")
     cut = weights.cutout(data, fill_value=np.nan)
-    if cut is None or not np.isfinite(sky):
+    if cut is None:
         return np.nan
     rows, cols = np.indices(cut.shape)
     bbox = weights.bbox
@@ -315,10 +329,12 @@ def fwhm_gaussian(data: FloatArray, x: float, y: float, sky: float, size: int) -
     """Return the FWHM of a 2-D Gaussian fitted around ``(x, y)`` (photutils ``fit_fwhm``); slow."""
     from photutils.psf import fit_fwhm
 
+    if not _inside(data.shape, x, y):
+        return np.nan
     shape = size if size % 2 else size + 1
     half = shape // 2
     rows, cols, _ = _box(data.shape, x, y, half)
-    if not _inside(data.shape, x, y) or not np.nanmax(data[rows, cols] - sky) > 0:
+    if not np.nanmax(data[rows, cols] - sky) > 0:
         return np.nan
     try:
         with warnings.catch_warnings():
@@ -469,7 +485,7 @@ def _measure(total: ApertureSum, sky: Sky, radius: float, zmag: float, exposure:
     mag = mag_err = np.nan
     if np.isfinite(flux) and flux > 0 and pier != 305:
         mag = zmag - 2.5 * np.log10(flux) + 2.5 * np.log10(exposure)
-        mag_err = 1.0857 * error / flux
+        mag_err = MAG_ERROR * error / flux
     elif np.isfinite(flux) and pier == 0:
         pier = 304
     snr = flux / error if np.isfinite(flux) and error and np.isfinite(error) else np.nan

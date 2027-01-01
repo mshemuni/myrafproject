@@ -1079,6 +1079,14 @@ class Fits(StoredImage, Operators):
                                   _timing.resolve_location(location, header, west_longitude), exposure=seconds,
                                   airmass=airmass, scale=scale, middle=middle)
 
+    def _middle(self, target: Target | None, location: Location | None, itime: float | str,
+                west_longitude: bool) -> _timing.Timing:
+        """Return the times of the middle of the exposure; one that is not known is an error (for ``FitsArray``)."""
+        header = self.pure_header()
+        with self._named(MYRafError):
+            exposure = _photometry.header_number(header, itime, "itime")
+        return self.timing(target, location, exposure=exposure, west_longitude=west_longitude)
+
     @makes_image
     def set_timing(self, target: Target | None = None, location: Location | None = None, time: str = "mid",
                    exposure: float | str | None = "EXPTIME", west_longitude: bool = False,

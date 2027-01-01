@@ -347,6 +347,8 @@ def test_the_columns_of_every_result() -> None:
         "background_level": images.background_level(), "daofind": images.daofind(5, 10), "extract": images.extract(),
         "header": images.header(), "history": images.history(), "hselect": images.hselect(["FILTER"]),
         "imstat": images.imstat(), "info": images.info(stars=True), "photometry": images.photometry([[20, 20]]),
+        "light_curve": images.light_curve((86, 57.5), (164, 72), track=False, itime=60, target="85.25 -2.45",
+                                          location=(36.8, 30.3, 2500)),
         "timing": timing_table(images.labels(), images.timing(target="85.25 -2.45", location=(36.8, 30.3, 2500))),
         "value": images.value([1], [2]), "pixels_to_skys": images.pixels_to_skys([1], [2]),
         "skys_to_pixels": images.skys_to_pixels("85.25 -2.45"),

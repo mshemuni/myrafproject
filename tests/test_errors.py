@@ -114,8 +114,8 @@ def test_the_command_line_has_words_for_every_advice() -> None:
         if advice.method:
             assert [name for name in known if name != "myraf" and re.search(rf"\b{name}\b", said)], (place, said)
         else:
-            (option,) = re.findall(r"--[\w-]+", said)
-            assert option in options and "=" not in said, (place, said)
+            named = set(re.findall(r"--[\w-]+", said))  # two for the observatory
+            assert named and named <= options and "=" not in said, (place, said)
 
 
 def test_the_window_has_words_for_every_advice() -> None:

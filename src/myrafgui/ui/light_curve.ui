@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>LightCurve</class>
+ <widget class="QWidget" name="LightCurve">
+  <layout class="QVBoxLayout" name="lightCurveLayout">
+   <item>
+    <widget class="QWidget" name="roles">
+     <layout class="QHBoxLayout" name="rolesLayout">
+      <property name="leftMargin">
+       <number>0</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="rightMargin">
+       <number>0</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
+      <item>
+       <widget class="QLabel" name="starLabel">
+        <property name="text">
+         <string>Star</string>
+        </property>
+        <property name="buddy">
+         <cstring>star</cstring>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLineEdit" name="star">
+        <property name="maximumSize">
+         <size>
+          <width>56</width>
+          <height>16777215</height>
+         </size>
+        </property>
+        <property name="toolTip">
+         <string>Which star is measured: its number in the list</string>
+        </property>
+        <property name="placeholderText">
+         <string>1</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="comparisonLabel">
+        <property name="text">
+         <string>Comparison stars</string>
+        </property>
+        <property name="buddy">
+         <cstring>comparison</cstring>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLineEdit" name="comparison">
+        <property name="toolTip">
+         <string>The stars it is compared with: their numbers in the list, such as 2 3 5. Their light is added</string>
+        </property>
+        <property name="placeholderText">
+         <string>all others</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="checkLabel">
+        <property name="text">
+         <string>Check star</string>
+        </property>
+        <property name="buddy">
+         <cstring>check</cstring>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLineEdit" name="check">
+        <property name="maximumSize">
+         <size>
+          <width>56</width>
+          <height>16777215</height>
+         </size>
+        </property>
+        <property name="toolTip">
+         <string>The number of a star that is compared in the same way. If it is not constant, one of the comparison stars is not</string>
+        </property>
+        <property name="placeholderText">
+         <string>none</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QToolButton" name="timesTab">
+     <property name="text">
+      <string>Times</string>
+     </property>
+     <property name="toolTip">
+      <string>Where the images were taken, for BJD and airmass</string>
+     </property>
+     <property name="checkable">
+      <bool>true</bool>
+     </property>
+     <property name="autoExclusive">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="timesPage">
+     <layout class="QFormLayout" name="timesLayout">
+      <property name="leftMargin">
+       <number>0</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="rightMargin">
+       <number>0</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
+      <item row="0" column="0">
+       <widget class="QLabel" name="locationLabel">
+        <property name="text">
+         <string>Observatory</string>
+        </property>
+        <property name="buddy">
+         <cstring>location</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QComboBox" name="location">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+          <horstretch>0</horstretch>
+          <verstretch>0</verstretch>
+         </sizepolicy>
+        </property>
+        <property name="toolTip">
+         <string>An observatory, a header keyword holding its name, or latitude, east longitude (degrees) and height (metres)</string>
+        </property>
+        <property name="editable">
+         <bool>true</bool>
+        </property>
+        <property name="insertPolicy">
+         <enum>QComboBox::InsertPolicy::NoInsert</enum>
+        </property>
+        <property name="sizeAdjustPolicy">
+         <enum>QComboBox::SizeAdjustPolicy::AdjustToMinimumContentsLengthWithIcon</enum>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QCheckBox" name="westLongitude">
+        <property name="text">
+         <string>SITELONG and LONG-OBS are positive to the west</string>
+        </property>
+        <property name="toolTip">
+         <string>Only for an observatory read from the header; there is no standard sign (DSS and IRAF-style headers count west)</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="targetLabel">
+        <property name="text">
+         <string>Target</string>
+        </property>
+        <property name="buddy">
+         <cstring>target</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="QComboBox" name="target">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+          <horstretch>0</horstretch>
+          <verstretch>0</verstretch>
+         </sizepolicy>
+        </property>
+        <property name="toolTip">
+         <string>Only needed when neither the WCS nor the header says where the star is: a position such as 05:41:00 -02:27:00, a header keyword, or an object name, looked up online</string>
+        </property>
+        <property name="editable">
+         <bool>true</bool>
+        </property>
+        <property name="insertPolicy">
+         <enum>QComboBox::InsertPolicy::NoInsert</enum>
+        </property>
+        <property name="sizeAdjustPolicy">
+         <enum>QComboBox::SizeAdjustPolicy::AdjustToMinimumContentsLengthWithIcon</enum>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

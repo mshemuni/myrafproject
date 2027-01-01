@@ -201,6 +201,7 @@ class BaseForm(ToolWindow):
         self.subject = ""  # what the last run worked on, for titles
         self.save_to: Path | None = None  # where the last run wrote; None: the files themselves
         self.paths: list[Path] = []  # the files the last run worked on
+        self._storing = False  # while this form stores its own settings
         self.ui.outputRow.setVisible(self.makes_images)
         if self.one_file:
             self.ui.folderLabel.setText("Save as")
@@ -285,7 +286,7 @@ class BaseForm(ToolWindow):
 
     def _follow_setting(self, key: str) -> None:
         """Show a setting of :attr:`shared` that another window changed."""
-        if key in self.shared:
+        if key in self.shared and not self._storing:
             self._load_setting(key, config.get)
 
     def values(self) -> dict[str, Any]:
@@ -366,7 +367,11 @@ class BaseForm(ToolWindow):
         there = self._may_replace(outputs)
         if there is None:
             return None
-        self.main.store(self.values())
+        self._storing = True  # what was typed stays as it is: 8, and not 8.0
+        try:
+            self.main.store(self.values())
+        finally:
+            self._storing = False
         self.save_to, self.paths = save_to, paths
         self.subject = name if whole else paths[0].name if len(paths) == 1 else f"{len(paths)} images of {name}"
 

@@ -48,9 +48,8 @@ One by one (also `--kind dark`, `flat`):
 `--fwhm` is what `info` measured. `--wide`: a row per star, with `mag_3`, `flag_3`; else one per aperture, with `mag`, `flag`. Trust stars with empty flags (masked when read back). `align` fills borders with the last pixel.
 
 ## Light curve
-    myraf hcalc timing "done/*.fits" --target "20:20:00 +04:38:00" --site 36.82 30.34 2500 -o timed --limit 1 -f compact
-    myraf phot "timed/*.fits" -p stars.ecsv --track -a 5 --itime EXPTIME --epadu GAIN --headers MY-BJD MY-ARMSS --save curve.ecsv --limit 2 -f compact
-`--site`: north, east, metres. MY-BJD is TDB, mid-exposure. `--track` follows the stars; with a WCS `--sky "RA DEC"`, once for each star, does too. Then subtract the `mag` of two `id`s.
+    myraf lightcurve "done/*.fits" -p stars.ecsv --star 1 --comparison 2 3 --check 4 -a 5 --epadu GAIN --site 36.82 30.34 2500 --save curve.ecsv -f compact
+A row per image: `bjd` (TDB, mid-exposure), `airmass`, `dmag` (star minus comparisons); the file also has `flux_star`, `mag_comparison1`..., with errors. Stars: `id`s of `-p`, "RA DEC", or "X Y" with `--pixels`; they are followed. `--site`: north, east, metres. `hcalc timing` writes times to headers.
 
 ## Pixels and sky
     myraf s2p sum.fits --sky "305.0 4.63" --sky "305.01 4.64" -f compact
