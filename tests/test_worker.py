@@ -9,6 +9,7 @@ import logging
 import pickle
 import queue
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -326,6 +327,23 @@ def test_the_reader_reports_an_answer_it_cannot_rebuild() -> None:
     process = _worker._Process(_FakePopen(stream))  # type: ignore[arg-type]
     kind, _, error = process.answers.get(timeout=5)
     assert kind == "unreadable" and isinstance(error, ValueError)
+
+
+def test_readers_that_ask_for_a_class_at_once_get_the_same_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """astropy makes a masked class when it is first asked for, and tables with two of one name cannot be joined."""
+    from astropy.utils.masked import Masked
+
+    make = vars(Masked)["__init_subclass__"].__func__
+
+    def slowly(cls: type, *args: Any, **kwargs: Any) -> None:
+        time.sleep(0.2)  # all readers ask before the class is there
+        make(cls, *args, **kwargs)
+
+    monkeypatch.setattr(Masked, "__init_subclass__", classmethod(slowly))
+    answer = b"castropy.utils.masked.core\nMaskedMagnitude\n."  # the pickle of a class that no other test needs
+    readers = [_worker._Process(_FakePopen(io.BytesIO(answer))) for _ in range(4)]  # type: ignore[arg-type]
+    classes = [reader.answers.get(timeout=10) for reader in readers]
+    assert [kind.__name__ for kind in classes] == ["MaskedMagnitude"] * 4 and len(set(classes)) == 1
 
 
 def test_masked_times_survive_pickling() -> None:
