@@ -321,6 +321,16 @@ class Fixer:
         return Fixer._scalar(text.strip())
 
     @staticmethod
+    def sky_level(text: str) -> Any:
+        """Return command-line text as the ``zero`` of ``fix_sky`` and ``combine``.
+
+        ``none`` is ``None``, a whole number is the place of an image, and one with a point a level. Anything
+        else stays text: ``mean``, ``median``, ``mode`` or a file.
+        """
+        text = os.path.expanduser(text.strip())
+        return None if text.lower() == "none" else Fixer._scalar(text)
+
+    @staticmethod
     def _scalar(text: str) -> Any:
         for kind in (int, float):
             try:

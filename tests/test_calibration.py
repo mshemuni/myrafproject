@@ -424,13 +424,13 @@ def test_levels() -> None:
     assert np.allclose(both.scales, [2 / 3, 4 / 3]) and np.allclose(both.zeros, [-37.5, 37.5])  # 150 and 225, scaled
 
 
-def test_images_without_a_level_are_named() -> None:
+def test_images_that_cannot_be_scaled_are_named() -> None:
     images = [CCDData(np.full((3, 4), value), unit="adu") for value in (1.0, np.nan, 3.0)]
-    with pytest.raises(ValueError, match="image 2 has no mean that is a number"):
+    with pytest.raises(ValueError, match="cannot measure the mean of image 2: all of its pixels are masked or not a"):
         _calibration.combine(images, scale="mean")
-    images[1] = CCDData(np.ones((3, 4)), unit="adu", mask=np.ones((3, 4), bool))  # aligned, but of another field
+    images[1] = CCDData(np.ones((3, 4)), unit="adu", mask=np.ones((3, 4), bool))
     with pytest.raises(ValueError, match="cannot measure the median of b.fits: all of its pixels are masked"):
-        _calibration.combine(images, zero="median", labels=["a.fits", "b.fits", "c.fits"])
+        _calibration.combine(images, scale="median", labels=["a.fits", "b.fits", "c.fits"])
 
 
 def test_combine_avsigclip_and_masks() -> None:
@@ -459,7 +459,9 @@ def test_sigclip_does_not_look_at_masked_pixels() -> None:
     assert out.data[2, 3] == -1 and np.argwhere(out.mask).tolist() == [[2, 3]]
 
 
-@pytest.mark.parametrize("options", [{"scale": "median"}, {"zero": "median"}], ids=["scale", "zero"])
+@pytest.mark.parametrize("options", [
+    {"scale": "median"}, {"zero": _calibration.Target("median", "median", None, None, "one median")},
+], ids=["scale", "zero"])
 def test_sigclip_gets_the_images_on_one_level(options: dict[str, Any]) -> None:
     """What is a normal value of a brighter image is a cosmic ray in a darker one."""
     levels = [100 + 10 * number for number in range(12)]
@@ -545,20 +547,24 @@ def test_combine_in_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rejec
     """As many lines are read at a time as the memory budget allows, and the result stays the same."""
     images = FitsArray.from_paths(_large(tmp_path / "raw"), workers=workers)
     options = {"reject": reject, "nkeep": 3, "lsigma": 1.5, "hsigma": 1.5, "blank": -5.0}
-    scales = choices.SCALINGS if workers == 1 else ["mode"]
-    whole = [images.combine(tmp_path / f"{scale}.fits", scale=scale, **options).ccd() for scale in scales]
+    levels: list[tuple[Any, Any]] = [("mode", "mean")]  # scale and zero
+    if workers == 1:
+        levels += [*((scale, None) for scale in choices.SCALINGS), ("none", "median"), ("none", 70.0), ("none", 1)]
+    whole = [images.combine(tmp_path / f"{scale}-{zero}.fits", scale=scale, zero=zero, **options).ccd()
+             for scale, zero in levels]
     assert images._parts() == [slice(0, 61)]
     load, read = _storage.load, []
     monkeypatch.setattr(temp, "budget_bytes", lambda: 9000)  # 10 lines of the 7 images, each with a mask
     monkeypatch.setattr(_calibration, "WORK", 1000)  # 3 lines
     monkeypatch.setattr(_storage, "load", lambda path, hdu, lines=None: read.append(lines) or load(path, hdu, lines))
     parts = [slice(start, start + 9) for start in range(0, 61, 9)]
-    for scale, expected in zip(scales, whole, strict=True):
+    for (scale, zero), expected in zip(levels, whole, strict=True):
         read.clear()
-        made = images.combine(tmp_path / "parts.fits", scale=scale, overwrite=True, **options).ccd()
+        made = images.combine(tmp_path / "parts.fits", scale=scale, zero=zero, overwrite=True, **options).ccd()
         assert [lines for lines in read if lines is not None] == [part for part in parts for _ in images]
         # all the lines of an image are read only for its level, one image after the other, and of the result
-        assert read.count(None) == (8 if scale in choices.STATISTICS and workers == 1 else 1)
+        measured = workers == 1 and (scale in choices.STATISTICS or zero is not None)
+        assert read.count(None) == 1 + 7 * measured + (zero == 1)  # and first of the one whose level they get
         np.testing.assert_array_equal(made.data, expected.data)
         np.testing.assert_array_equal(made.mask, expected.mask)
         assert made.meta["EXPTIME"] == expected.meta["EXPTIME"]
@@ -708,7 +714,7 @@ def test_combine_errors() -> None:
         _calibration.combine([])
     with pytest.raises(ShapeMismatchError):
         _calibration.combine([CCDData(np.ones((2, 2)), unit="adu"), CCDData(np.ones((3, 3)), unit="adu")])
-    for option in ({"method": "mode"}, {"reject": "ccdclip"}, {"scale": "exptime"}, {"zero": "exposure"}):
+    for option in ({"method": "mode"}, {"reject": "ccdclip"}, {"scale": "exptime"}):
         with pytest.raises(ValueError):
             _calibration.combine(_ccds(1, 2), **option)
 
@@ -719,17 +725,18 @@ def test_the_defaults_written_in_signatures_are_iraf_s(function: Any) -> None:
     empty = inspect.Parameter.empty
     written = {name: each.default for name, each in inspect.signature(function).parameters.items()
                if name in choices.COMBINE_OPTIONS and each.default is not empty}
-    assert written and written == {name: choices.COMBINE_OPTIONS[name] for name in written}
+    own = choices.COMBINE_OPTIONS if function is FitsArray.combine else {**choices.COMBINE_OPTIONS, "zero": None}
+    assert written and written == {name: own[name] for name in written}
     if function in (_calibration.combine, FitsArray.combine):  # the others have only some of the options
         assert set(written) == set(choices.COMBINE_OPTIONS)
 
 
-def test_presets_use_known_options() -> None:
+def test_presets_use_known_options(tmp_path: Path) -> None:
     assert choices.COMBINE_PRESETS["plain"] == choices.COMBINE_OPTIONS
     assert {frozenset(preset) for preset in choices.COMBINE_PRESETS.values()} == {frozenset(choices.COMBINE_OPTIONS)}
     for name, preset in choices.COMBINE_PRESETS.items():
-        out = _calibration.combine(_ccds(10, 20, 30, 40, EXPTIME=[1.0, 1.0, 1.0, 1.0]), **preset)
-        assert out.data.shape == (3, 4), name
+        images = FitsArray([Fits(ccd=ccd) for ccd in _ccds(10, 20, 30, 40, EXPTIME=[1.0, 1.0, 1.0, 1.0])])
+        assert images.combine(tmp_path / f"{name}.fits", **preset).data().shape == (3, 4), name
 
 
 def test_flats_with_darker_corners_are_scaled_right(tmp_path: Path) -> None:

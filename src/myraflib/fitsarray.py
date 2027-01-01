@@ -30,7 +30,7 @@ from myraflib._output import Name, Output, file_stem, picture_names, single_name
 from myraflib.choices import (
     COMBINE_PRESETS, FILE_KINDS, FITS_KINDS, MINREPLACE, MOVIE_KINDS, PICTURE_KINDS, STATISTICS, TIMING_KEYS,
     AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, CombineMethod, CombineOptions, FileKind,
-    FsMode, Interpolant, Operator, PictureKind, PsfModel, Rejection, Scaling, SkyAlgorithm, ZeroLevel,
+    FsMode, Interpolant, Operator, PictureKind, PsfModel, Rejection, Scaling, SkyAlgorithm, SkyLevel,
 )
 from myraflib.errors import (
     Advice, ArgumentError, HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError,
@@ -742,9 +742,52 @@ class FitsArray(Batch, Operators):
             stars=stars,
         )
 
+    @makes_images
+    def fix_sky(self, zero: SkyLevel = "mean", save_to: str | Path | None = None) -> FitsArray:
+        """Bring the sky of all images to one level, by adding a constant to every image.
+
+        The sky gets brighter and darker in a night. :meth:`combine` does the same to the images that it
+        combines, so this is for everything else that needs images with the same sky.
+
+        ``zero`` says which level:
+
+        - ``"mean"``, ``"median"`` or ``"mode"``: this is measured of every image, and all get the mean of it.
+          The median is the most exact, as a few bright pixels change a mean.
+        - a ``float``: this one, so ``0.0`` takes the sky off.
+        - an ``int``: that of one of the images, by its place: ``0`` is the first, ``-1`` the last.
+        - a file or a ``Fits``: that of this image. The three words are never files: one that is called just
+          ``mean`` is ``"./mean"`` or ``Path("mean")``.
+        - ``None``: the sky stays as it is.
+
+        With a level or an image, the median of every image is measured. Every image is measured before any has
+        changed; the rest is as for :meth:`Fits.fix_sky`.
+
+        >>> images = FitsArray.from_pattern("reduced/*.fits")
+        >>> alike = images.fix_sky(save_to="alike")
+        >>> as_first = images.fix_sky(0, save_to="as-first")
+        >>> without = images.fix_sky(0.0, save_to="without")
+        """
+        if zero is None:
+            return self if save_to is None else self._images_of("fix_sky", save_to, None)
+        target = self._sky_target(zero)
+        measured = self._each("_level", target.kind, desc="fix_sky", parallel=True)
+        constants = _calibration.constants(measured, target, self.labels())
+        return self._images_of("fix_sky", save_to, each={"zero": constants})
+
+    def _sky_target(self, zero: SkyLevel) -> _calibration.Target:
+        """Return what ``zero`` of :meth:`fix_sky` and :meth:`combine` stands for."""
+        if isinstance(zero, str) and zero in STATISTICS:
+            return _calibration.Target(zero, zero, None, None, f"one {zero}")
+        if isinstance(zero, int | np.integer) and not isinstance(zero, bool):
+            if not -len(self) <= zero < len(self):
+                raise ArgumentError(f"zero={zero} is the place of an image, and there are only {len(self)}; "
+                                    f"a level has a point: {float(zero)}")
+            return Fits._sky_target(self._images[int(zero)])._replace(zero=int(zero))
+        return Fits._sky_target(zero)
+
     @makes_file
     def combine(self, save_to: str | Path, method: CombineMethod = "average", reject: Rejection = "none",
-                scale: Scaling = "none", zero: ZeroLevel = "none", nlow: int = 1, nhigh: int = 1, nkeep: int = 1,
+                scale: Scaling = "none", zero: SkyLevel = "mean", nlow: int = 1, nhigh: int = 1, nkeep: int = 1,
                 lsigma: float = 3.0, hsigma: float = 3.0, blank: float = 0.0, exposure: str = "EXPTIME",
                 overwrite: bool = False) -> Fits:
         """Combine the images pixel by pixel into one, like IRAF ``imcombine``, and return it.
@@ -762,9 +805,9 @@ class FitsArray(Batch, Operators):
           may leave out at most.
         - ``scale``: bring the images to the same level first, by their ``mode``, ``median`` or ``mean``,
           or by the ``exposure`` keyword (``scale="exposure"``); ``none`` takes them as they are.
-        - ``zero``: bring their sky to the same level by adding a constant to each image: its ``mode``,
-          ``median`` or ``mean`` becomes the mean of those of all images. ``none`` takes the sky as it is.
-          Aligned images need it if their sky differs: else there is a step where some of them end.
+        - ``zero``: bring the sky of all images to one level first, as :meth:`fix_sky` does, and with the
+          same values. The sky of a night changes, and without this there would be a step where some of
+          the aligned images end. ``None`` leaves it as it is, as IRAF does when nothing is said.
         - ``blank``: the value of a pixel with nothing to combine, which is masked as well.
 
         The result is float32, with the header and the WCS of the first image, the number of
@@ -776,8 +819,8 @@ class FitsArray(Batch, Operators):
         (:func:`myraflib.temp.budget_bytes`) some lines are read at a time.
 
         >>> aligned = FitsArray.from_pattern("reduced/*.fits").align(save_to="aligned")
-        >>> deep = aligned.combine("deep.fits", zero="median")
-        >>> clean = aligned.combine("clean.fits", method="median", zero="median")
+        >>> deep = aligned.combine("deep.fits")
+        >>> clean = aligned.combine("clean.fits", method="median")
         """
         return self._combine("combine", save_to, overwrite, {
             "method": method, "reject": reject, "scale": scale, "zero": zero, "nlow": nlow, "nhigh": nhigh,
@@ -851,8 +894,9 @@ class FitsArray(Batch, Operators):
         target = Path(save_to)
         Checker.overwrite([target], overwrite)  # before the work, not after it
         labels, parts, samples, lowest = self.labels(), self._parts(), None, None
+        sky = None if params["zero"] is None else self._sky_target(params["zero"])
         summary = _summary.Combining(self._images[0]._pixel_count())
-        if len(parts) > 1 and (minreplace is not None or {params["scale"], params["zero"]} & set(STATISTICS)):
+        if len(parts) > 1 and (minreplace is not None or params["scale"] in STATISTICS or sky is not None):
             samples = self._each("_sample", desc=name, parallel=True)  # a level is that of a whole image
         made = []
         for lines in parts:
@@ -861,14 +905,16 @@ class FitsArray(Batch, Operators):
             if minreplace is not None and lowest is None:
                 samples = samples or [_imcombine.sample(ccd.data, ccd.mask) for ccd in ccds]
                 lowest = _calibration.lowest_values(ccds, samples, minreplace, labels)
-            made.append(_calibration.combine(ccds, **params, labels=labels, samples=samples, lowest=lowest,
-                                             check=lambda: _worker.check_cancel(self.cancel), count=summary.count))
+            made.append(_calibration.combine(ccds, **{**params, "zero": sky}, labels=labels, samples=samples,
+                                             lowest=lowest, check=lambda: _worker.check_cancel(self.cancel),
+                                             count=summary.count))
             del ccds  # before the next lines are read
+        params = {**params, "zero": sky and sky.zero}
         if minreplace is not None:
-            params = {**params, "minreplace": minreplace}
+            params["minreplace"] = minreplace
         combined = _calibration.joined(made)
         result = self._images[0]._derived(combined, name, {"images": labels, **params}).save(target, overwrite)
-        summary.say(save_to, combined, *(params[name] for name in ("method", "reject", "scale", "zero")))
+        summary.say(save_to, combined, params["method"], params["reject"], params["scale"], sky.words if sky else "")
         return result
 
     def _parts(self) -> list[slice]:

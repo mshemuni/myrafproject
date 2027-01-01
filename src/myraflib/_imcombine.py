@@ -63,8 +63,8 @@ def sample(data: npt.ArrayLike, mask: npt.ArrayLike | None = None) -> Array:
     """Return the float32 pixels IRAF ``ic_stat`` measures: every j-th row and column, under 10,000.
 
     They are in the order of the image, in which IRAF sums them for the mean, if it does not need the
-    mode or the median too: it sorts them for these first. Of an image that is masked everywhere there
-    are none, and :func:`statistic` refuses that.
+    mode or the median too: it sorts them for these first. Pixels that are masked or not a number are not
+    among them. Where all are there is none, and :func:`statistic` refuses that.
     """
     image = np.asarray(data)
     rows, cols = image.shape
@@ -73,9 +73,10 @@ def sample(data: npt.ArrayLike, mask: npt.ArrayLike | None = None) -> Array:
         if max(1, (cols - 1) // step + 1) * max(1, (rows - 1) // step + 1) < _NMAX:
             break
     values = image[::step, ::step].astype(np.float32)
+    good = np.isfinite(values)
     if mask is not None:
-        values = values[~np.asarray(mask, dtype=bool)[::step, ::step]]
-    return values.ravel()
+        good &= ~np.asarray(mask, dtype=bool)[::step, ::step]
+    return values[good]
 
 
 def _fp_equal(a: np.float32, b: np.float32) -> bool:
@@ -158,6 +159,7 @@ class Levels(NamedTuple):
 
     scales: Array
     zeros: Array
+    middle: np.float32  # the level that they have then: the mean of all
     used: bool  # the pixels change (``doscale``)
     in_sigma: bool  # and so much that the sigmas of ``avsigclip`` do, too (``doscale1``)
 
@@ -166,13 +168,24 @@ def _mean(values: Array) -> np.float32:
     return F32(np.cumsum(values, dtype=np.float32)[-1] / F32(len(values)))  # asumr / n
 
 
+def mean_level(levels: npt.ArrayLike) -> np.float32:
+    """Return the mean of levels, without those that are NaN.
+
+    That of equal ones is the same level, and not what float32 rounds to beside it.
+    """
+    values = np.asarray(levels, dtype=np.float32)
+    values = values[~np.isnan(values)]
+    return F32(0.0) if len(values) == 0 else F32(values[0]) if np.all(values == values[0]) else _mean(values)
+
+
 def normalise(scales: npt.ArrayLike, zeros: npt.ArrayLike | None = None) -> Levels:
     """Return IRAF's factors for images with the levels ``scales``, and its offsets for the levels ``zeros``.
 
     Factors are divided by their mean. Any level <= 0 turns scaling off (as
     IRAF, with a warning). The offset is what the level of a scaled image is
-    above the mean of all. Sigmas are scaled when a factor is more than 10%
-    from 1, or else, where there are factors, an offset more than 10% of the mean.
+    above the mean of all; an image without a level (NaN) gets none. Sigmas are
+    scaled when a factor is more than 10% from 1, or else, where there are
+    factors, an offset more than 10% of the mean.
     """
     factors = np.asarray(scales, dtype=np.float32)
     if np.any(factors <= 0):
@@ -182,14 +195,12 @@ def normalise(scales: npt.ArrayLike, zeros: npt.ArrayLike | None = None) -> Leve
     offsets, middle = np.zeros_like(factors), F32(0.0)
     if zeros is not None:
         offsets = (np.asarray(zeros, dtype=np.float32) / factors).astype(np.float32)
-        middle = _mean(offsets)
-        offsets = offsets - middle
-        if np.all(offsets == offsets[0]):  # equal levels, and the mean of float32 numbers is a little beside them
-            offsets = np.zeros_like(offsets)
+        middle = mean_level(offsets)
+        offsets = np.nan_to_num(offsets - middle, nan=0.0)
     scaled = bool(np.any(factors[1:] != factors[0]))
     in_sigma = scaled and bool(np.any(np.abs(factors - _ONE) > _SIGSCALE)
                                or middle > 0 and np.any(np.abs(offsets / middle) > _SIGSCALE))
-    return Levels(factors, offsets, scaled or bool(offsets.any()), in_sigma)
+    return Levels(factors, offsets, middle, scaled or bool(offsets.any()), in_sigma)
 
 
 def mean_exposure(exposures: npt.ArrayLike, scales: Array) -> np.float32:

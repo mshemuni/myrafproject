@@ -1,8 +1,8 @@
 """What an operation did, in the numbers that one would check: a line on the logger ``myraflib.summary``.
 
-:func:`corrected` and :func:`cleaned` measure one image, :class:`Combining` many that become one, and all of them only
-when somebody listens to that logger. The numbers of an image wait in ``_log``, also when they come from a worker, until
-the operation is over. Then the classes here put them into words::
+:func:`corrected`, :func:`cleaned` and :func:`fixed` measure one image, :class:`Combining` many that become one, and all
+of them only when somebody listens to that logger. The numbers of an image wait in ``_log``, also when they come from a
+worker, until the operation is over. Then the classes here put them into words::
 
     object-00.fits: zero, 0.5 x dark, flat: median 1435 -> 427.8 adu, corners/middle 0.942 -> 0.999
     25 images: 52 to 71 cosmic rays, 0.19 to 0.25 % of the pixels, 0 to 3 stars hit, filled from their profiles
@@ -221,6 +221,20 @@ class Cleaned(NamedTuple):
         return f"{text}: {_places(image.others)}" if others else text
 
 
+class Fixed(NamedTuple):
+    """What a constant did to the sky of an image."""
+
+    words: str  # the level that it was brought to
+    median: tuple[float, float]  # before and after
+    unit: str
+
+    @staticmethod
+    def text(images: Sequence[Fixed]) -> str:
+        """Return in words what was done to one image, or to several."""
+        return (f"sky brought to {images[0].words}: median {_change(image.median for image in images)}"
+                f"{_unit(image.unit for image in images)}")
+
+
 def _places(stars: Peaks) -> str:
     return ", ".join(f"({x}, {y})" for x, y in stars[:SHOWN]) + (", ..." if len(stars) > SHOWN else "")
 
@@ -250,6 +264,13 @@ def cleaned(label: str, clean: CCDData, hit: npt.NDArray[np.bool_], near: npt.ND
                                  *(tuple((x, y) for x, y in stars if near[y, x] == known) for known in (True, False))))
 
 
+def fixed(label: str, before: CCDData, after: CCDData, words: str) -> None:
+    """Measure what bringing the sky of the image ``label`` to another level did; ``words`` say to which one."""
+    if wanted():
+        step = _step(before.data.size, MOST)
+        _log.done(label, Fixed(words, (_median(_lines(before, step)), _median(_lines(after, step))), str(after.unit)))
+
+
 class Combining:
     """What images become one, gathered while they are read, some of their lines at a time."""
 
@@ -272,8 +293,8 @@ class Combining:
             self.full += int(np.count_nonzero(there == len(self.parts[0])))
             self.pixels += there.size
 
-    def say(self, file: str | Path, result: CCDData, method: str, reject: str, scale: str, zero: str) -> None:
-        """Say what became of them, when ``result`` is in its ``file``."""
+    def say(self, file: str | Path, result: CCDData, method: str, reject: str, scale: str, sky: str) -> None:
+        """Say what became of them, when ``result`` is in its ``file``; ``sky`` is what their sky was brought to."""
         if not self.wanted:
             return
         images = [np.concatenate(parts) for parts in zip(*self.parts, strict=True)]
@@ -285,8 +306,8 @@ class Combining:
             text += f" (at least {self.fewest} at each pixel, all at {share:g} %)"
         if scale != "none":
             text += f" scaled by {scale}"
-        if zero != "none":
-            text += f"{' and' if scale != 'none' else ''} brought to one {zero}"
+        if sky:
+            text += f"{' and' if scale != 'none' else ''} brought to {sky}"
         if reject != "none":
             text += f", {reject} left out {100 * (1 - self.used / self.there if self.there else 0):.2g} %"
         median, noise = _span(map(_median, images)), _span(map(_noise, images), _rough)

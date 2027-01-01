@@ -1,4 +1,4 @@
-"""Phase 7d: the calibration forms CCDProc, Combine and Cosmic clean, and their options in the settings."""
+"""Phase 7d: the calibration forms CCDProc, Fix sky, Combine and Cosmic clean, and their options in the settings."""
 
 from pathlib import Path
 from typing import Any
@@ -12,17 +12,18 @@ from PySide6 import QtWidgets  # noqa: E402
 
 from myrafgui import app  # noqa: E402
 from myrafgui.forms.calibration import (  # noqa: E402
-    CLIPPINGS, KINDS, METHODS, SETTINGS, CCDProcForm, CombineForm, CosmicCleanForm,
+    CLIPPINGS, KINDS, METHODS, SETTINGS, CCDProcForm, CombineForm, CosmicCleanForm, FixSkyForm,
 )
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
 from myraflib import choices  # noqa: E402
 from myraflib.choices import (  # noqa: E402
-    COMBINE_METHODS, COMBINE_PRESETS, MINREPLACE, REJECTIONS, SCALINGS, ZERO_LEVELS,
+    COMBINE_METHODS, COMBINE_PRESETS, MINREPLACE, REJECTIONS, SCALINGS, STATISTICS,
 )
 from myraflib.config import DEFAULT_SETTINGS, config  # noqa: E402
 from myraflib.fits import Fits  # noqa: E402
 from myraflib.fitsarray import FitsArray  # noqa: E402
+from myraflib.utils import Fixer  # noqa: E402
 
 SHAPE = (40, 50)
 
@@ -145,6 +146,40 @@ def test_ccdproc_refusals(window: MainWindow, qtbot: Any, files: list[Path], mas
     assert [path.read_bytes() for path in files] == before
 
 
+# ----- Fix sky -----------------------------------------------------------------------------------
+
+
+def test_fix_sky_as_the_library(window: MainWindow, qtbot: Any, files: list[Path], tmp_path: Path) -> None:
+    form = _open(window, "Fix sky", FixSkyForm)
+    other = _write(tmp_path / "other" / "deep.fits", 300, 9)
+    levels = {"median": "median", "200.0": 200.0, "1": 1, "s2.fits · Group 1": files[2], str(other): other}
+    for number, (text, zero) in enumerate(levels.items()):
+        window.files.tree.setCurrentItem(window.files.groups()[0])  # the copies are a new group each time
+        form.zero.ui.image.setEditText(text)
+        form.ui.folder.setText(str(tmp_path / f"out{number}"))
+        _run(form, qtbot)
+        expected = FitsArray.from_paths(files).fix_sky(zero, save_to=tmp_path / f"expected{number}")
+        assert _same([tmp_path / f"out{number}" / path.name for path in files], expected), text
+        assert config.get("operations.fix_sky.zero") == "median"  # the others belong to these images
+    window.files.tree.setCurrentItem(window.files.groups()[0])
+    form.ui.defaultsButton.click()
+    form.ui.folder.setText("")
+    expected = FitsArray.from_paths(files).fix_sky(save_to=tmp_path / "expected")
+    _run(form, qtbot)
+    assert _same(files, expected) and "Fix sky: changed 5 image(s)" in _messages(window)
+
+
+def test_fix_sky_refusals(window: MainWindow, qtbot: Any, files: list[Path]) -> None:
+    form = _open(window, "Fix sky", FixSkyForm)
+    before = [path.read_bytes() for path in files]
+    for text, message in (("none", "choose a level: with none there is nothing to do"), ("medain", "no file medain"),
+                          ("7", "zero=7 is the place of an image, and there are only 5; a level has a point: 7.0")):
+        form.zero.ui.image.setEditText(text)
+        _run(form, qtbot)
+        assert message in _messages(window)
+    assert [path.read_bytes() for path in files] == before
+
+
 # ----- Combine -----------------------------------------------------------------------------------
 
 
@@ -161,21 +196,24 @@ def test_the_default_settings_are_the_presets(kind: str) -> None:
     options = {"method": METHODS[stored.pop("method")], "reject": CLIPPINGS[stored.pop("clipping")],
                "scale": weight.get(stored["weight"], stored["weight"]), "exposure": COMBINE_PRESETS[kind]["exposure"]}
     del stored["weight"]
+    options["zero"] = Fixer.sky_level(stored.pop("zero"))
     assert stored.pop("minreplace", None) == (MINREPLACE if kind == "flat" else None)
     assert {**options, **stored} == COMBINE_PRESETS[kind]
 
 
-def test_every_kind_starts_as_iraf_but_for_the_scale_of_flats(window: MainWindow) -> None:
+def test_every_kind_starts_as_iraf_but_for_the_sky_and_the_scale_of_flats(window: MainWindow) -> None:
     form = _open(window, "Combine", CombineForm)
     ui = form.form
     entries = {name: [box.itemText(row) for row in range(box.count())]
-               for name, box in (("method", ui.method), ("reject", ui.reject), ("scale", ui.scale), ("zero", ui.zero))}
+               for name, box in (("method", ui.method), ("reject", ui.reject), ("scale", ui.scale),
+                                 ("zero", form.zero.ui.image))}
     assert entries == {"method": list(COMBINE_METHODS), "reject": list(REJECTIONS), "scale": list(SCALINGS),
-                       "zero": list(ZERO_LEVELS)}
+                       "zero": [*STATISTICS, "none", *(f"s{number}.fits · Group 1" for number in range(5))]}
     for row, kind in enumerate(KINDS):
         form.form.kind.setCurrentIndex(row)
         assert form.kind == kind
-        note = "not as IRAF's flatcombine: scale" if kind == "flat" else f"as IRAF's {SETTINGS[kind]}"
+        own = {"plain": ": zero", "flat": ": scale"}.get(kind, "")
+        note = f"{'not ' if own else ''}as IRAF's {SETTINGS[kind]}{own}"
         assert ui.note.text() == note
         options = form.options()
         assert {name: options[name] for name in ("method", "reject", "scale", "zero")} == {
@@ -211,7 +249,7 @@ def test_combine_options(window: MainWindow, qtbot: Any, files: list[Path], tmp_
     ui.nhigh.setValue(2)
     ui.scale.setCurrentText("exposure")
     ui.exposure.setText("EXPTIME")
-    ui.zero.setCurrentText("mean")
+    form.zero.ui.image.setEditText("mean")
     ui.blank.setText("-1")
     ui.minreplace.setText("2.5")
     assert ui.nlow.isEnabled() and not ui.lsigma.isEnabled() and ui.exposure.isEnabled()
@@ -232,7 +270,7 @@ def test_combine_options(window: MainWindow, qtbot: Any, files: list[Path], tmp_
     ui.kind.setCurrentIndex(3)
     assert ui.minreplace.isEnabled() and ui.minreplace.text() == "2.5"
     assert ui.method.currentText() == "median" and ui.exposure.text() == "EXPTIME"  # kept for this kind
-    assert ui.zero.currentText() == "mean"
+    assert form.zero.ui.image.currentText() == "mean"
     form.ui.defaultsButton.click()
     assert ui.note.text() == "not as IRAF's flatcombine: scale" and ui.blank.text() == "1.0"
     assert ui.minreplace.text() == "1.0"
@@ -243,6 +281,23 @@ def test_combine_options(window: MainWindow, qtbot: Any, files: list[Path], tmp_
     ui.minreplace.setText("")
     _run(form, qtbot)
     assert "Combine: give the lowest value" in _messages(window)
+
+
+def test_combine_at_a_level(window: MainWindow, qtbot: Any, files: list[Path], tmp_path: Path) -> None:
+    """A number or an image is used, but only a word is there again the next time."""
+    form = _open(window, "Combine", CombineForm)
+    for text, zero in (("200.0", 200.0), ("s2.fits · Group 1", files[2]), ("none", None)):
+        form.zero.ui.image.setEditText(text)
+        form.ui.folder.setText(str(tmp_path / "new" / "deep.fits"))
+        form.ask = lambda question: True
+        _run(form, qtbot)
+        expected = FitsArray.from_paths(files).combine(tmp_path / "expected.fits", zero=zero, overwrite=True)
+        assert _same([tmp_path / "new" / "deep.fits"], [expected]), text
+        assert config.get("operations.combine.combine.zero") == ("none" if zero is None else "mean")
+    assert form.form.note.text() == "as IRAF's combine"
+    form.zero.ui.image.setEditText("medain")
+    _run(form, qtbot)
+    assert "Combine: no file medain" in _messages(window)
 
 
 def test_the_options_of_a_version_3_file(window: MainWindow) -> None:

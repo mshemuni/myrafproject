@@ -31,6 +31,8 @@ mask or uncertainties, in the extensions ``MASK`` and ``UNCERT``, it holds them 
   reads the file.
 - What an image does not cover after it was shifted, rotated or aligned is masked. Combining leaves masked pixels out, and
   photometry gives no magnitude for a star on them.
+- The sky of a night gets brighter and darker. Combining brings it to one level first, unless you say ``zero=None``, and
+  :meth:`~myraflib.FitsArray.fix_sky` does the same without combining.
 
 .. _positions:
 
@@ -382,8 +384,8 @@ Things worth knowing that are not errors go to Python's :mod:`logging`, under th
 What was done
 -------------
 
-Combining, the corrections and ``cosmic_clean`` log what they did, in the numbers that one would look at first. A script shows
-it like this:
+Combining, the corrections, ``cosmic_clean`` and ``fix_sky`` log what they did, in the numbers that one would look at first. A
+script shows it like this:
 
 .. code-block:: python
 
@@ -396,6 +398,6 @@ it like this:
 
    INFO:myraflib.summary:4 images: zero, 5 x dark, flat: median 1500 -> 1251 to 1252 adu, corners/middle 1.000 -> 1.001 to 1.002
 
-The commands print the same lines without being asked, and :doc:`cli/combine`, :doc:`cli/ccdproc` and :doc:`cli/clean` explain
-the numbers. Up to three images have a line each, and more have one for all. With the level ``DEBUG`` for the logger
-``myraflib.summary`` each image has its own. If nobody asks for these lines, nothing is measured.
+The commands print the same lines without being asked, and :doc:`cli/combine`, :doc:`cli/ccdproc`, :doc:`cli/clean` and
+:doc:`cli/fix-sky` explain the numbers. Up to three images have a line each, and more have one for all. With the level
+``DEBUG`` for the logger ``myraflib.summary`` each image has its own. If nobody asks for these lines, nothing is measured.

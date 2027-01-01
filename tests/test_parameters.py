@@ -7,7 +7,7 @@ import pkgutil
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, Literal, get_args, get_origin, get_type_hints
+from typing import Any, Literal, TypeAliasType, get_args, get_origin, get_type_hints
 
 import numpy as np
 import pytest
@@ -24,8 +24,8 @@ from myraflib.utils import Fixer
 
 NONE = inspect.Parameter.empty
 SOURCE = Path(myraflib.__file__).parent
-MANY_DIFFER = {("align", "reference"), ("photometry", "xs"), ("photometry", "calgorithm")}
-"""Where ``FitsArray`` has another default: the first image, and what suits tracking."""
+MANY_DIFFER = {("align", "reference"), ("fix_sky", "zero"), ("photometry", "xs"), ("photometry", "calgorithm")}
+"""Where ``FitsArray`` has another default: the first image, the mean of all, and what suits tracking."""
 
 HELPERS = {"bin_image": Fits.bin, "clean_sources": Fits.extract, "animate": FitsArray.show, "write": FitsArray.save,
            "airmass_of": Fits.timing, "airmass_comment": Fits.timing}
@@ -188,7 +188,7 @@ def test_a_command_has_an_option_for_every_argument(command: str) -> None:
 TYPES = {name: kind for name, kind in vars(choices).items() if get_origin(kind) is Literal}
 LISTS = {"Operator": "OPERATORS", "Interpolant": "INTERPOLANTS", "Boundary": "BOUNDARIES", "BinMethod": "BIN_METHODS",
          "AlignMethod": "ALIGN_METHODS", "CombineMethod": "COMBINE_METHODS", "Rejection": "REJECTIONS",
-         "Scaling": "SCALINGS", "ZeroLevel": "ZERO_LEVELS", "CleanType": "CLEAN_TYPES", "FsMode": "FS_MODES",
+         "Scaling": "SCALINGS", "Statistic": "STATISTICS", "CleanType": "CLEAN_TYPES", "FsMode": "FS_MODES",
          "PsfModel": "PSF_MODELS", "CenterAlgorithm": "CENTER_ALGORITHMS", "SkyAlgorithm": "SKY_ALGORITHMS",
          "AirmassType": "AIRMASS_TYPES", "FileKind": "FILE_KINDS", "PictureKind": "PICTURE_KINDS",
          "TableFormat": "TABLE_FORMATS"}
@@ -245,18 +245,21 @@ def test_the_classes_and_the_protocol_have_the_same_types(name: str) -> None:
 
 def test_the_options_of_the_presets_are_those_of_combine() -> None:
     combine = hints(FitsArray, "combine")
-    assert get_type_hints(choices.CombineOptions) == {name: combine[name] for name in choices.COMBINE_OPTIONS}
+    options = get_type_hints(choices.CombineOptions)
+    assert options == {name: combine[name] for name in choices.COMBINE_OPTIONS}
     for kind in ("zero", "dark", "flat"):
-        taken = get_type_hints(getattr(FitsArray, f"{kind}_combine"))["options"]
+        taken = hints(FitsArray, f"{kind}_combine")["options"]
         assert get_args(taken) == (choices.CombineOptions,)
 
 
-def test_the_types_of_positions_are_used() -> None:
-    kinds = {name for name, kind in vars(inputs).items() if type(kind).__name__ == "TypeAliasType"}
+def test_the_types_of_arguments_are_used() -> None:
+    kinds = {name: kind for module in (inputs, choices) for name, kind in vars(module).items()
+             if isinstance(kind, TypeAliasType)}
+    assert all(get_args(kind.__value__) for kind in kinds.values())  # nothing in them is known to type checkers only
     signatures = " ".join(str(inspect.signature(getattr(kind, name)))
                           for kind in (Fits, FitsArray) for name in public(kind)
                           if callable(getattr(kind, name)))
-    assert kinds and all(re.search(rf"\b{name}\b", signatures) for name in kinds)
+    assert len(kinds) > 7 and all(re.search(rf"\b{name}\b", signatures) for name in kinds)
 
 
 # ----- save_to -----------------------------------------------------------------------------------------
@@ -275,7 +278,7 @@ def test_every_method_says_what_save_to_does(kind: type, text: str) -> None:
         assert "save_to``" in said
         assert name in OWN_TEXT or said.endswith(f"\n\n{text}"), name
         marked += said.count(text)
-    assert marked == 14
+    assert marked == 15
 
 
 def test_the_text_stands_in_one_place() -> None:

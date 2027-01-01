@@ -36,10 +36,10 @@ from myraflib._ccd import ccd_like
 from myraflib._image import StoredImage
 from myraflib._operation import Operators, makes_image
 from myraflib.choices import (
-    IRAF_TIMING_KEYS, PICTURE_KINDS, TIMING_KEYS, AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm,
-    CleanType, FsMode, Interpolant, Operator, PictureKind, PsfModel, SkyAlgorithm,
+    IRAF_TIMING_KEYS, PICTURE_KINDS, STATISTICS, TIMING_KEYS, AirmassType, AlignMethod, BinMethod, Boundary,
+    CenterAlgorithm, CleanType, FsMode, Interpolant, Operator, PictureKind, PsfModel, SkyAlgorithm, SkyLevel,
 )
-from myraflib.errors import FileFormatError, HeaderKeyError, MYRafError, SolveError
+from myraflib.errors import Advice, ArgumentError, FileFormatError, HeaderKeyError, MYRafError, SolveError
 from myraflib.inputs import Angles, Location, Pixels, Positions, SkyPositions, Target
 from myraflib.tables import position_columns
 from myraflib.utils import Checker, Fixer
@@ -457,13 +457,14 @@ class Fits(StoredImage, Operators):
         """Return what the method ``operation`` makes of this image as a new image in memory; this one is unchanged."""
         made = getattr(getattr(Fits, operation), "__wrapped__", None) or getattr(Fits, f"_{operation}")
         result: Fits = made(self, *args, **kwargs)
-        return result
+        return Fits(ccd=self.ccd()) if result is self else result
 
     def _settle(self, result: Fits, save_to: str | Path | None) -> Fits:
         """Finish an operation that made ``result``: put it in place of this image, or write it to ``save_to``."""
         if save_to is not None:
             return Fits(path=self._write_copy(result._loaded(), Path(save_to)))
-        self._replace(result._loaded())
+        if result is not self:  # it is when there was nothing to do
+            self._replace(result._loaded())
         return self
 
     def _derived(self, ccd: CCDData, method: str, params: dict[str, Any]) -> Fits:
@@ -739,6 +740,66 @@ class Fits(StoredImage, Operators):
         result, hit, near = _calibration.cosmic_clean(self._loaded(), **params)
         _summary.cleaned(self.label, result, hit, near)
         return self._derived(result, "cosmic_clean", params)
+
+    @makes_image
+    def fix_sky(self, zero: SkyLevel, save_to: str | Path | None = None) -> Fits:
+        """Bring the sky to another level, by adding a constant to every pixel.
+
+        ``zero`` says which level:
+
+        - a ``float``: this one, so ``0.0`` takes the sky off.
+        - a file or a ``Fits``: that of this image.
+        - ``None``: the sky stays as it is.
+
+        What else it can be brings several images to one level: see :meth:`FitsArray.fix_sky`. The level of
+        an image is its median, as IRAF's ``combine`` measures it. Pixels that are masked or not a number
+        do not count.
+
+        Remove cosmic rays first: :meth:`cosmic_clean` works out the noise from the level of the sky. The
+        header's history has the constant.
+
+        >>> image = Fits.from_path("image.fits")
+        >>> without = image.fix_sky(0.0, save_to="without")
+        >>> alike = image.fix_sky("reduced/object-01.fits", save_to="alike")
+        """
+        if zero is None:
+            return self
+        constant: Any = zero  # FitsArray has worked it out for each image
+        if not isinstance(constant, _calibration.Constant):
+            if isinstance(zero, int | np.integer) and not isinstance(zero, bool):
+                raise ArgumentError(f"zero={zero} is the place of an image among several; a level has a point: "
+                                    f"{float(zero)}")
+            if isinstance(zero, str) and zero in STATISTICS:
+                raise ArgumentError(f"zero={zero!r} brings several images to one level", advice=Advice(
+                    "{} does that", method="FitsArray.fix_sky"))
+            target = self._sky_target(zero)
+            constant, = _calibration.constants([self._level(target.kind)], target, [self.label])
+        result = _arith.imarith(self._loaded(), constant.added, "+")
+        _summary.fixed(self.label, self._loaded(), result, constant.words)
+        return self._derived(result, "fix_sky", {"zero": constant.zero, "added": constant.added})
+
+    @staticmethod
+    def _sky_target(zero: SkyLevel) -> _calibration.Target:
+        """Return what ``zero`` of ``fix_sky`` and ``combine`` stands for: a level, or an image that has it."""
+        if isinstance(zero, float | np.floating):
+            Checker.finite(float(zero), "zero")
+            return _calibration.Target(float(zero), "median", float(zero), None, f"{zero:g}")
+        if isinstance(zero, str | Path):
+            try:
+                image = Fits.from_path(zero)
+            except FileNotFoundError:
+                raise ArgumentError(f"zero={str(zero)!r} is no file, and none of {', '.join(STATISTICS)}") from None
+        elif isinstance(zero, Fits):
+            image = zero
+        else:
+            raise TypeError(f"zero must be one of {', '.join(map(repr, STATISTICS))}, a level (float), the place of an "
+                            f"image (int), a file, a Fits or None, not {type(zero).__name__}")
+        was_loaded = image._is_loaded()
+        level, unit = image._level("median")
+        if not was_loaded:
+            image._unload()
+        _calibration.check_level(level, "median", image.label)
+        return _calibration.Target(image.label, "median", level, unit, f"the median of {Path(image.label).name}")
 
     # ----- detection ----------------------------------------------------
 

@@ -1,6 +1,6 @@
 # IRAF 2.18.1 "combine" outputs for the reference set. Run by make.py in a folder that has the inputs
-# (r1..r7.fits real, s1..s7.fits 16-bit integer, m1..m7.fits their masks; a1..a12.fits with stars, c1..c12.fits
-# the same with another sky each, b1..b12.fits their masks) and cases.txt.
+# (r1..r7.fits real, s1..s7.fits 16-bit integer, w1..w7.fits the same as real numbers, m1..m7.fits their masks;
+# a1..a12.fits with stars, c1..c12.fits the same with another sky each, b1..b12.fits their masks) and cases.txt.
 # Parameters not given here have IRAF's defaults (mclip=yes, sigscale=0.1, grow=0, weight none).
 string cname, cimages, creject, cscale, cmethod, cmask, czero
 int clow, chigh, ckeep

@@ -19,7 +19,7 @@ import warnings
 from collections.abc import Callable, Mapping, Sequence
 from numbers import Real
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import ccdproc
 import numpy as np
@@ -32,7 +32,7 @@ from scipy import ndimage
 
 from myraflib import _detection, _header, _imcombine, _log, _profiles, _storage
 from myraflib._ccd import ccd_like
-from myraflib.choices import COMBINE_METHODS, REJECTIONS, SCALINGS, STATISTICS, ZERO_LEVELS
+from myraflib.choices import COMBINE_METHODS, REJECTIONS, SCALINGS, STATISTICS
 from myraflib.errors import HeaderKeyError
 from myraflib.utils import Checker
 
@@ -48,6 +48,7 @@ Flags = npt.NDArray[np.bool_]
 Outline = tuple[Mapping[str, Any], tuple[int, ...], u.UnitBase]  # an image's header, shape and unit
 
 WORK = 2 ** 18  # values that combine works on at a time; more of them take more memory, and longer
+NO_PIXELS = "all of its pixels are masked or not a number"  # as of an image that does not overlap the reference
 NORMAL_LEVEL = 10  # times minreplace; a flat with a lower median is left as it is: normal pixels would be raised
 
 
@@ -270,37 +271,86 @@ def read_kernel(path: str | Path) -> np.ndarray:
 # ----- combining -----------------------------------------------------------------
 
 
-def levels(ccds: Sequence[CCDData], scale: str, zero: str = "none", exposure: str = "EXPTIME",
-           samples: Sequence[np.ndarray] | None = None, labels: Sequence[str] | None = None) -> _imcombine.Levels:
+class Target(NamedTuple):
+    """The level that the sky of images is brought to: what ``zero`` of ``fix_sky`` and ``combine`` stands for."""
+
+    zero: Any  # as it was given, for the history
+    kind: str  # what is measured of each image: its mean, median or mode
+    level: float | None  # None: the mean of what is measured
+    unit: u.UnitBase | None  # of the image that the level is taken from
+    words: str  # how a note goes on after "brought to"
+
+
+class Constant(NamedTuple):
+    """What is added to one image to bring its sky to a :class:`Target`."""
+
+    zero: Any
+    added: float
+    words: str
+
+
+def level(values: np.ndarray, kind: str, integer: bool = False) -> float:
+    """Return IRAF's ``mode``, ``median`` or ``mean`` of the pixels sampled from an image; NaN when there is none."""
+    return float(_imcombine.statistic(values, kind, integer)) if len(values) else math.nan
+
+
+def check_level(level: float, kind: str, name: str) -> None:
+    """Raise an error if the image ``name`` has no ``level``, and needs one."""
+    if math.isnan(level):
+        raise ValueError(f"cannot measure the {kind} of {name}: {NO_PIXELS}")
+
+
+def _say_which_stay(levels: Sequence[float], names: Sequence[str]) -> None:
+    """Warn about images that have no level, which is no reason to stop: they have no sky that one could see."""
+    for value, name in zip(levels, names, strict=True):
+        if math.isnan(value):
+            with _log.image(name):
+                logger.warning("%s, so the sky stays as it is", NO_PIXELS)
+
+
+def constants(measured: Sequence[tuple[float, u.UnitBase]], target: Target, names: Sequence[str]) -> list[Constant]:
+    """Return what brings each of the images ``names`` to ``target``, whose levels and units were ``measured``."""
+    for (_, unit), name in zip(measured, names, strict=True):
+        Checker.unit(target.unit or measured[0][1], unit, name)
+    found = np.array([value for value, _ in measured], np.float32)
+    _say_which_stay(found.tolist(), names)
+    wanted = _imcombine.mean_level(found) if target.level is None else np.float32(target.level)
+    return [Constant(target.zero, float(str(added)), target.words) for added in np.nan_to_num(wanted - found, nan=0.0)]
+
+
+def levels(ccds: Sequence[CCDData], scale: str, zero: str | None = None, exposure: str = "EXPTIME",
+           samples: Sequence[np.ndarray] | None = None, labels: Sequence[str] | None = None,
+           integer: bool = False) -> _imcombine.Levels:
     """Return what brings the images to one level, as IRAF does it.
 
     ``scale`` names the level that they are divided by, and ``zero`` the one that a constant brings to the mean of
     all: IRAF's ``mode``, ``median`` or ``mean`` of a sample of the unmasked pixels (``samples``, else taken from
     ``ccds``), or for ``scale`` the ``exposure`` keyword (at least 0.001 s, as IRAF). Both are relative to the mean,
     so the result has the mean level. A scale <= 0 turns scaling off with a warning, as in IRAF. ``labels`` are what
-    to call the images in an error.
+    to call the images in an error, and ``integer`` measures as IRAF does in signed 16-bit images.
     """
-    integer, names = _imcombine.is_short([ccd.data for ccd in ccds]), labels or _numbered(ccds)
+    names = labels or _numbered(ccds)
     if samples is None and {scale, zero} & set(STATISTICS):
         samples = [_imcombine.sample(ccd.data, ccd.mask) for ccd in ccds]
     if samples is not None and {scale, zero} & {"mode", "median"}:  # the mean is added up in this order then, too
         samples = [np.sort(values) for values in samples]
 
     def measured(kind: str) -> list[float]:
-        found = []
-        for name, values in zip(names, samples or [], strict=True):
-            if len(values) == 0:
-                raise ValueError(f"cannot measure the {kind} of {name}: all of its pixels are masked")
-            found.append(float(_imcombine.statistic(values, kind, integer)))
-            if not math.isfinite(found[-1]):
-                raise ValueError(f"cannot bring the images to one level: {name} has no {kind} that is a number")
-        return found
+        return [level(values, kind, integer) for values in samples or []]
 
     if scale == "exposure":
         scales = [max(0.001, _header.number(ccd.meta, exposure)) for ccd in ccds]
+    elif scale == "none":
+        scales = [1.0] * len(ccds)
     else:
-        scales = [1.0] * len(ccds) if scale == "none" else measured(scale)
-    return _imcombine.normalise(scales, None if zero == "none" else measured(zero))
+        scales = measured(scale)
+        for value, name in zip(scales, names, strict=True):
+            check_level(value, scale, name)
+    if zero is None:
+        return _imcombine.normalise(scales)
+    zeros = measured(zero)
+    _say_which_stay(zeros, names)
+    return _imcombine.normalise(scales, zeros)
 
 
 def _numbered(ccds: Sequence[CCDData]) -> list[str]:
@@ -376,7 +426,7 @@ def _imcombined(ccds: Sequence[CCDData], levels: _imcombine.Levels, **options: A
         masks = np.stack([np.zeros(ccd.shape, bool) if ccd.mask is None else np.asarray(ccd.mask, bool)
                           for ccd in ccds])
     return _imcombine.combine(np.stack([np.asarray(ccd.data, np.float32) for ccd in ccds]), masks, levels=levels,
-                              integer=_imcombine.is_short([ccd.data for ccd in ccds]), **options)
+                              **options)
 
 
 def _sigclipped(ccds: Sequence[CCDData], levels: _imcombine.Levels, method: str, lsigma: float,
@@ -407,7 +457,7 @@ def combine(
     method: str = "average",
     reject: str = "none",
     scale: str = "none",
-    zero: str = "none",
+    zero: Target | None = None,
     nlow: int = 1,
     nhigh: int = 1,
     nkeep: int = 1,
@@ -449,13 +499,14 @@ def combine(
     Checker.choice("method", method, COMBINE_METHODS)
     Checker.choice("reject", reject, REJECTIONS)
     Checker.choice("scale", scale, SCALINGS)
-    Checker.choice("zero", zero, ZERO_LEVELS)
     if not ccds:
         raise ValueError("nothing to combine")
     first, labels = ccds[0], labels or _numbered(ccds)
     for label, ccd in zip(labels, ccds, strict=True):
         Checker.shape(first.shape, ccd.shape, label)
         Checker.unit(first.unit, ccd.unit, label)
+    if zero is not None and zero.unit is not None:
+        Checker.unit(first.unit, zero.unit, str(zero.zero))
     if reject == "minmax" and nlow + nhigh >= len(ccds):
         raise ValueError(f"minmax rejection of {nlow}+{nhigh} values leaves nothing from {len(ccds)} images")
 
@@ -463,10 +514,13 @@ def combine(
         nkeep = max(0, len(ccds) + nkeep)
     if lowest is None:
         lowest = [None] * len(ccds)
-    elif scale in STATISTICS or zero in STATISTICS:
+    elif scale in STATISTICS or zero is not None:
         samples = samples or [_imcombine.sample(ccd.data, ccd.mask) for ccd in ccds]
         samples = [_raised(values, low) for values, low in zip(samples, lowest, strict=True)]
-    one_level = levels(ccds, scale, zero, exposure, samples, labels)
+    # Without zero as IRAF: it combines signed 16-bit images in whole numbers, and cuts what is behind the point.
+    integer = zero is None and _imcombine.is_short([ccd.data for ccd in ccds])
+    one_level = levels(ccds, scale, None if zero is None else zero.kind, exposure, samples, labels, integer)
+    higher = np.float32(0 if zero is None or zero.level is None else zero.level - one_level.middle)
     height, width = first.shape
     data, empty = np.empty(first.shape, np.float32), np.empty(first.shape, bool)
     step = block_lines(len(ccds), width)
@@ -480,7 +534,9 @@ def combine(
             data[lines], used = _sigclipped(block, one_level, method, lsigma, hsigma)
         else:
             data[lines], used = _imcombined(block, one_level, method=method, reject=reject, nlow=nlow, nhigh=nhigh,
-                                            nkeep=nkeep, lsigma=lsigma, hsigma=hsigma)
+                                            nkeep=nkeep, lsigma=lsigma, hsigma=hsigma, integer=integer)
+        if higher:  # only now: avsigclip works out the noise from the level
+            data[lines] += higher * (used if method == "sum" else 1)
         empty[lines] = used == 0
         there = np.full(used.shape, len(block))
         for part in block:

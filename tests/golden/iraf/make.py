@@ -91,10 +91,10 @@ def cases() -> list[tuple[Any, ...]]:
             (f"stars_masked_{method}", "stars", "avsigclip", "none", method, "goodvalue", 1, 1, 1, 3.0, 3.0, -7.0),
         ]
     rows = [(*row, "none") for row in rows]
-    for images, reject, method in product(("real", "short"), ("none", "minmax", "avsigclip"), ("average", "median")):
+    for images, reject, method in product(("real", "whole"), ("none", "minmax", "avsigclip"), ("average", "median")):
         rows.append((f"{images}_{reject}_zero_{method}", images, reject, "none", method, "none", 1, 1, 1, 3.0, 3.0, 0.0,
                      "median"))
-    for images, reject, (scale, zero) in product(("real", "short"), ("none", "avsigclip"), (
+    for images, reject, (scale, zero) in product(("real", "whole"), ("none", "avsigclip"), (
             ("mode", "mean"), ("exposure", "median"), ("median", "mode"))):
         rows.append((f"{images}_{reject}_{scale}_zero_{zero}", images, reject, scale, "average", "none", 1, 1, 1, 3.0,
                      3.0, 0.0, zero))
@@ -148,6 +148,7 @@ def combine(folder: Path) -> None:
         write(folder, f"m{k + 1}", masks[k].astype(np.int16))
         write(folder, f"r{k + 1}", real[k], **cards, BPM=f"m{k + 1}.pl")
         write(folder, f"s{k + 1}", short[k], **cards, BPM=f"m{k + 1}.pl")
+        write(folder, f"w{k + 1}", short[k].astype(np.float32), **cards, BPM=f"m{k + 1}.pl")
     stars, borders = aligned_stars()
     np.save(target / "input_stars.npy", stars)
     np.save(target / "input_borders.npy", borders)
@@ -155,8 +156,8 @@ def combine(folder: Path) -> None:
         write(folder, f"b{k + 1}", borders[k].astype(np.int16))
         write(folder, f"a{k + 1}", stars[k], EXPTIME=10.0, BPM=f"b{k + 1}.pl")
         write(folder, f"c{k + 1}", stars[k] + np.float32(SKIES[k]), EXPTIME=SKY_EXPOSURES[k], BPM=f"b{k + 1}.pl")
-    for name, prefix, count in (("real", "r", 7), ("short", "s", 7), ("three", "r", 3), ("two", "r", 2),
-                                ("stars", "a", 12), ("sky", "c", 12)):
+    for name, prefix, count in (("real", "r", 7), ("short", "s", 7), ("whole", "w", 7), ("three", "r", 3),
+                                ("two", "r", 2), ("stars", "a", 12), ("sky", "c", 12)):
         (folder / f"{name}.lis").write_text("".join(f"{prefix}{k + 1}.fits\n" for k in range(count)))
     text = "".join(" ".join(map(str, row)) + "\n" for row in cases())
     (folder / "cases.txt").write_text(text)

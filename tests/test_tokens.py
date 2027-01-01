@@ -92,7 +92,7 @@ WRITING = {
     "hedit": "{f} -k OBSERVER -v me -o {out}", "hcalc shift": "{f} --amount 1 --unit h -o {out}",
     "arith": "{f} + 3 -o {out}", "show": "{f} --output {out}.gif", "bin": "{f} --factor 2 -o {out}",
     "crop": "{f} --x 0 --y 0 --width 50 --height 50 -o {out}", "rotate": "{f} --degrees 10 -o {out}",
-    "shift": "{f} --dx 1 -o {out}", "align": "{f} -o {out}", "clean": "{f} -o {out}",
+    "shift": "{f} --dx 1 -o {out}", "align": "{f} -o {out}", "clean": "{f} -o {out}", "fix-sky": "{f} -o {out}",
     "ccdproc": "{f} --zero {zero} --dark {dark} --flat {flat} -o {out}", "combine": "{f} --output {out}.fits",
     "convert": "{f} --to cube --output {out}.fits", "from-cube": "{cube} -o {out}",
 }
@@ -196,7 +196,7 @@ def test_a_command_that_writes_says_little(command: str, images: dict[str, list[
     assert any(tmp_path.iterdir()) and 0 < len(text) <= NOTE, text
 
 
-@pytest.mark.parametrize("command", ["ccdproc", "clean", "combine"])
+@pytest.mark.parametrize("command", ["ccdproc", "clean", "combine", "fix-sky"])
 def test_what_was_done_takes_few_characters(command: str, images: dict[str, list[str]], tmp_path: Path,
                                             capsys: pytest.CaptureFixture[str]) -> None:
     """Agents measured these results themselves, with scripts of about 1000 characters each (issue #217)."""

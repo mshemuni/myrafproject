@@ -130,8 +130,8 @@ def test_combining_without_noise(night: Path, heard: Callable[[], list[str]]) ->
     pixels[7, 9] = 1500  # one pixel is hot, which only the values show
     FitsArray.from_paths([write(night / "a.fits", pixels), write(night / "b.fits", pixels + 20)]).combine(
         night / "sum.fits", method="sum")
-    assert heard() == [f"{night / 'sum.fits'}: sum of 2 images: median 1000 to 1020 -> 2020 adu, noise 0 -> 0, "
-                       "values 2020 to 3020"]
+    assert heard() == [f"{night / 'sum.fits'}: sum of 2 images brought to one mean: median 1000 to 1020 -> 2020 adu, "
+                       "noise 0 -> 0, values 2020 to 3020"]
 
 
 def test_the_noise_is_that_of_the_pixels() -> None:
@@ -169,7 +169,7 @@ def test_how_much_was_left_out(reject: Any, masked: bool, night: Path, heard: Ca
         left_out, there = left_out // 2, there - ccds[0].size // 2
     fewer = " (at least 16 at each pixel, all at 50 %)" if masked else ""
     images = FitsArray([Fits(ccd=ccd).save(night / f"in{number}.fits") for number, ccd in enumerate(ccds)])
-    images.combine(night / "out.fits", reject=reject, lsigma=3.5, hsigma=3.5)
+    images.combine(night / "out.fits", reject=reject, lsigma=3.5, hsigma=3.5, zero=None)  # the rays change the mean
     line, = heard()
     assert f": average of 17 images{fewer}, {reject} left out {100 * left_out / there:.2g} %: median " in line
     assert 995 < numbers(line)[-2] < numbers(line)[-1] < 1005  # the lowest and the highest value
@@ -192,16 +192,16 @@ def test_how_many_images_a_pixel_has(night: Path, heard: Callable[[], list[str]]
     rows, columns = np.indices(SHAPE)
     images = FitsArray([Fits(ccd=CCDData(np.full(SHAPE, value, np.float32), unit="adu", mask=beyond))
                         for value, beyond in ((100, None), (110, columns < 1), (120, (columns < 2) | (rows < 1)))])
-    images.combine(night / "out.fits")
-    images.combine(night / "out.fits", scale="median", zero="mean", overwrite=True)
+    images.combine(night / "out.fits", zero=None)
+    images.combine(night / "out.fits", scale="median", overwrite=True)
     monkeypatch.setattr(_calibration, "WORK", 1)  # the same when some lines are read after the others
-    images.combine(night / "out.fits", zero="median", reject="minmax", nlow=1, nhigh=0, overwrite=True)
+    images.combine(night / "out.fits", zero=150.0, reject="minmax", nlow=1, nhigh=0, overwrite=True)
     share = np.floor(1000 * (1 - 2 / SHAPE[1]) * (1 - 1 / SHAPE[0])) / 10
     covered = f"average of 3 images (at least 1 at each pixel, all at {share:g} %)"
     plain, both, parts = heard()
     assert f": {covered}: median " in plain
     assert f": {covered} scaled by median and brought to one mean: median " in both
-    assert f": {covered} brought to one median, minmax left out " in parts
+    assert f": {covered} brought to 150, minmax left out " in parts
 
 
 def test_nearly_all_are_not_said_to_be_all(night: Path, heard: Callable[[], list[str]]) -> None:
@@ -480,7 +480,8 @@ def test_json(night: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pyte
     assert list(json.loads(out)) == ["files", "in_place", "summary", "warnings"]
     assert lines == ["wrote 1 image(s) to done"]  # the rest is in the JSON
     out, lines = run(capsys, "combine", "zero?.fits", "--output", "mean.fits", "-f", "json")
-    assert json.loads(out)["summary"][0].startswith("mean.fits: average of 5 images: ") and lines == ["wrote mean.fits"]
+    assert json.loads(out)["summary"][0].startswith("mean.fits: average of 5 images brought to one mean: ")
+    assert lines == ["wrote mean.fits"]
 
 
 def test_the_log_does_not_say_it_again(night: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,

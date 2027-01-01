@@ -1,4 +1,4 @@
-"""Calibration commands: ``clean``, ``ccdproc``, ``combine``."""
+"""Calibration commands: ``clean``, ``ccdproc``, ``fix-sky``, ``combine``."""
 
 from __future__ import annotations
 
@@ -9,12 +9,11 @@ from typing import Any
 from myrafcli import _common
 from myraflib.choices import (
     CLEAN_TYPES, COMBINE_METHODS, COMBINE_OPTIONS, COMBINE_PRESETS, FS_MODES, PSF_MODELS, REJECTIONS, SCALINGS,
-    ZERO_LEVELS,
 )
 
 
 def register(subparsers: Any) -> None:
-    """Add ``clean``, ``ccdproc`` and ``combine``."""
+    """Add ``clean``, ``ccdproc``, ``fix-sky`` and ``combine``."""
     parser = _common.add_command(subparsers, "clean", run_clean,
                                  "Remove cosmic rays with L.A.Cosmic (ccdproc cosmicray_lacosmic).",
                                  covers=("cosmic_clean",))
@@ -68,6 +67,18 @@ def register(subparsers: Any) -> None:
         '--flat master/flat.fits -o reduced',
     )
 
+    parser = _common.add_command(subparsers, "fix-sky", run_fix_sky,
+                                 "Bring the sky of images to one level, by adding a constant to each.",
+                                 covers=("fix_sky",))
+    _common.add_files(parser)
+    add_zero(parser, "which level", "mean")
+    _common.add_output(parser)
+    _common.add_examples(
+        parser,
+        'myraf fix-sky "reduced/*.fits" -o same-sky',
+        'myraf fix-sky "reduced/*.fits" --zero 0.0 -o without-sky',
+    )
+
     parser = _common.add_command(
         subparsers, "combine", run_combine,
         "Combine images into one, like IRAF imcombine, zerocombine, darkcombine and flatcombine.",
@@ -79,8 +90,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--method", choices=COMBINE_METHODS, help="how pixels are combined")
     parser.add_argument("--reject", choices=REJECTIONS, help="which pixels are rejected first")
     parser.add_argument("--scale", choices=SCALINGS, help="how images are scaled first")
-    parser.add_argument("--zero", choices=ZERO_LEVELS,
-                        help="bring the sky of aligned images to one level first, by adding a constant to each")
+    add_zero(parser, "bring the sky of the images to one level first", "mean; none with the other --kind")
     parser.add_argument("--nlow", type=int, help="minmax: lowest values rejected")
     parser.add_argument("--nhigh", type=int, help="minmax: highest values rejected")
     parser.add_argument("--nkeep", type=int, help="the fewest values kept")
@@ -98,8 +108,16 @@ def register(subparsers: Any) -> None:
     _common.add_examples(
         parser,
         'myraf combine "night/zero*.fits" --kind zero --output master/zero.fits',
-        'myraf combine "aligned/*.fits" --zero median --output deep.fits',
+        'myraf combine "aligned/*.fits" --output deep.fits',
     )
+
+
+def add_zero(parser: argparse.ArgumentParser, help: str, default: str) -> None:
+    """Add ``--zero``, the level that the sky of the images gets; ``Fixer.sky_level`` reads it."""
+    parser.add_argument("--zero", metavar="LEVEL",
+                        help=f"{help}: mean, median or mode (the mean of what all images have), a number with a point "
+                             "(this level), a whole number (that of this image, from 0), a file (that of its image), "
+                             f"or none (default: {default})")
 
 
 def run_clean(args: argparse.Namespace) -> int:
@@ -126,8 +144,20 @@ def run_ccdproc(args: argparse.Namespace) -> int:
         zero, dark, flat, exposure=exposure, force=args.force, save_to=save_to))
 
 
+def run_fix_sky(args: argparse.Namespace) -> int:
+    from myraflib.utils import Fixer
+
+    level = {} if args.zero is None else {"zero": Fixer.sky_level(args.zero)}
+    return _common.write_images(args, _common.load(args), lambda images, save_to: images.fix_sky(
+        **level, save_to=save_to))
+
+
 def run_combine(args: argparse.Namespace) -> int:
+    from myraflib.utils import Fixer
+
     options = {name: getattr(args, name) for name in COMBINE_OPTIONS if getattr(args, name) is not None}
+    if args.zero is not None:
+        options["zero"] = Fixer.sky_level(args.zero)
     if args.minreplace is not None:
         if args.kind != "flat":
             raise _common.UsageError("--minreplace is for --kind flat only")

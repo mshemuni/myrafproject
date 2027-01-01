@@ -128,6 +128,6 @@ def test_the_docs_have_all_of_a_public_module(name: str) -> None:
 def test_nothing_in_the_library_imports_the_public_lists() -> None:
     """``positions`` and ``files`` import the library, so it must not import them; the choices import nothing."""
     used = {name for path in LIBRARY for _, name in taken(path.read_text(encoding="utf-8"))}
-    assert not {name for name in used if name.split(".")[1] in ("positions", "files")}
+    assert not {name for name in used if name.startswith(("myraflib.positions", "myraflib.files"))}
     code = "import sys, myraflib.choices; print(*sorted(name for name in sys.modules if name in ('numpy', 'astropy')))"
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split() == []

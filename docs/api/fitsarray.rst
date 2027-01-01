@@ -118,6 +118,7 @@ Calibration
    FitsArray.dark_correction
    FitsArray.flat_correction
    FitsArray.cosmic_clean
+   FitsArray.fix_sky
 
 Sky background, sources and stars
 ---------------------------------

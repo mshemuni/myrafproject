@@ -40,7 +40,7 @@ One by one (also `--kind dark`, `flat`):
 
 ## Align, combine, measure stars
     myraf align "done/*.fits" -o aligned
-    myraf combine "aligned/*.fits" --zero median --output sum.fits
+    myraf combine "aligned/*.fits" --output sum.fits
     myraf daofind sum.fits --fwhm 5 --threshold 10 --save stars.ecsv --limit 5 -f compact
     myraf phot sum.fits -p stars.ecsv -a 3 5 --wide --itime EXPTIME --epadu GAIN --save phot.ecsv --sort mag_5 --limit 9 -f compact
     myraf background sum.fits
@@ -58,7 +58,7 @@ A row per image: `bjd` (TDB, mid-exposure), `airmass`, `dmag` (star minus compar
     myraf crop "done/*.fits" --x 20 --y 30 --width 100 --height 80 -o cropped
     myraf bin "cropped/*.fits" --factor 2 -o binned
     myraf arith "done/*.fits" sub sum.fits -o difference
-Also `arith FILE div 2`, `rotate -d 90`, `shift --dx 3.5 --dy -2`. `map2sky` and `solve` need the internet.
+Also `arith FILE div 2`, `fix-sky`, `rotate -d 90`, `shift --dx 3.5 --dy -2`. `map2sky` and `solve` need the internet.
 
 ## Pictures, videos, cubes
     myraf convert sum.fits --to png --output sum.png

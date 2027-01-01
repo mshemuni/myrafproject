@@ -184,26 +184,34 @@ def test_statistic() -> None:
 
 
 def test_normalise(caplog: pytest.LogCaptureFixture) -> None:
-    scales, zeros, used, in_sigma = _imcombine.normalise([10, 20, 30])
+    scales, zeros, _, used, in_sigma = _imcombine.normalise([10, 20, 30])
     assert np.allclose(scales, [0.5, 1, 1.5]) and not zeros.any() and used and in_sigma
-    _, _, used, in_sigma = _imcombine.normalise([100, 105])
+    used, in_sigma = _imcombine.normalise([100, 105])[3:]
     assert used and not in_sigma  # within 10% of 1
-    assert _imcombine.normalise([5, 5])[2:] == (False, False)
+    assert _imcombine.normalise([5, 5])[3:] == (False, False)
     with caplog.at_level(logging.WARNING):
-        scales, _, used, _ = _imcombine.normalise([0, 10])
+        scales, _, _, used, _ = _imcombine.normalise([0, 10])
     assert np.all(scales == 1) and not used and "ignoring scaling" in caplog.text
 
 
 def test_normalise_with_a_constant() -> None:
-    scales, zeros, used, in_sigma = _imcombine.normalise(np.ones(3), [174, 186, 198])
-    assert scales.tolist() == [1, 1, 1] and zeros.tolist() == [-12, 0, 12]  # all get the mean
+    scales, zeros, middle, used, in_sigma = _imcombine.normalise(np.ones(3), [174, 186, 198])
+    assert scales.tolist() == [1, 1, 1] and zeros.tolist() == [-12, 0, 12] and middle == 186  # all get the mean
     assert used and not in_sigma  # as in IRAF, which looks at the offsets only when there are scales
-    scales, zeros, _, in_sigma = _imcombine.normalise([95, 105], [100, 200])
+    scales, zeros, _, _, in_sigma = _imcombine.normalise([95, 105], [100, 200])
     assert np.allclose(scales, [0.95, 1.05]) and np.allclose(zeros, [-42.606, 42.606], atol=1e-3)
     assert in_sigma  # the scales are within 10%, but not the offsets
     assert not _imcombine.normalise([95, 105], [190, 205]).in_sigma
-    _, zeros, used, _ = _imcombine.normalise(np.ones(7), np.full(7, 0.1))
+    _, zeros, middle, used, _ = _imcombine.normalise(np.ones(7), np.full(7, 0.1))
     assert not zeros.any() and not used  # equal levels, of which the mean in float32 is another number
+    assert middle == np.float32(0.1)
+
+
+def test_an_image_without_a_level_changes_nothing_for_the_others() -> None:
+    _, zeros, middle, used, _ = _imcombine.normalise(np.ones(3), [174, np.nan, 198])
+    assert zeros.tolist() == [-12, 0, 12] and middle == 186 and used
+    _, zeros, middle, used, _ = _imcombine.normalise(np.ones(2), [np.nan, np.nan])
+    assert zeros.tolist() == [0, 0] and middle == 0 and not used
 
 
 def test_mean_exposure() -> None:
@@ -320,7 +328,7 @@ def test_combine_methods_masks_and_blank() -> None:
 def test_combine_scales_and_truncates_integers() -> None:
     cube = np.array([[[10]], [[21]]], np.float32)
     scales = np.array([1.0, 2.0], np.float32)
-    levels = _imcombine.Levels(scales, np.zeros(2, np.float32), True, True)
+    levels = _imcombine.Levels(scales, np.zeros(2, np.float32), np.float32(0), True, True)
     real, _ = _imcombine.combine(cube, None, "average", "none", levels)
     assert real[0, 0] == F32(10.25)  # (10 + 10.5) / 2
     short, _ = _imcombine.combine(cube, None, "average", "none", levels, integer=True)

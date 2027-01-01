@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+from astropy import units as u
 from astropy.io import fits
 from astropy.nddata import CCDData
 
@@ -76,6 +77,10 @@ class StoredImage:
         """Return the pixels that IRAF measures the level of the image from."""
         ccd = self._loaded()
         return _imcombine.sample(ccd.data, ccd.mask)
+
+    def _level(self, kind: str) -> tuple[float, u.UnitBase]:
+        """Return the level of the image, its ``mean``, ``median`` or ``mode`` as IRAF measures it, and its unit."""
+        return _calibration.level(self._sample(), kind), self._loaded().unit
 
     def _is_loaded(self) -> bool:
         """Return True if the pixels are in memory (always, for an image with no file)."""
