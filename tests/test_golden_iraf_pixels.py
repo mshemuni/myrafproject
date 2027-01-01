@@ -30,6 +30,10 @@ def _image(name: str, **cards: Any) -> Fits:
 
 def _stack(images: str, masked: bool = False) -> FitsArray:
     """The images of one ``.lis`` file of ``golden/iraf/make.py``."""
+    if images == "stars":
+        pixels, masks = _golden("combine/input_stars"), _golden("combine/input_borders")
+        return FitsArray([Fits(ccd=CCDData(pixels[k], unit="adu", mask=masks[k] if masked else None))
+                          for k in range(len(pixels))])
     pixels = _golden("combine/input_short" if images == "short" else "combine/input_real")
     masks = _golden("combine/input_masks")
     count = {"three": 3, "two": 2}.get(images, 7)

@@ -308,7 +308,7 @@ def avsigclip(d: Array, ids: Index, n: Index, scales: Array, doscale1: bool, sig
             r_high = ((d - med[None, :]) / spread).astype(np.float32)
         window = (rows >= nl[None, :]) & (rows <= n2[None, :])
         first, found = _first_true(window & (r_low <= lo))
-        new_nl = np.where(run, np.where(found, first + 1, n2 + 1), nl)
+        new_nl = np.where(run, np.where(found, first + 1, np.maximum(nl, n2 + 1)), nl)  # nl never falls
         window = (rows >= new_nl[None, :]) & (rows <= nh[None, :])
         keep_high = window & (r_high <= hi)
         last = nvals - 1 - np.argmax(keep_high[::-1], axis=0)

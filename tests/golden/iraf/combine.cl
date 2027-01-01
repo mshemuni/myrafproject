@@ -1,5 +1,6 @@
 # IRAF 2.18.1 "combine" outputs for the reference set. Run by make.py in a folder that has the inputs
-# (r1..r7.fits real, s1..s7.fits 16-bit integer, m1..m7.fits their masks) and cases.txt.
+# (r1..r7.fits real, s1..s7.fits 16-bit integer, m1..m7.fits their masks; a1..a12.fits with stars, b1..b12.fits
+# their masks) and cases.txt.
 # Parameters not given here have IRAF's defaults (mclip=yes, sigscale=0.1, grow=0, weight and zero none).
 string cname, cimages, creject, cscale, cmethod, cmask
 int clow, chigh, ckeep
@@ -12,6 +13,8 @@ ccdred.instrument = ""
 ccdred.pixeltype = "real real"
 for (i = 1; i <= 7; i += 1)
     imcopy ("m"//i//".fits", "m"//i//".pl", verbose=no)
+for (i = 1; i <= 12; i += 1)
+    imcopy ("b"//i//".fits", "b"//i//".pl", verbose=no)
 
 list = "cases.txt"
 while (fscan (list, cname, cimages, creject, cscale, cmethod, cmask, clow, chigh, ckeep, clsig, chsig, cblank) != EOF) {

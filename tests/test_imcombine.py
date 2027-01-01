@@ -260,6 +260,16 @@ def test_avsigclip_drops_an_outlier() -> None:
     assert median[0, 0] == F32(101.5)
 
 
+def test_avsigclip_ends_when_it_leaves_out_more_low_values_than_it_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As at the edge of a star on aligned images. It took such values back and left them out again, for ever (#245)."""
+    cube = np.random.default_rng(1).normal(100, 1, (9, 1, 300)).astype(np.float32)
+    cube[:, 0, 150] = [100, 900, 501, 100, 100, 500, 900, 502, 100]
+    scale, rounds = _imcombine._sigma_scale, iter(range(9))  # each round leaves out one value or more
+    monkeypatch.setattr(_imcombine, "_sigma_scale", lambda *given: (next(rounds), scale(*given))[1])
+    data, counts = _imcombine.combine(cube, None, "average", "avsigclip", np.ones(9, np.float32), False, False)
+    assert counts[0, 150] == 3 and data[0, 150] == F32(501)
+
+
 def test_avsigclip_skipped_for_too_few_images() -> None:
     cube = np.array([[[1.0]], [[1000.0]]], np.float32)
     data, counts = _imcombine.combine(cube, None, "average", "avsigclip", np.ones(2, np.float32), False, False)

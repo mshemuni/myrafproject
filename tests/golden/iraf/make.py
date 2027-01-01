@@ -31,6 +31,8 @@ TIMES = [  # DATE-OBS, EXPTIME, RA, DEC
     ("2026-12-26T03:30:00.00", 900.0, "12:30:49.42", "+12:23:28.0"),
 ]
 
+STARS = [(20.0, 4.0, 900.0), (62.5, 4.5, 4000.0), (100.0, 3.0, 2000.0), (131.0, 5.0, 6000.0)]  # x, y, brightest pixel
+
 # Counted from 0: 5 and 3 pixels from the first and second star, the middle of the sixth, in the ring of the fourth.
 BAD_PIXELS = [(25, 19), (49, 20), (55, 53), (33, 46)]
 
@@ -80,7 +82,30 @@ def cases() -> list[tuple[Any, ...]]:
             (f"clip_three_{method}", "three", "avsigclip", "none", method, "none", 1, 1, 1, 1.0, 1.0, 0.0),
             (f"clip_two_{method}", "two", "avsigclip", "mode", method, "none", 1, 1, 1, 1.0, 1.0, 0.0),
         ]
+    for method in ("average", "median"):
+        rows += [
+            (f"stars_{method}", "stars", "avsigclip", "none", method, "none", 1, 1, 1, 3.0, 3.0, 0.0),
+            (f"stars_keep5_{method}", "stars", "avsigclip", "none", method, "none", 1, 1, 5, 1.5, 1.0, 0.0),
+            (f"stars_masked_{method}", "stars", "avsigclip", "none", method, "goodvalue", 1, 1, 1, 3.0, 3.0, -7.0),
+        ]
     return rows
+
+
+def aligned_stars() -> tuple[Any, Any]:
+    """Return twelve images with stars that are not quite at the same place, and what lies beyond the border of each.
+
+    At the edge of a star the values of a pixel lie far apart, and clipping leaves out more low ones than it keeps.
+    """
+    rng = np.random.default_rng(303)
+    rows, columns = np.indices((9, 150))
+    images, beyond = [], []
+    for _ in range(12):
+        dx, dy = rng.normal(0, 0.4, 2)
+        light = sum(peak * np.exp(-((columns - x - dx) ** 2 + (rows - y - dy) ** 2) / 4.5) for x, y, peak in STARS)
+        images.append(rng.normal(rng.uniform(190, 210) + light, np.sqrt(200 + light)))
+        left, top = rng.integers(0, 5, 2)
+        beyond.append((columns < left) | (rows >= 9 - top))
+    return np.array(images, np.float32), np.array(beyond)
 
 
 def combine(folder: Path) -> None:
@@ -104,7 +129,14 @@ def combine(folder: Path) -> None:
         write(folder, f"m{k + 1}", masks[k].astype(np.int16))
         write(folder, f"r{k + 1}", real[k], **cards, BPM=f"m{k + 1}.pl")
         write(folder, f"s{k + 1}", short[k], **cards, BPM=f"m{k + 1}.pl")
-    for name, prefix, count in (("real", "r", 7), ("short", "s", 7), ("three", "r", 3), ("two", "r", 2)):
+    stars, borders = aligned_stars()
+    np.save(target / "input_stars.npy", stars)
+    np.save(target / "input_borders.npy", borders)
+    for k in range(12):
+        write(folder, f"b{k + 1}", borders[k].astype(np.int16))
+        write(folder, f"a{k + 1}", stars[k], EXPTIME=10.0, BPM=f"b{k + 1}.pl")
+    for name, prefix, count in (("real", "r", 7), ("short", "s", 7), ("three", "r", 3), ("two", "r", 2),
+                                ("stars", "a", 12)):
         (folder / f"{name}.lis").write_text("".join(f"{prefix}{k + 1}.fits\n" for k in range(count)))
     text = "".join(" ".join(map(str, row)) + "\n" for row in cases())
     (folder / "cases.txt").write_text(text)
