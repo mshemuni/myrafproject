@@ -211,7 +211,7 @@ def test_cosmic_rays_and_the_star_they_hit(night: Path, heard: Callable[[], list
     before, after = fits.getdata(night / "field0.fits"), fits.getdata(night / "clean" / "field0.fits")
     pixels = np.count_nonzero(before != after)
     told = re.fullmatch(rf"field0\.fits: 6 cosmic rays, {pixels} pixels \({100 * pixels / before.size:.2g} %\), "
-                        r"1 star hit: \((\d+), (\d+)\)", line)
+                        r"1 star hit, filled from its profile: \((\d+), (\d+)\)", line)
     assert told, line
     assert np.hypot(int(told[1]) - STARS[2][0], int(told[2]) - STARS[2][1]) < 2
 
@@ -230,7 +230,7 @@ def test_cosmic_rays_of_many_images(night: Path, heard: Callable[[], list[str]])
     share = [100 * np.count_nonzero(fits.getdata(path) != fits.getdata(night / "clean" / path.name)) / math.prod(SHAPE)
              for path in night.glob("field*.fits")]
     assert line == (f"4 images: 1 to 3 cosmic rays, {min(share):.2g} to {max(share):.2g} % of the pixels, "
-                    "0 to 1 stars hit")
+                    "0 to 1 stars hit, filled from their profiles")
 
 
 def test_the_stars_that_were_hit() -> None:
@@ -258,13 +258,32 @@ def test_stars_without_a_peak_or_pixels() -> None:
     assert rays == 4 and 35 <= x <= 45 and 25 <= y <= 35
 
 
-def test_more_stars_than_a_line_names() -> None:
-    text = _summary.Cleaned.text
-    stars = tuple((number, 7) for number in range(5))
-    assert text([_summary.Cleaned(9, 20, 0.123, stars)]) == (
-        "9 cosmic rays, 20 pixels (0.12 %), 5 stars hit: (0, 7), (1, 7), (2, 7), ...")
-    assert text([_summary.Cleaned(1, 1, 0.0001, stars[:2])]) == (
-        "1 cosmic ray, 1 pixel (0.0001 %), 2 stars hit: (0, 7), (1, 7)")
+@pytest.mark.parametrize("stars, others, told", [
+    (0, 0, "no star hit"),
+    (1, 0, "1 star hit, filled from its profile: (0, 7)"),
+    (5, 0, "5 stars hit, filled from their profiles: (0, 7), (1, 7), (2, 7), ..."),
+    (0, 1, "1 star hit: (0, 9)"),
+    (0, 4, "4 stars hit: (0, 9), (1, 9), (2, 9), ..."),
+    (1, 1, "2 stars hit, 1 filled from its profile: (0, 7), 1 from the pixels around: (0, 9)"),
+    (2, 4, "6 stars hit, 2 filled from their profiles: (0, 7), (1, 7), 4 from the pixels around: (0, 9), (1, 9), "
+           "(2, 9), ..."),
+])
+def test_how_the_stars_were_filled(stars: int, others: int, told: str) -> None:
+    hit = [tuple((number, y) for number in range(count)) for count, y in ((stars, 7), (others, 9))]
+    assert _summary.Cleaned.text([_summary.Cleaned(9, 20, 0.123, *hit)]) == f"9 cosmic rays, 20 pixels (0.12 %), {told}"
+    assert _summary.Cleaned.text([_summary.Cleaned(1, 1, 0.0001, *hit)]) == f"1 cosmic ray, 1 pixel (0.0001 %), {told}"
+
+
+@pytest.mark.parametrize("images, told", [
+    ([(0, 0), (0, 0)], "no star hit"),
+    ([(1, 0), (1, 0)], "1 star hit, filled from its profile"),
+    ([(0, 0), (2, 0)], "0 to 2 stars hit, filled from their profiles"),
+    ([(0, 1), (0, 3)], "1 to 3 stars hit"),
+    ([(1, 0), (2, 1)], "1 to 3 stars hit, 1 to 2 filled from their profiles"),
+])
+def test_how_the_stars_of_many_images_were_filled(images: list[tuple[int, int]], told: str) -> None:
+    cleaned = [_summary.Cleaned(4, 9, 0.5, ((1, 1),) * stars, ((2, 2),) * others) for stars, others in images]
+    assert _summary.Cleaned.text(cleaned) == f"4 cosmic rays, 0.5 % of the pixels, {told}"
 
 
 # ----- in words ---------------------------------------------------------------------------------------
@@ -414,7 +433,7 @@ def test_the_commands_say_it_themselves(night: Path, capsys: pytest.CaptureFixtu
     _, lines = run(capsys, "ccdproc", "done/*.fits", "--dark", "master-dark.fits")
     assert [line.partition(":")[0] for line in lines] == ["sky0.fits", "sky1.fits", "changed 2 image(s) in place"]
     _, lines = run(capsys, "clean", "sky?.fits", "-o", "clean", "--overwrite")
-    assert lines == ["5 images: 0 cosmic rays, 0 % of the pixels, 0 stars hit", "wrote 5 image(s) to clean"]
+    assert lines == ["5 images: 0 cosmic rays, 0 % of the pixels, no star hit", "wrote 5 image(s) to clean"]
 
 
 def test_quiet(night: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:

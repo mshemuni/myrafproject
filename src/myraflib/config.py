@@ -103,7 +103,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "cosmic_clean": {
             "sigclip": 4.5, "sigfrac": 0.3, "objlim": 5.0, "gain": 1.0, "readnoise": 6.5, "satlevel": 65535.0,
             "niter": 4, "sepmed": True, "cleantype": 2, "fsmode": 0, "psfmodel": 0, "psffwhm": 2.5, "psfsize": 7,
-            "psfbeta": 4.765, "gain_apply": True,
+            "psfbeta": 4.765, "gain_apply": True, "stars": True,
         },
         # save: the Astrometry form stores the key; timeout: seconds for each image; simbad_server: the one
         # map_to_sky asks, a name of astroquery.simbad.conf.servers_list

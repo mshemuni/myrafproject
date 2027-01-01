@@ -43,6 +43,9 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--psfbeta", type=float, default=4.765, help="Moffat beta (default: 4.765)")
     parser.add_argument("--gain-apply", action=argparse.BooleanOptionalAction, default=True,
                         help="return the image in electrons, multiplied by --gain (default: yes)")
+    parser.add_argument("--stars", action=argparse.BooleanOptionalAction, default=True,
+                        help="find and fill the pixels of a star by its own profile, so that stars that were hit keep "
+                             "their brightness; without it L.A.Cosmic alone (default: yes)")
     _common.add_output(parser)
     _common.add_examples(parser, 'myraf clean "reduced/*.fits" --gain 1.5 --readnoise 6 -o cleaned')
 
@@ -103,7 +106,7 @@ def run_clean(args: argparse.Namespace) -> int:
     images = _common.load(args)
     options = {name: getattr(args, name) for name in (
         "sigclip", "sigfrac", "objlim", "gain", "readnoise", "satlevel", "niter", "sepmed", "cleantype", "fsmode",
-        "psfmodel", "psffwhm", "psfsize", "psfbeta", "gain_apply")}
+        "psfmodel", "psffwhm", "psfsize", "psfbeta", "gain_apply", "stars")}
     return _common.write_images(args, images, lambda images, save_to: images.cosmic_clean(
         **options, psfk=psfk, save_to=save_to))
 

@@ -15,6 +15,7 @@ Flats are combined after their dead pixels were raised to a lowest value, IRAF's
 from __future__ import annotations
 
 import math
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from numbers import Real
 from pathlib import Path
@@ -22,11 +23,13 @@ from typing import Any
 
 import ccdproc
 import numpy as np
+import numpy.typing as npt
 from astropy import units as u
 from astropy.io import fits
 from astropy.nddata import CCDData, InverseVariance, NDUncertainty, VarianceUncertainty
+from scipy import ndimage
 
-from myraflib import _header, _imcombine, _log, _storage
+from myraflib import _detection, _header, _imcombine, _log, _profiles, _storage
 from myraflib._ccd import ccd_like
 from myraflib.choices import COMBINE_METHODS, REJECTIONS, SCALINGS, STATISTICS
 from myraflib.errors import HeaderKeyError
@@ -37,7 +40,10 @@ logger = _log.logger(__name__)
 ZERO_KEY, DARK_KEY, FLAT_KEY = "ZEROCOR", "DARKCOR", "FLATCOR"
 EXPOSURE_KEYS = ("DARKTIME", "EXPTIME")
 MARGIN = 20  # pixels added on every side while cosmic rays are cleaned; more give the same result
+LEAST_NOISE = 0.1  # of what gain and read noise say: an image with few values may seem to have no noise at all
 
+Floats = npt.NDArray[np.float64]
+Flags = npt.NDArray[np.bool_]
 Outline = tuple[Mapping[str, Any], tuple[int, ...], u.UnitBase]  # an image's header, shape and unit
 
 WORK = 2 ** 18  # values that combine works on at a time; more of them take more memory, and longer
@@ -149,8 +155,12 @@ def report_dead(flat: CCDData, flat_name: str) -> None:
 # ----- cosmic rays ---------------------------------------------------------------
 
 
-def cosmic_clean(ccd: CCDData, **params: Any) -> tuple[CCDData, np.ndarray]:
+def cosmic_clean(ccd: CCDData, stars: bool = True, **params: Any) -> tuple[CCDData, Flags, Flags]:
     """Return ``ccd`` cleaned with L.A.Cosmic (astroscrappy, through ccdproc), and which pixels were hit.
+
+    The last image says which pixels belong to a star whose profile is known. With
+    ``stars`` the light of those is taken off before L.A.Cosmic looks for rays, and
+    their pixels that were hit are filled from the profile: see ``_profiles``.
 
     ``params`` go to ``ccdproc.cosmicray_lacosmic`` unchanged. The mask stays
     as it was: ccdproc adds the repaired pixels to it, but then photometry would
@@ -162,6 +172,8 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> tuple[CCDData, np.ndarray]:
     repeated on every side first, as IRAF's filters do, and cut off afterwards.
     Only the pixels that it found are changed. ``cleantype="median"`` is done as
     ``"medmask"``: astroscrappy 1.3.0 counts wrong there, and writes about 0.
+    Pixels without a value are masked for it, with the value of the nearest one
+    that has one, or what it fills beside them would have no value either.
     With ``gain_apply`` the pixels and the uncertainty are multiplied by the
     gain and are in electrons; without it both stay as they are.
     """
@@ -176,18 +188,65 @@ def cosmic_clean(ccd: CCDData, **params: Any) -> tuple[CCDData, np.ndarray]:
     if params.get("cleantype") == "median":
         params["cleantype"] = "medmask"
     data, mask = np.asarray(ccd.data, dtype=np.float64), None if ccd.mask is None else np.array(ccd.mask, dtype=bool)
-    larger = CCDData(np.pad(data, margin, mode="edge"), unit=ccd.unit,
-                     mask=None if mask is None else np.pad(mask, margin, mode="edge"))
-    result = ccdproc.cosmicray_lacosmic(larger, **params)
-    inside = (slice(margin, -margin),) * data.ndim
-    hit = result.mask[inside] if mask is None else result.mask[inside] & ~mask
+    there = np.isfinite(data)
+    usable = there if mask is None else there & ~mask
+    larger = CCDData(np.pad(_with_values(data, there), margin, mode="edge"), unit=ccd.unit,
+                     mask=None if usable.all() else np.pad(~usable, margin, mode="edge"))
     # The unit and the uncertainty are ours: ccdproc multiplies the unit by the gain's in every case, and
     # leaves the uncertainty as it was.
     applied = params.get("gain_apply", True)
     unit = ccd.unit * u.electron / u.adu if applied and not ccd.unit.is_equivalent(u.electron) else ccd.unit
     factor = params.get("gain", 1.0) if applied else 1.0
-    return ccd_like(ccd, np.where(hit, result.data[inside], data * factor).astype(np.float32), unit=unit, mask=mask,
-                    uncertainty=_scaled(ccd.uncertainty, factor)), hit
+
+    def search(**more: Any) -> tuple[np.ndarray, Flags]:
+        """Return the pixels as L.A.Cosmic fills them, in the unit of the result, and which were hit."""
+        result = ccdproc.cosmicray_lacosmic(larger, **{**params, **more})
+        inside = (slice(margin, -margin),) * data.ndim
+        return result.data[inside], result.mask[inside] & usable
+
+    near = np.zeros(data.shape, dtype=bool)
+    exposure = _exposure(data, usable, search, factor, params) if stars and usable.any() else None
+    known = None if exposure is None else _profiles.stars(exposure)
+    if exposure is None or known is None:
+        filled, hit = search()
+    else:
+        filled, hit = search(inbkg=np.pad(known.light, margin, mode="edge").astype(np.float32))
+        limit = params.get("sigclip", 4.5)
+        hit, near = _profiles.hits(exposure, known, hit, limit, limit * params.get("sigfrac", 0.3))
+        filled = np.where(near, (known.sky + known.light) * factor, filled)
+    return ccd_like(ccd, np.where(hit, filled, data * factor).astype(np.float32), unit=unit, mask=mask,
+                    uncertainty=_scaled(ccd.uncertainty, factor)), hit, near
+
+
+def _with_values(data: Floats, there: Flags) -> Floats:
+    """Return ``data`` with the value of the nearest pixel that has one in those that have none."""
+    if there.all() or not there.any():
+        return data
+    nearest = ndimage.distance_transform_edt(~there, return_distances=False, return_indices=True)
+    return np.asarray(data[tuple(nearest)])
+
+
+def _exposure(data: Floats, usable: Flags, search: Callable[..., tuple[np.ndarray, Flags]], factor: float,
+              params: Mapping[str, Any]) -> _profiles.Exposure:
+    """Return what is known of an image after one round of L.A.Cosmic.
+
+    More rounds would take sharp stars beside a ray for a part of it. The sky is that of :mod:`_detection`, or one
+    value for the whole image where photutils finds no sky, as too much is covered by stars.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # the second search warns again
+        filled, hit = search(niter=1)
+    clean = np.where(usable, np.where(hit, filled / factor, data), 0.0)
+    try:
+        background = _detection.background(CCDData(clean, unit=u.adu, mask=~usable))
+        sky, noise = np.asarray(background.background), np.asarray(background.background_rms)
+    except ValueError:
+        middle = np.median(clean[usable])
+        sky = np.full(data.shape, middle)
+        noise = np.full(data.shape, 1.4826 * np.median(np.abs(clean[usable] - middle)))
+    gain = params.get("gain", 1.0)
+    least = np.sqrt(np.maximum(sky, 0) * gain + params.get("readnoise", 6.5) ** 2) / gain * LEAST_NOISE + 1e-30
+    return _profiles.Exposure(data, clean, hit, usable, sky, np.maximum(noise, least), gain)
 
 
 def _scaled(uncertainty: NDUncertainty | None, factor: float) -> NDUncertainty | None:

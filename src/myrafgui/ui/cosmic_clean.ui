@@ -425,6 +425,16 @@
      </property>
     </widget>
    </item>
+   <item>
+    <widget class="QCheckBox" name="stars">
+     <property name="text">
+      <string>Fill stars from their own profiles</string>
+     </property>
+     <property name="toolTip">
+      <string>Stars that were hit keep their brightness; without it L.A.Cosmic alone (stars)</string>
+     </property>
+    </widget>
+   </item>
   </layout>
  </widget>
  <resources/>

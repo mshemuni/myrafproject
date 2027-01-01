@@ -521,9 +521,11 @@ def test_clean(capsys: pytest.CaptureFixture[str], star_file: Path, tmp_path: Pa
     assert code == 0, err
     entry = Fits.from_path(tmp_path / "out" / "stars.fits").history()[-1]
     assert "sepmed=False" in entry and "gain_apply=False" in entry and "psfk=array(shape=(3, 3)" in entry
-    code, _, err = run(capsys, "clean", str(star_file), "--niter", "1", "--psfk", str(npy), "-o",
+    assert "stars=True" in entry
+    code, _, err = run(capsys, "clean", str(star_file), "--no-stars", "--niter", "1", "--psfk", str(npy), "-o",
                        str(tmp_path / "npy"))
     assert code == 0, err
+    assert "stars=False" in Fits.from_path(tmp_path / "npy" / "stars.fits").history()[-1]
 
 
 # ----- detection and photometry -------------------------------------------------------

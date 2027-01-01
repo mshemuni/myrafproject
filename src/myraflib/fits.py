@@ -698,14 +698,21 @@ class Fits(StoredImage, Operators):
         readnoise: float = 6.5, satlevel: float = 65535.0, niter: int = 4,
         sepmed: bool = True, cleantype: CleanType = "meanmask", fsmode: FsMode = "median", psfmodel: PsfModel = "gauss",
         psffwhm: float = 2.5, psfsize: int = 7, psfk: npt.ArrayLike | None = None, psfbeta: float = 4.765,
-        gain_apply: bool = True, save_to: str | Path | None = None,
+        gain_apply: bool = True, stars: bool = True, save_to: str | Path | None = None,
     ) -> Fits:
         """Remove cosmic rays with L.A.Cosmic (van Dokkum 2001), as astroscrappy and ccdproc do it.
 
-        The pixels that were hit get a value from their neighbours, and are measured like all others.
-        The others only get the gain, if it is applied; pixels that are masked already are never repaired.
-        Cosmic rays at the border are found, too: the image is searched with its outer pixels repeated
-        around it.
+        The pixels that were hit get a value from the pixels around them, and are measured like all
+        others. The others only get the gain, if it is applied; pixels that are masked already, or have no
+        value, are never repaired. Cosmic rays at the border are found, too: the image is searched with its
+        outer pixels repeated around it.
+
+        Stars that were hit keep their brightness: their pixels get the light that the star's own profile
+        has there. For that the profiles of the stars are measured first, as IRAF's ``daophot`` does it, and
+        cosmic rays are searched in what is left without the light of the stars. ``stars=False`` is
+        L.A.Cosmic alone, as in other programs; an image without stars, such as a spectrum, is cleaned like
+        that, too.
+
         The options are those of :func:`ccdproc.cosmicray_lacosmic`, where all are described.
         Those that matter most:
 
@@ -726,10 +733,10 @@ class Fits(StoredImage, Operators):
             "satlevel": satlevel, "niter": niter, "sepmed": sepmed, "cleantype": cleantype,
             "fsmode": fsmode, "psfmodel": psfmodel, "psffwhm": psffwhm, "psfsize": psfsize,
             "psfk": None if psfk is None else np.asarray(psfk, dtype=np.float32), "psfbeta": psfbeta,
-            "gain_apply": gain_apply,
+            "gain_apply": gain_apply, "stars": stars,
         }
-        result, hit = _calibration.cosmic_clean(self._loaded(), **params)
-        _summary.cleaned(self.label, result, hit)
+        result, hit, near = _calibration.cosmic_clean(self._loaded(), **params)
+        _summary.cleaned(self.label, result, hit, near)
         return self._derived(result, "cosmic_clean", params)
 
     # ----- detection ----------------------------------------------------

@@ -5,7 +5,7 @@ when somebody listens to that logger. The numbers of an image wait in ``_log``, 
 the operation is over. Then the classes here put them into words::
 
     object-00.fits: zero, 0.5 x dark, flat: median 1435 -> 427.8 adu, corners/middle 0.942 -> 0.999
-    25 images: 52 to 71 cosmic rays, 0.19 to 0.25 % of the pixels, 0 to 3 stars hit
+    25 images: 52 to 71 cosmic rays, 0.19 to 0.25 % of the pixels, 0 to 3 stars hit, filled from their profiles
 
 The numbers are for a look, not for more work with them: they come from some of the pixels of a large image.
 """
@@ -38,6 +38,7 @@ SHOWN = 3  # places of stars in a line
 
 Lines = npt.NDArray[np.float32]
 Places = npt.NDArray[np.intp]
+Peaks = tuple[tuple[int, int], ...]  # x and y of stars
 
 
 def wanted() -> bool:
@@ -193,22 +194,35 @@ class Cleaned(NamedTuple):
     rays: int
     pixels: int
     percent: float
-    stars: tuple[tuple[int, int], ...]  # x and y of those that were hit, the brightest hit first
+    stars: Peaks  # those that were hit and filled from their own profile, the brightest hit first
+    others: Peaks  # those that were hit and filled from the pixels around
 
     @staticmethod
     def text(images: Sequence[Cleaned]) -> str:
         """Return in words what was done to one image, or to several."""
-        rays = _many(_span((image.rays for image in images), str), "cosmic ray")
-        percent = _span((image.percent for image in images), lambda value: f"{value:.2g}")
-        if len(images) > 1:
-            stars = _many(_span((len(image.stars) for image in images), str), "star")
-            return f"{rays}, {percent} % of the pixels, {stars} hit"
-        if not images[0].rays:
+        image, several = images[0], len(images) > 1
+        if not several and not image.rays:
             return "no cosmic rays"
-        hit = images[0].stars
-        places = ", ".join(f"({x}, {y})" for x, y in hit[:SHOWN]) + (", ..." if len(hit) > SHOWN else "")
-        return (f"{rays}, {_many(str(images[0].pixels), 'pixel')} ({percent} %), "
-                + (f"{_many(str(len(hit)), 'star')} hit: {places}" if hit else "no star hit"))
+        percent = _span((image.percent for image in images), lambda value: f"{value:.2g}")
+        text = _many(_span((image.rays for image in images), str), "cosmic ray")
+        text += f", {percent} % of the pixels" if several else f", {_many(str(image.pixels), 'pixel')} ({percent} %)"
+        hit = _span((len(image.stars) + len(image.others) for image in images), str)
+        filled, others = _span((len(image.stars) for image in images), str), any(image.others for image in images)
+        if hit == "0":
+            return f"{text}, no star hit"
+        text += f", {_many(hit, 'star')} hit"
+        if filled != "0":
+            text += (f", {filled + ' ' if others else ''}filled from "
+                     f"{'its profile' if filled == '1' else 'their profiles'}")
+        if several:
+            return text
+        if image.stars:
+            text += f": {_places(image.stars)}" + (f", {len(image.others)} from the pixels around" if others else "")
+        return f"{text}: {_places(image.others)}" if others else text
+
+
+def _places(stars: Peaks) -> str:
+    return ", ".join(f"({x}, {y})" for x, y in stars[:SHOWN]) + (", ..." if len(stars) > SHOWN else "")
 
 
 # ----- what the operations call ----------------------------------------------------------------------
@@ -224,12 +238,16 @@ def corrected(label: str, before: CCDData, after: CCDData, masters: Sequence[str
                                corners, str(after.unit)))
 
 
-def cleaned(label: str, clean: CCDData, hit: npt.NDArray[np.bool_]) -> None:
-    """Measure what cosmic rays the image ``label`` had: ``hit`` says which pixels of ``clean`` were filled."""
+def cleaned(label: str, clean: CCDData, hit: npt.NDArray[np.bool_], near: npt.NDArray[np.bool_]) -> None:
+    """Measure what cosmic rays the image ``label`` had.
+
+    ``hit`` says which pixels of ``clean`` were filled, and ``near`` which ones belong to a star whose profile is known.
+    """
     if wanted():
         rays, stars = _rays(clean.data, hit)
         pixels = int(np.count_nonzero(hit))
-        _log.done(label, Cleaned(rays, pixels, 100 * pixels / hit.size, tuple(stars)))
+        _log.done(label, Cleaned(rays, pixels, 100 * pixels / hit.size,
+                                 *(tuple((x, y) for x, y in stars if near[y, x] == known) for known in (True, False))))
 
 
 class Combining:

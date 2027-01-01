@@ -333,14 +333,16 @@ def test_cosmic_clean_passes_every_option(window: MainWindow, qtbot: Any, tmp_pa
     ui.psfsize.setValue(9)
     ui.sepmed.setChecked(False)
     ui.gainApply.setChecked(False)
+    ui.stars.setChecked(False)
     ui.cleantype.setCurrentText("idw")
     form.ui.folder.setText(str(tmp_path / "out"))
     _run(form, qtbot)
-    assert calls[0] == {**numbers, "niter": 6, "psfsize": 9, "sepmed": False, "gain_apply": False, "cleantype": "idw",
-                        "fsmode": "convolve", "psfmodel": "moffat", "psfk": None, "save_to": tmp_path / "out"}
+    assert calls[0] == {**numbers, "niter": 6, "psfsize": 9, "sepmed": False, "gain_apply": False, "stars": False,
+                        "cleantype": "idw", "fsmode": "convolve", "psfmodel": "moffat", "psfk": None,
+                        "save_to": tmp_path / "out"}
     stored = config.settings()["edit"]["cosmic_clean"]
-    assert stored == {**numbers, "niter": 6, "psfsize": 9, "sepmed": False, "gain_apply": False, "cleantype": 3,
-                      "fsmode": 1, "psfmodel": 1}  # v3's numbers
+    assert stored == {**numbers, "niter": 6, "psfsize": 9, "sepmed": False, "gain_apply": False, "stars": False,
+                      "cleantype": 3, "fsmode": 1, "psfmodel": 1}  # v3's numbers
     np.save(tmp_path / "psf.npy", np.ones((5, 5)))
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args: (str(tmp_path / "psf.npy"), ""))
     ui.kernelButton.click()
