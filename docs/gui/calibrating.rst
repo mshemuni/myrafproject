@@ -72,6 +72,10 @@ Cosmic clean
 :menuselection:`Calibrate --> Cosmic clean` finds cosmic rays with the method of L.A.Cosmic, and replaces them by the pixels
 around them. The new values count like all others when you measure or combine the image.
 
+*Fill stars from their own profiles* keeps the brightness of stars that were hit: their pixels get the light that the star has
+there without the cosmic ray. It finds cosmic rays in bright stars, too. Without it you get what L.A.Cosmic does in other
+programs.
+
 Set *Gain* and *Read noise* to those of your camera: they say how much noise is normal. If cosmic rays are left, lower the
 *Sigma limit*. If the centres of stars are taken for cosmic rays, raise *Contrast*. Pixels at the *Saturation* level are
 left alone. That level is in electrons, so a camera that saturates at 65535 ADU with a gain of 2 needs 131070.

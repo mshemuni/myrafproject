@@ -238,6 +238,11 @@ class Ui_CosmicClean(object):
 
         self.cosmicLayout.addWidget(self.gainApply)
 
+        self.stars = QCheckBox(CosmicClean)
+        self.stars.setObjectName(u"stars")
+
+        self.cosmicLayout.addWidget(self.stars)
+
 #if QT_CONFIG(shortcut)
         self.sigclipLabel.setBuddy(self.sigclip)
         self.sigfracLabel.setBuddy(self.sigfrac)
@@ -342,6 +347,10 @@ class Ui_CosmicClean(object):
         self.gainApply.setText(QCoreApplication.translate("CosmicClean", u"Result in electrons: multiplied by the gain", None))
 #if QT_CONFIG(tooltip)
         self.gainApply.setToolTip(QCoreApplication.translate("CosmicClean", u"gain_apply", None))
+#endif // QT_CONFIG(tooltip)
+        self.stars.setText(QCoreApplication.translate("CosmicClean", u"Fill stars from their own profiles", None))
+#if QT_CONFIG(tooltip)
+        self.stars.setToolTip(QCoreApplication.translate("CosmicClean", u"Stars that were hit keep their brightness; without it L.A.Cosmic alone (stars)", None))
 #endif // QT_CONFIG(tooltip)
         pass
     # retranslateUi

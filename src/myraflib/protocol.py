@@ -100,7 +100,7 @@ class ImageOps(Protocol):
         readnoise: float = ..., satlevel: float = ..., niter: int = ...,
         sepmed: bool = ..., cleantype: CleanType = ..., fsmode: FsMode = ..., psfmodel: PsfModel = ...,
         psffwhm: float = ..., psfsize: int = ..., psfk: npt.ArrayLike | None = ..., psfbeta: float = ...,
-        gain_apply: bool = ..., save_to: str | Path | None = ...,
+        gain_apply: bool = ..., stars: bool = ..., save_to: str | Path | None = ...,
     ) -> Self: ...
 
     # ----- detection and photometry -------------------------------------

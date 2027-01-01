@@ -213,7 +213,8 @@ def test_uncertainty_is_propagated_as_float32() -> None:
 # ----- cosmic_clean -------------------------------------------------------------
 
 
-def test_cosmic_clean_passes_every_parameter(science: Fits) -> None:
+@pytest.mark.parametrize("stars", [True, False])
+def test_cosmic_clean_passes_every_parameter(science: Fits, stars: bool) -> None:
     def fake(ccd: CCDData, **options: Any) -> CCDData:
         assert ccd.shape == (50, 50) and np.all(ccd.data == 1000)  # 20 pixels more on every side
         return CCDData(np.full(ccd.shape, 7.0), unit="adu", mask=np.eye(50, dtype=bool))
@@ -221,8 +222,9 @@ def test_cosmic_clean_passes_every_parameter(science: Fits) -> None:
     kernel = np.ones((3, 3))
     with mock.patch("ccdproc.cosmicray_lacosmic", side_effect=fake) as call:
         out = copy(science).cosmic_clean(sigclip=5.0, objlim=4.0, gain=2.0, readnoise=3.0, psfk=kernel,
-                                         gain_apply=False)
+                                         gain_apply=False, stars=stars)
     kwargs = call.call_args.kwargs
+    assert [one.kwargs["niter"] for one in call.call_args_list] == ([1, 4] if stars else [4])  # a first look for stars
     assert kwargs["sigclip"] == 5.0 and kwargs["objlim"] == 4.0 and kwargs["gain"] == 2.0
     assert kwargs["readnoise"] == 3.0 and kwargs["gain_apply"] is False
     assert np.array_equal(kwargs["psfk"], kernel)

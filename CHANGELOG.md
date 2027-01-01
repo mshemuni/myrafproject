@@ -64,6 +64,10 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
   left out, median and noise before and after, the factor of the dark, how bright the corners are against the middle, how
   many cosmic rays there were and which stars they hit. The commands print it, `--format json` has it under `summary`, the
   window has it in its log, and a script gets it with `logging.basicConfig(level="INFO")`.
+- Stars that a cosmic ray hit keep their brightness when they are cleaned. MYRaf measures the profiles of the stars, finds rays
+  in the light of bright stars, too, and fills the pixels of a star from its own profile. In real images half of such stars
+  come within 0.5 % of their true brightness; with L.A.Cosmic alone it is 2.6 %. `myraf clean --no-stars`,
+  `cosmic_clean(stars=False)` and a box in the window switch it off.
 - A short guide for LLMs that work with MYRaf comes with it: `myraf guide` prints it, and `myraf --help` names it in its
   first lines. It has a command, ready to copy, for each usual job.
 
@@ -106,7 +110,8 @@ Pixels:
 - `bin([x, y])` and `im bin` used the factor for `x` on the rows, and the one for `y` on the columns.
 - `combine(clipping="minmax")` rejected nothing.
 - Cleaning cosmic rays left those at the border of an image, and changed sharp stars near it that no ray had hit.
-  With `cleantype="median"` the pixels that were hit became 0; it does the same as `medmask` now.
+  With `cleantype="median"` the pixels that were hit became 0; it does the same as `medmask` now. Pixels without a value
+  (NaN or infinite) spread to others, at worst to thousands.
 - Dead pixels of a flat, at or below 0, gave infinite pixels or ones of the wrong sign, without a message. Now flats are
   combined with a lowest value of 1, as in IRAF, and dividing by a flat with such pixels gives a warning.
 

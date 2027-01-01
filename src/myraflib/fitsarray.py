@@ -734,7 +734,7 @@ class FitsArray(Batch, Operators):
         readnoise: float = 6.5, satlevel: float = 65535.0, niter: int = 4,
         sepmed: bool = True, cleantype: CleanType = "meanmask", fsmode: FsMode = "median", psfmodel: PsfModel = "gauss",
         psffwhm: float = 2.5, psfsize: int = 7, psfk: npt.ArrayLike | None = None, psfbeta: float = 4.765,
-        gain_apply: bool = True,
+        gain_apply: bool = True, stars: bool = True,
         save_to: str | Path | None = None,
     ) -> FitsArray:
         """Remove cosmic rays from every image (see :meth:`Fits.cosmic_clean` for the options)."""
@@ -742,6 +742,7 @@ class FitsArray(Batch, Operators):
             "cosmic_clean", save_to, sigclip=sigclip, sigfrac=sigfrac, objlim=objlim, gain=gain,
             readnoise=readnoise, satlevel=satlevel, niter=niter, sepmed=sepmed, cleantype=cleantype, fsmode=fsmode,
             psfmodel=psfmodel, psffwhm=psffwhm, psfsize=psfsize, psfk=psfk, psfbeta=psfbeta, gain_apply=gain_apply,
+            stars=stars,
         )
 
     @makes_file

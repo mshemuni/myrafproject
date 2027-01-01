@@ -28,20 +28,23 @@ much.
 .. code-block:: console
 
    $ myraf clean night1.fits --gain 1.5 --readnoise 6 --output-dir cleaned
-   night1.fits: 9 cosmic rays, 31 pixels (0.1 %), 1 star hit: (90, 100)
+   night1.fits: 9 cosmic rays, 31 pixels (0.1 %), 1 star hit, filled from its profile: (90, 100)
    wrote 1 image(s) to cleaned
 
 The first line says what was found. Pixels that touch each other count as one cosmic ray. A star that was hit, here the one with
-its peak at x 90 and y 100, may be measured a little too bright or too faint. More than three images have one line for all:
+its peak at x 90 and y 100, keeps its brightness: its pixels get the light that its own profile has there. Where the line does
+not say so, no profile fits the star, for example because it is saturated. It is filled from the pixels around, and may be
+measured a little too bright or too faint. More than three images have one line for all:
 
 .. code-block:: console
 
    $ myraf clean "night*.fits" --gain 1.5 --readnoise 6 --output-dir cleaned --overwrite
-   4 images: 9 to 11 cosmic rays, 0.097 to 0.11 % of the pixels, 1 star hit
+   4 images: 9 to 11 cosmic rays, 0.097 to 0.11 % of the pixels, 1 star hit, filled from its profile
    wrote 4 image(s) to cleaned
 
 If many stars were hit, or several percent of the pixels, the options do not fit the camera.
 
 The result is in electrons, unless you give ``--no-gain-apply``. Only the pixels that a cosmic ray has hit get new
-values. If cosmic rays remain, lower ``--sigclip``. If the centres of stars are taken for cosmic rays, raise ``--objlim``. In
-the window: :menuselection:`Calibrate --> Cosmic clean`.
+values. If cosmic rays remain, lower ``--sigclip``. If the centres of stars are taken for cosmic rays, raise ``--objlim``.
+``--no-stars`` is L.A.Cosmic alone, as in other programs: all pixels are filled from those around them, also in a star. In the
+window: :menuselection:`Calibrate --> Cosmic clean`.

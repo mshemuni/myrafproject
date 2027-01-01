@@ -209,7 +209,7 @@ class CosmicCleanForm(BaseForm):
         self._update_fields()
 
     def fields(self) -> Mapping[str, QtWidgets.QWidget]:
-        names = (*self.NUMBERS, "niter", "sepmed", "cleantype", "fsmode", "psfmodel", "psfsize")
+        names = (*self.NUMBERS, "niter", "sepmed", "cleantype", "fsmode", "psfmodel", "psfsize", "stars")
         return {**{f"edit.cosmic_clean.{name}": getattr(self.form, name) for name in names},
                 "edit.cosmic_clean.gain_apply": self.form.gainApply}
 
@@ -238,7 +238,8 @@ class CosmicCleanForm(BaseForm):
         for name in ("cleantype", "fsmode", "psfmodel"):
             options[name] = getattr(self.form, name).currentText()
         options |= {"niter": self.form.niter.value(), "psfsize": self.form.psfsize.value(),
-                    "sepmed": self.form.sepmed.isChecked(), "gain_apply": self.form.gainApply.isChecked()}
+                    "sepmed": self.form.sepmed.isChecked(), "gain_apply": self.form.gainApply.isChecked(),
+                    "stars": self.form.stars.isChecked()}
         kernel = self.form.kernel.text().strip() if self.form.kernel.isEnabled() else ""
         psfk = read_kernel(kernel) if kernel else None
         return lambda images, save_to: images.cosmic_clean(**options, psfk=psfk, save_to=save_to)
