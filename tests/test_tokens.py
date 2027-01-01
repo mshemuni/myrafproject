@@ -155,8 +155,11 @@ def said(capsys: pytest.CaptureFixture[str], images: dict[str, list[str]], which
     shown = capsys.readouterr()
     assert code == 0, shown.err
     text = shown.out + shown.err
+    here = Path.cwd()
     for folder in (out, Path(images[which][0]).parent):  # their length is not MYRaf's
         text = text.replace(str(folder), "")
+        if folder.is_relative_to(here):  # MYRaf says the way from here then, as in GitHub's checks
+            text = text.replace(str(folder.relative_to(here)), "")
     return text
 
 
