@@ -135,6 +135,22 @@ def main() -> None:
 # ----- the parent side ------------------------------------------------------------------
 
 
+_classes = threading.Lock()
+
+
+class _Unpickler(pickle.Unpickler):
+    """Read an answer; one thread at a time looks up its classes.
+
+    Each worker has a thread that reads its answers. astropy makes a class such as ``MaskedQuantity`` when it
+    is first asked for. When two threads ask at the same moment, it makes two classes of that name, and tables
+    with one each cannot be joined.
+    """
+
+    def find_class(self, module: str, name: str) -> Any:
+        with _classes:
+            return super().find_class(module, name)
+
+
 @dataclass
 class _Process:
     process: subprocess.Popen[bytes]
@@ -148,7 +164,7 @@ class _Process:
         assert stream is not None
         try:
             while True:
-                self.answers.put(pickle.load(stream))
+                self.answers.put(_Unpickler(stream).load())
         except (EOFError, OSError, pickle.UnpicklingError):
             self.answers.put(("gone",))
         except Exception as exc:  # an answer that cannot be rebuilt here; the rest of the stream is out of step
