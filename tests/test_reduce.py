@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from myraflib import Fits, FitsArray, _log, _reduce
+from myraflib import Fits, FitsArray, _header, _log, _reduce
 from myraflib.errors import ArgumentError, MYRafError, OverwriteError
 from myraflib.utils import Fixer
 from myrafcli import main
@@ -381,7 +381,7 @@ def test_masters_that_cannot_be_used(simple: Expose) -> None:
 def test_the_words_of_the_command_line() -> None:
     assert Fixer.masters(["none"]) is None and Fixer.masters(["None"]) is None and Fixer.masters(["auto"]) == "auto"
     assert Fixer.masters(["a.fits", "none"]) == ["a.fits", "none"] and Fixer.masters(["./none"]) == ["./none"]
-    assert Fixer.masters(["~/flat-*.fits"]) == [str(Path.home() / "flat-*.fits")]
+    assert [Path(name) for name in Fixer.masters(["~/flat-*.fits"])] == [Path.home() / "flat-*.fits"]
 
 
 # ----- the files -----------------------------------------------------------------------
@@ -493,8 +493,9 @@ def test_packed_files(simple: Expose) -> None:
     assert all(np.array_equal(one.data(), other.data()) for one, other in zip(there, made, strict=True))
 
 
-def test_the_history_names_the_raw_images(simple: Expose) -> None:
+def test_the_history_names_the_raw_images(simple: Expose, monkeypatch: pytest.MonkeyPatch) -> None:
     """And not the copies of them that were corrected on the way."""
+    monkeypatch.setattr(_header, "_MAX_CARDS", 99)  # else long names of folders are left out of an entry
     made = raw().reduce("reduced")
     master = Fits.from_path("reduced/masters/dark-60s.fits").history()[-1]
     assert re.findall(r"night[\\/]+(\w+\.fits)", master) == names_of("dark")
