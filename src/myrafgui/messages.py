@@ -12,7 +12,10 @@ WORDS = {  # the argument or the method an advice names, and the field, button o
     "FitsArray.from_adv": "Import pictures, video or cube",
     "FitsArray.from_cube": "Import pictures, video or cube",
     "FitsArray.fix_sky": "Fix sky",
+    "FitsArray.zero_combine": "Combine",
+    "flat": "Flat",
     "force": "Correct again",
+    "hedit": "Hedit",
     "location": "Observatory",
     "match_iraf": "As IRAF (exact pixels, slower)",
     "method": "WCS",
@@ -23,6 +26,7 @@ WORDS = {  # the argument or the method an advice names, and the field, button o
     "target": "Target",
     "track": "Track the stars through the images",
     "xs": "Pick on image",
+    "zero": "Zero",
 }
 
 
@@ -34,4 +38,6 @@ def error_text(exc: BaseException) -> str:
 def _advice(advice: Advice) -> str:
     """Return the advice of an error for the window, or ``""`` if it is of no use there."""
     words = WORDS.get(advice.method or advice.option)
-    return advice.text.format(f"“{words}”") if words else ""
+    if not words:
+        return ""
+    return advice.text.format(f"none in “{words}”" if advice.value is None else f"“{words}”")

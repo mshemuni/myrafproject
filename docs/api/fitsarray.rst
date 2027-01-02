@@ -113,6 +113,7 @@ Calibration
 .. autosummary::
    :toctree: generated
 
+   FitsArray.reduce
    FitsArray.ccdproc
    FitsArray.zero_correction
    FitsArray.dark_correction

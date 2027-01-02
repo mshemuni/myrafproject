@@ -18,6 +18,9 @@ Python 3.14 or newer. The last MYRaf 3, for Python 3.11, can still be installed 
 - A new window, `myraf gui`: a list of files in groups, images as frames or side by side, positions picked on the image,
   and tables that can be sorted, filtered, plotted and exported. It keeps working while a job runs, and a job can be
   cancelled.
+- A whole night in one step: `reduce`, `myraf reduce "night/*.fits" -o reduced` and *Reduce* in the window read from the headers
+  what each image is, make the master zero, darks and flats, and correct the images of the sky with those that fit their size,
+  filter and exposure. What does not fit is left out and named, and the raw images never change.
 - Photometry as IRAF's `phot`, with the sky from a ring around each star. It can follow the stars through a night, so
   the images need not be aligned.
 - Light curves in one step: `light_curve`, `myraf lightcurve` and *Light curve* in the window compare a star with one or more

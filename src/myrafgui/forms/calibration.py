@@ -1,5 +1,6 @@
-"""The calibration forms: CCDProc, Fix sky, Combine and Cosmic clean.
+"""The calibration forms: Reduce, CCDProc, Fix sky, Combine and Cosmic clean.
 
+- Reduce (``reduce``) makes the masters of a night, and corrects its objects.
 - CCDProc (``ccdproc``) corrects the files with a master zero, dark and flat,
   each chosen as in the other forms that take a second image.
 - Fix sky (``fix_sky``) brings the sky of the files to one level.
@@ -14,21 +15,23 @@ entries of its lists.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from PySide6 import QtWidgets
 
-from myrafgui import style
-from myrafgui.choosing import ImageBox, SkyBox
-from myrafgui.forms.base import BaseForm, Operation, read_number
+from myrafgui import references, style
+from myrafgui.choosing import ImageBox, MasterBox, SkyBox
+from myrafgui.forms.base import BaseForm, Operation, copies_in, name_entries, read_number
+from myrafgui.jobs import warnings_of_the_library
 from myrafgui.ui.ui_ccdproc import Ui_CCDProc
 from myrafgui.ui.ui_combine import Ui_Combine
 from myrafgui.ui.ui_cosmic_clean import Ui_CosmicClean
 from myrafgui.ui.ui_fix_sky import Ui_FixSky
+from myrafgui.ui.ui_reduce import Ui_Reduce
 from myrafgui.widgets import align_labels
-from myraflib.choices import COMBINE_PRESETS, MINREPLACE, SCALINGS
+from myraflib.choices import COMBINE_PRESETS, MINREPLACE, REJECTIONS, SCALINGS
 from myraflib.config import config
 from myraflib.files import read_kernel
 from myraflib.fits import Fits
@@ -39,6 +42,77 @@ IRAF: dict[str, dict[str, Any]] = {  # what IRAF's tasks have otherwise than COM
 SETTINGS = {"plain": "combine", "zero": "zerocombine", "dark": "darkcombine", "flat": "flatcombine"}  # and IRAF's tasks
 METHODS = ("average", "average", "median", "sum")  # by v3's number: it listed average and mean, which are the same
 CLIPPINGS = ("none", "sigclip", "minmax", "avsigclip")  # by v3's number; the last one is new in v4
+
+
+class ReduceForm(BaseForm):
+    """Make the masters of a night, and correct its objects with those that fit."""
+
+    title = "Reduce"
+    makes_images = True
+    replaces = True
+
+    def build(self) -> None:
+        self.form = Ui_Reduce()
+        self.form.setupUi(self.ui.body)
+        style.set_role(self.form.note, "dim")
+        self.zero, self.dark, self.flat = (MasterBox(self) for _ in range(3))
+        self.form.zeroLayout.addWidget(self.zero)
+        self.form.darkLayout.addWidget(self.dark)
+        self.form.flatLayout.addWidget(self.flat)
+        name_entries(self.form.reject, ("auto", *REJECTIONS))
+        self.form.mastersButton.clicked.connect(lambda checked=False: self._browse_masters())
+        self.warnings: list[str] = []
+
+    def fields(self) -> Mapping[str, QtWidgets.QWidget]:
+        return {**{f"operations.reduce.{kind}": box.ui.image for kind, box in self._boxes().items()},
+                "operations.reduce.reject": self.form.reject}
+
+    def values(self) -> dict[str, Any]:
+        words = [box.setting(f"operations.reduce.{kind}") for kind, box in self._boxes().items()]
+        return {"operations.reduce.reject": self.form.reject.currentData(),
+                **{key: word for one in words for key, word in one.items()}}
+
+    def _boxes(self) -> dict[str, MasterBox]:
+        return {"zero": self.zero, "dark": self.dark, "flat": self.flat}
+
+    def _browse_masters(self) -> None:
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Masters to", self.form.masters.text())
+        if folder:
+            self.form.masters.setText(folder)
+
+    def outputs(self, save_to: Path, paths: Sequence[Path]) -> list[Path]:
+        """Return the files that Run may write: which masters these are, only the headers of the images say."""
+        typed = self.form.masters.text().strip()
+        folder = Path(typed).expanduser() if typed else save_to / "masters"
+        made = [kind for kind, box in self._boxes().items() if box.masters() == "auto"]
+        return [*copies_in(save_to, paths), *(path for kind in made for path in sorted(folder.glob(f"{kind}*.fits")))]
+
+    def operation(self) -> Operation:
+        masters = {kind: box.masters() for kind, box in self._boxes().items()}
+        reject, folder = self.form.reject.currentData(), self.form.masters.text().strip()
+        save_to, chosen = self.folder(), self.main.files.targets()
+        if save_to is None:
+            raise ValueError("choose a folder in \"Save to\": the images themselves never change")
+        paths = [] if chosen is None else chosen[1]
+        if {path.resolve() for path in copies_in(save_to, paths)} & set(references.files_of(paths)):
+            raise ValueError("the images are in this folder, and never change: choose another one in \"Save to\"")
+        replace = any(path.exists() for path in self.outputs(save_to, paths))  # Run asks before it does
+        self.warnings = warnings = []
+
+        def reduce(images: Any, save_to: Path) -> Any:
+            with warnings_of_the_library() as said:
+                reduced = images.reduce(save_to, **masters, reject=None if reject == "auto" else reject,
+                                        masters=Path(folder).expanduser() if folder else None, overwrite=replace)
+            warnings.extend(said)
+            return reduced
+
+        return reduce
+
+    def done(self, result: Any) -> None:
+        """Say how many objects were corrected, and what was left out."""
+        super().done(result)
+        for text in self.warnings:
+            self.main.show_message(f"{self.title}: {text}")
 
 
 class CCDProcForm(BaseForm):

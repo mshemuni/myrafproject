@@ -93,6 +93,7 @@ def _masters(form: Any, path: Path) -> None:
 
 # What must be filled in before a form runs, for each thing it can do.
 RUNS: dict[str, list[Callable[[Any, Path], object]]] = {
+    "Reduce": [lambda form, path: form.ui.folder.setText(str(path.parent / "reduced"))],
     "CCDProc": [_masters],
     "Combine": [lambda form, path, kind=kind, reject=reject: (
         _set(form, kind=kind), form.ui.folder.setText("new.fits"), form.form.scale.setCurrentText("exposure"),
@@ -222,6 +223,7 @@ def test_the_reasons_are_needed(given: dict[str, set[str]]) -> None:
 MARKS = "belongs to one set of images"
 CHOICE = "says what to do, not how"
 NOT_KEPT: dict[str, dict[str, str]] = {
+    "Reduce": {"masters": MARKS},
     "CCDProc": {"image": MARKS},
     "Combine": {"kind": CHOICE},
     "Cosmic clean": {"kernel": MARKS},

@@ -64,7 +64,7 @@ def contents(path: Path) -> Contents:
 
 @lru_cache(maxsize=8192)
 def _contents(path: Path, changed: int, size: int) -> Contents:
-    with _storage.opened(path, lazy_load_hdus=True) as hdul:
+    with _storage.of_any_size(), _storage.opened(path, lazy_load_hdus=True) as hdul:
         first = hdul[0]
         items = [first] if _ends_after(path, first) else list(_storage.hdus(hdul))
         images, cubes = [], []

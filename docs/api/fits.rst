@@ -90,7 +90,7 @@ Calibration
    Fits.fix_sky
 
 The master frames are made by :meth:`FitsArray.zero_combine`, :meth:`FitsArray.dark_combine` and
-:meth:`FitsArray.flat_combine`.
+:meth:`FitsArray.flat_combine`. :meth:`FitsArray.reduce` makes all of them, and corrects the images of a night.
 
 Sky background, sources and stars
 ---------------------------------

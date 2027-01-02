@@ -366,6 +366,25 @@ def test_in_place(workers: int, night: Path, heard: Callable[[], list[str]]) -> 
     assert heard() == ["mosaic.fits[1]: zero: median 1000 -> 0 adu", "mosaic.fits[2]: zero: median 1010 -> 10 adu"]
 
 
+@pytest.mark.parametrize("workers", [1, 2])
+def test_an_operation_of_several_steps_says_it_in_its_own_words(workers: int, night: Path,
+                                                                heard: Callable[[], list[str]]) -> None:
+    """As ``reduce`` does: some steps are quiet, and what was done is said for each group of images."""
+    some, zero = images(night, "sky", 4, workers=workers), masters(night)["zero"]
+    labels = some.labels()
+    groups = [("R", labels[:1]), ("V", labels[1:]), ("B", ["nothing was done to it.fits"])]
+    with _log.batch(labels):
+        with _log.quiet():
+            some.zero_correction(zero, save_to=night / "quiet")
+            _log.say_groups(groups)
+            assert not _log.listening() and not heard()
+        some.zero_correction(zero, save_to=night / "said")
+        _log.say_groups(groups)
+        assert [line.partition(": ")[0] for line in heard()] == ["R", "V"]
+    _log.say_groups(groups)  # there is no batch any more
+    assert _log.listening() and not heard()
+
+
 def test_each_image_with_debug(night: Path, heard: Callable[[], list[str]], caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger=_log.SUMMARY)
     images(night, "sky").zero_correction(masters(night)["zero"], save_to=night / "done")

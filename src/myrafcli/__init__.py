@@ -174,5 +174,5 @@ def _advice(advice: Advice) -> str:
     else:
         words = "--" + name.replace("_", "-")
     if advice.value not in (True, ...):
-        words += f" {advice.value}"
+        words += " none" if advice.value is None else f" {advice.value}"
     return advice.text.format(words)

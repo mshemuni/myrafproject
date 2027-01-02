@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Reduce</class>
+ <widget class="QWidget" name="Reduce">
+  <layout class="QFormLayout" name="reduceLayout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item row="0" column="0" colspan="2">
+    <widget class="QLabel" name="note">
+     <property name="text">
+      <string>Select all images of a night: IMAGETYP in their headers says what each one is. With auto the masters are made from them. Each object gets those that fit its size, filter and exposure.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item row="1" column="0">
+    <widget class="QLabel" name="zeroLabel">
+     <property name="text">
+      <string>Zero</string>
+     </property>
+    </widget>
+   </item>
+   <item row="1" column="1">
+    <layout class="QVBoxLayout" name="zeroLayout"/>
+   </item>
+   <item row="2" column="0">
+    <widget class="QLabel" name="darkLabel">
+     <property name="text">
+      <string>Dark</string>
+     </property>
+    </widget>
+   </item>
+   <item row="2" column="1">
+    <layout class="QVBoxLayout" name="darkLayout"/>
+   </item>
+   <item row="3" column="0">
+    <widget class="QLabel" name="flatLabel">
+     <property name="text">
+      <string>Flat</string>
+     </property>
+    </widget>
+   </item>
+   <item row="3" column="1">
+    <layout class="QVBoxLayout" name="flatLayout"/>
+   </item>
+   <item row="4" column="0">
+    <widget class="QLabel" name="rejectLabel">
+     <property name="text">
+      <string>Reject</string>
+     </property>
+     <property name="buddy">
+      <cstring>reject</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="4" column="1">
+    <widget class="QComboBox" name="reject">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="toolTip">
+      <string>Which values are left out when the masters are made; auto: as in Combine at first, minmax for zeros and darks, avsigclip for flats</string>
+     </property>
+     <item>
+      <property name="text">
+       <string>auto</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>none</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>minmax</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>avsigclip</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>sigclip</string>
+      </property>
+     </item>
+    </widget>
+   </item>
+   <item row="5" column="0">
+    <widget class="QLabel" name="mastersLabel">
+     <property name="text">
+      <string>Masters to</string>
+     </property>
+     <property name="buddy">
+      <cstring>masters</cstring>
+     </property>
+    </widget>
+   </item>
+   <item row="5" column="1">
+    <layout class="QHBoxLayout" name="mastersLayout">
+     <item>
+      <widget class="QLineEdit" name="masters">
+       <property name="toolTip">
+        <string>The folder for the masters that are made</string>
+       </property>
+       <property name="placeholderText">
+        <string>masters, in the folder of Save to</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="mastersButton">
+       <property name="text">
+        <string>Browse…</string>
+       </property>
+       <property name="toolTip">
+        <string>Choose the folder</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

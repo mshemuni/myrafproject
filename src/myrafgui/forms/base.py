@@ -25,7 +25,9 @@ themselves are changed, after asking once per form (the setting
 read again. With one, the new files become a new group in the tree; those that
 exist there are replaced only after asking, when all the new ones are ready.
 A form that makes one file from many (``one_file = True``) has "Save as"
-instead: ``save_to`` is that file. A form cannot be closed while its job runs.
+instead: ``save_to`` is that file. That operation replaces the file itself, and
+so does one that writes more than copies (``replaces = True``). A form cannot be
+closed while its job runs.
 """
 
 from __future__ import annotations
@@ -189,6 +191,7 @@ class BaseForm(ToolWindow):
 
     makes_images: ClassVar[bool] = False
     one_file: bool = False  # Run writes one file, whose name is in "Save as"
+    replaces: ClassVar[bool] = False  # the operation replaces files itself, some of them before it is done
     file_kind: FileKind = "multi"  # what that file is, as ``save_as`` of ``FitsArray.save`` has it
     file_filter: str = FITS_FILES  # the files that Browse… shows then
     shared: ClassVar[Sequence[str]] = ()  # the keys of settings that other windows show too
@@ -332,13 +335,13 @@ class BaseForm(ToolWindow):
         self.ui.summary.setText("running…" if self.busy() else self.applies_to(chosen))
 
     def _may_replace(self, files: Sequence[Path]) -> list[Path] | None:
-        """Ask before replacing ``files``, all of one folder; return those that exist, or ``None`` for no."""
+        """Ask before replacing ``files``; return those that exist, or ``None`` for no."""
         there = [path for path in dict.fromkeys(files) if path.exists()]
         if not there:
             return []
-        folder = there[0].parent
-        question = (f"{there[0].name} exists in {folder}. Replace it?" if len(files) == 1
-                    else f"{len(there)} of the files exist in {folder}. Replace them?")
+        folders = " and ".join(dict.fromkeys(str(path.parent) for path in there))
+        question = (f"{there[0].name} exists in {folders}. Replace it?" if len(files) == 1
+                    else f"{len(there)} of the files exist in {folders}. Replace them?")
         return there if self.ask(question) else None
 
     def run(self) -> Job | None:
@@ -375,12 +378,12 @@ class BaseForm(ToolWindow):
         self.save_to, self.paths = save_to, paths
         self.subject = name if whole else paths[0].name if len(paths) == 1 else f"{len(paths)} images of {name}"
 
-        one_file = self.one_file
+        itself = self.one_file or self.replaces
         copies = save_to is not None and set(outputs) == set(copies_in(save_to, paths))  # they keep the files' names
 
         def work(progress: Progress, cancel: CancelEvent) -> Any:
             images = FitsArray.from_paths(paths, progress=progress, cancel=cancel)
-            if save_to is not None and there and not one_file:
+            if save_to is not None and there and not itself:
                 return replace_files(save_to, lambda folder: operation(images, folder), images if copies else None)
             return operation(images, save_to) if writes else operation(images)
 
@@ -392,7 +395,7 @@ class BaseForm(ToolWindow):
         if not writes or self.one_file:  # one file is written at the very end, and ``done`` shows it
             return self.start(self.title, work, result)
         return self.start(self.title, work, result, changes=paths if in_place else there,
-                          kept="no file was replaced" if there else KEPT)
+                          kept="no file was replaced" if there and not itself else KEPT)
 
     def start(self, name: str, function: JobFunction, result: Callable[[Any], object],
               ended: Callable[[], object] | None = None, changes: Sequence[Path] = (), kept: str = "") -> Job | None:

@@ -4,8 +4,12 @@ Calibrating
 A whole calibration
 -------------------
 
-Import the zeros, darks, flats and images. If they are in one group, *Group by…* (:doc:`importing`) splits it by the keyword
-that says what they are, often ``IMAGETYP``. Then:
+Import all images of the night: the zeros, darks and flats, and those of the sky. Select their group, open
+:ref:`Reduce <tool-reduce>`, choose a folder in *Save to*, and press :guilabel:`Run`. That is all, if the headers say in
+``IMAGETYP`` what each image is.
+
+You can also do it step by step, for example to do one of the steps in another way. *Group by…* (:doc:`importing`) splits the
+group by ``IMAGETYP``. Then:
 
 #. Select the zeros, open Combine, choose the *Kind* *zero (bias)*, and write ``zero.fits`` in *Save as*. This makes the
    master zero.
@@ -22,6 +26,30 @@ You need not do all of it. Without darks, for example, leave *Dark* empty.
    :align: center
 
    Combining the flats, and correcting images with the three masters.
+
+.. _tool-reduce:
+
+Reduce
+------
+
+:menuselection:`Calibrate --> Reduce` does a night in one step: it makes the masters, and corrects the objects with them. Select
+all images, not only the objects. If your camera does not write ``IMAGETYP``, :ref:`Hedit <tool-hedit>` does.
+
+Each object gets masters of its own size, and the flat of its filter. It gets the dark of its exposure, or else the longest one,
+scaled. What does not fit is left out, and a message says so at the end; :doc:`/cli/reduce` has all the rules.
+
+- *Zero*, *Dark* and *Flat*: with *auto* this master is made from the images. You can also give one that you have: the list shows
+  the files you have imported, and :guilabel:`Browse…` takes any other. For several, such as a flat for each filter, write a
+  pattern: ``masters/flat-*.fits``. *none* is without this correction.
+- *Reject* says which values are left out when the masters are made, as in Combine. *auto* is *minmax* for zeros and darks, and
+  *avsigclip* for flats.
+- *Masters to* is the folder for the masters. Without one it is ``masters``, in the folder of *Save to*. Import them from there if
+  you want to look at them.
+
+The images themselves never change, so this tool always needs a folder in *Save to*. The corrected objects are a new group in the
+list.
+
+On the command line: :doc:`/cli/reduce`.
 
 .. _tool-combine:
 

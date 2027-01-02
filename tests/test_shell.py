@@ -98,6 +98,24 @@ class AddForm(BaseForm):
         return add
 
 
+class RemakeForm(AddForm):
+    """Adds a number, too, and replaces the files that are there itself."""
+
+    title = "Remake"
+    replaces = True
+
+    def operation(self) -> Operation:
+        add = super().operation()
+
+        def remake(images: Any, save_to: Path | None) -> Any:
+            assert save_to is not None
+            for path in save_to.iterdir():
+                path.unlink()
+            return add(images, save_to)
+
+        return remake
+
+
 class MeanForm(BaseForm):
     """Makes a table, not images."""
 
@@ -409,6 +427,24 @@ def test_form_saves_to_a_folder(loaded: MainWindow, qtbot: Any, frames: list[Pat
     made = loaded.files.group("Add · out")
     assert loaded.files.paths(made) == [out / path.name for path in frames]
     assert loaded.files.stats(made.child(2))["mean"] == pytest.approx(8)
+
+
+def test_form_that_replaces_the_files_itself(loaded: MainWindow, qtbot: Any, frames: list[Path], tmp_path: Path,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """It works in the folder itself: what is finished stays there after Cancel, and the message says so."""
+    out = tmp_path / "out"
+    FitsArray.from_paths(frames).imarith(0, "+", save_to=out)
+    form = loaded.open_once(RemakeForm, "Remake")
+    form.ui.folder.setText(str(out))
+    form.number.setValue(5)
+    answers = [False, True]
+    monkeypatch.setattr(form, "ask", lambda question: answers.pop(0))
+    assert form.run() is None and fits.getdata(out / frames[0].name)[0, 0] == 1
+    form.fail_after = Cancelled("cancelled")
+    form.run()
+    _idle(loaded, qtbot)
+    assert "Remake: cancelled; the files already finished are kept" in _messages(loaded) and not answers
+    assert [fits.getdata(out / path.name)[0, 0] for path in frames] == [6, 7, 8]
 
 
 def test_form_asks_before_it_replaces_files(loaded: MainWindow, qtbot: Any, frames: list[Path], tmp_path: Path,

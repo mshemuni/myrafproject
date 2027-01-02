@@ -4,34 +4,23 @@ Copy these commands, change names and numbers; several in one step (`&&`). `myra
 
 ## Rules
 - Without `-o FOLDER` the FILES THEMSELVES change. Copies keep their names; an existing file is an error.
-- A command does the same to every file it gets: find those that need it with `hselect -k KEY`. One bad file stops the batch: leave it out.
+- A command does the same to every file it gets: find those that need it with `hselect -k KEY`. One bad file stops the batch (not `reduce`): leave it out.
 - Pixels count from 0, x is the column.
 - `-f compact` prints 20 rows at most, `--save` writes all: .ecsv, or .csv after a `#` line. `--columns`, `--sort` (`-mag`: largest first) and `--limit` choose.
 - Never `--force` a correction.
-- Do not calculate results again: tests compare `combine`, `ccdproc`, `arith`, `stat`, `bin`, `phot`, HJD and airmass with IRAF's; sky positions stay right. `combine`, `ccdproc` and `clean` print what to check.
+- Do not calculate results again: tests compare `combine`, `ccdproc` (`reduce` is both), `arith`, `stat`, `bin`, `phot`, HJD and airmass with IRAF's; sky positions stay right. `reduce`, `combine`, `ccdproc` and `clean` print what to check.
 - Master zeros and darks are 0.1 to 0.3 x the noise too low, as IRAF's; not with `--reject avsigclip`.
 
 ## Look
     myraf group "night/*.fits" -k IMAGETYP FILTER EXPTIME -f compact
     myraf info "night/*.fits" --columns image size kind filter fwhm --sort -fwhm -f compact
 
-## Masters, then correct
-A night by its headers, in Python (`save_to` is `-o`):
+## A night: masters, then correct
+    myraf reduce "night/*.fits" -o done --masters master
+It reads from the headers what each image is, makes zero.fits, dark-120s.fits, flat-V.fits..., corrects each object with those of its size, filter and exposure, and names what it leaves out: no master fits, corrected before, broken. With masters that are there (`none`: do without):
 
-    import logging
-    from myraflib import FitsArray
-    logging.basicConfig(level="INFO")
-    kinds = FitsArray.from_pattern("night/*.fits").group_by("IMAGETYP")
-    zero = kinds["zero",].zero_combine("master/zero.fits")
-    dark = kinds["dark",].zero_correction(zero, save_to="tmp").dark_combine("master/dark.fits")
-    for (band,), flats in kinds["flat",].group_by("FILTER").items():
-        flat = flats.ccdproc(zero=zero, dark=dark, save_to="tmp").flat_combine(f"master/flat-{band}.fits")
-        kinds["object",].group_by("FILTER")[band,].ccdproc(zero=zero, dark=dark, flat=flat, save_to="done")
-
-One by one (also `--kind dark`, `flat`):
-
-    myraf combine "night/zero*" --kind zero --output zero.fits
-    myraf ccdproc "night/obj*" --zero zero.fits --dark master/dark.fits --flat master/flat-V.fits -o one
+    myraf reduce "night/obj*" --zero master/zero.fits --dark "master/dark*" --flat "master/flat*" -o one
+Single steps: `combine --kind zero` (`dark`, `flat`), `ccdproc`.
 
 ## Cosmic rays, headers
     myraf clean "done/*.fits" --gain 1.5 --readnoise 6 --no-gain-apply -o clean
@@ -67,3 +56,9 @@ Also `arith FILE div 2`, `fix-sky`, `rotate -d 90`, `shift --dx 3.5 --dy -2`. `m
     myraf from-video night.mp4 --start-time 2026-07-15T21:00:00 -o frames
     myraf from-cube cube.fits -o planes
 Also `--to adv`, `from-adv`, `from-image`. Row 0 is the bottom of a picture.
+
+## Python, for what no command does
+    from myraflib import FitsArray
+    images = FitsArray.from_pattern("done/*.fits")
+    pixels = images[0].data()
+    images.bin(2, save_to="small")

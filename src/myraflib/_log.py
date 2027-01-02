@@ -92,6 +92,7 @@ class _Here(threading.local):
     batch: _Batch | None = None
     label: str = ""
     send: Sender | None = None
+    quiet: bool = False
 
 
 _here = _Here()
@@ -125,6 +126,11 @@ def _short(label: str) -> str:
     return Path(label).name
 
 
+def listening() -> bool:
+    """Return whether somebody wants to know what an operation does."""
+    return not _here.quiet and logging.getLogger(SUMMARY).isEnabledFor(logging.INFO)
+
+
 def levels() -> dict[str, int]:
     """Return the levels from which a worker process sends what its loggers say.
 
@@ -132,7 +138,7 @@ def levels() -> dict[str, int]:
     """
     now = logging.getLogger(PACKAGE).getEffectiveLevel()
     return {PACKAGE: now if now <= logging.DEBUG else max(now, logging.WARNING),
-            SUMMARY: logging.INFO if logging.getLogger(SUMMARY).isEnabledFor(logging.INFO) else logging.WARNING}
+            SUMMARY: logging.INFO if listening() else logging.WARNING}
 
 
 @contextmanager
@@ -184,6 +190,27 @@ def done(label: str, numbers: Numbers) -> None:
         _here.batch.done.append((label, numbers))
     else:
         _say_done(_short(label), [numbers])
+
+
+def say_groups(groups: Iterable[tuple[str, Sequence[str]]]) -> None:
+    """Say what was done to the images of this batch so far, for each group on its own: its name and their labels."""
+    if _here.batch is None:
+        return
+    done = dict(_here.batch.done)
+    _here.batch.done.clear()
+    for name, labels in groups:
+        if numbers := [done[label] for label in labels if label in done]:
+            _say_done(name, numbers)
+
+
+@contextmanager
+def quiet() -> Iterator[None]:
+    """Do not say, or measure, what is done: these are the steps of an operation that says it in its own words."""
+    before, _here.quiet = _here.quiet, True
+    try:
+        yield
+    finally:
+        _here.quiet = before
 
 
 def _say_done(name: str, images: Sequence[Numbers]) -> None:

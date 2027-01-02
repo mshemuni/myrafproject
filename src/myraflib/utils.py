@@ -321,6 +321,16 @@ class Fixer:
         return Fixer._scalar(text.strip())
 
     @staticmethod
+    def masters(words: Sequence[str]) -> Any:
+        """Return command-line words as the ``zero``, ``dark`` or ``flat`` of ``reduce``.
+
+        ``none`` is ``None``, and ``auto`` makes the masters from the images. Anything else are files or patterns.
+        """
+        names = [os.path.expanduser(word.strip()) for word in words]
+        only = names[0].lower() if len(names) == 1 else ""
+        return {"none": None, "auto": "auto"}.get(only, names)
+
+    @staticmethod
     def sky_level(text: str) -> Any:
         """Return command-line text as the ``zero`` of ``fix_sky`` and ``combine``.
 

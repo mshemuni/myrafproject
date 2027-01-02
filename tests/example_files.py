@@ -15,9 +15,10 @@ from myraflib.tables import write_table
 from tokens.measure import make_night
 
 WRITES = {  # what an example makes that others need, so it is not there yet
-    "myraf ccdproc": "reduced", "myraf align": "aligned", "myraf combine": "master/zero.fits",
-    "myraf daofind": "stars.ecsv", "myraf convert": "night.mp4",
-    "FitsArray.ccdproc": "reduced", "FitsArray.align": "aligned", "FitsArray.combine": "aligned",
+    "myraf reduce": "reduced", "myraf ccdproc": "reduced", "myraf align": "aligned",
+    "myraf combine": "master/zero.fits", "myraf daofind": "stars.ecsv", "myraf convert": "night.mp4",
+    "FitsArray.reduce": "reduced", "FitsArray.ccdproc": "reduced", "FitsArray.align": "aligned",
+    "FitsArray.combine": "aligned",
     "FitsArray.zero_combine": "master/zero.fits", "FitsArray.dark_combine": "master/dark.fits",
     "FitsArray.flat_combine": "master/flat.fits", "FitsArray.save": "night.mp4", "Fits.ccdproc": "reduced",
 }

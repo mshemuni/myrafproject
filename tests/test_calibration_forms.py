@@ -1,4 +1,4 @@
-"""Phase 7d: the calibration forms CCDProc, Fix sky, Combine and Cosmic clean, and their options in the settings."""
+"""The calibration forms Reduce, CCDProc, Fix sky, Combine and Cosmic clean, and their options in the settings."""
 
 from pathlib import Path
 from typing import Any
@@ -12,7 +12,7 @@ from PySide6 import QtWidgets  # noqa: E402
 
 from myrafgui import app  # noqa: E402
 from myrafgui.forms.calibration import (  # noqa: E402
-    CLIPPINGS, KINDS, METHODS, SETTINGS, CCDProcForm, CombineForm, CosmicCleanForm, FixSkyForm,
+    CLIPPINGS, KINDS, METHODS, SETTINGS, CCDProcForm, CombineForm, CosmicCleanForm, FixSkyForm, ReduceForm,
 )
 from myrafgui.main_window import MainWindow  # noqa: E402
 from myrafgui.widgets import Toaster  # noqa: E402
@@ -86,6 +86,94 @@ def _messages(window: MainWindow) -> str:
 def _same(found: list[Path], expected: Any) -> bool:
     return all(np.array_equal(Fits.from_path(path).data(), image.data(), equal_nan=True)
                for path, image in zip(found, expected, strict=True))
+
+
+# ----- Reduce ------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def night(window: MainWindow, qtbot: Any, tmp_path: Path) -> list[Path]:
+    """Two images of each kind, and an object in a filter without flats: the second group of the window, selected."""
+    kinds = {"zero": (100, "zero", ""), "dark": (120, "dark", ""), "flat": (5000, "flat", "V"),
+             "object": (900, "object", "V"), "other": (900, "object", "B")}
+    paths = [_write(tmp_path / "night" / f"{name}{number}.fits", level, number, EXPTIME=60.0, IMAGETYP=kind,
+                    **({"FILTER": band} if band else {}))
+             for name, (level, kind, band) in kinds.items() for number in range(1 if name == "other" else 2)]
+    dialog = window.import_files(paths)
+    assert dialog is not None
+    qtbot.waitUntil(lambda: dialog.result_ is not None, timeout=10000)
+    _select_night(window)
+    return paths
+
+
+def _select_night(window: MainWindow) -> None:
+    window.files.tree.setCurrentItem(window.files.groups()[1])
+
+
+def test_reduce_as_the_library(window: MainWindow, qtbot: Any, night: list[Path], tmp_path: Path) -> None:
+    form = _open(window, "Reduce", ReduceForm)
+    out, before = tmp_path / "out", [path.read_bytes() for path in night]
+    for folder, refused in (("", "choose a folder in"), (str(tmp_path / "night"), "the images are in this folder")):
+        form.ui.folder.setText(folder)
+        _run(form, qtbot)
+        assert f"Reduce: {refused}" in _messages(window)
+    form.ui.folder.setText(str(out))
+    _run(form, qtbot)
+    expected = FitsArray.from_paths(night).reduce(tmp_path / "expected")
+    made = [out / "object0.fits", out / "object1.fits"]
+    assert _same(made, expected) and [path.read_bytes() for path in night] == before
+    assert "Reduce: wrote to out: 2 image(s)" in _messages(window)
+    assert "Reduce: left out: other0.fits: there is no flat for the filter B" in _messages(window)
+    group = window.files.groups()[-1]
+    assert window.files.name(group) == "Reduce · out" and window.files.paths(group) == made
+
+    asked: list[str] = []
+    form.ask = lambda question: bool(asked.append(question)) or len(asked) > 1  # first no, then yes
+    form.form.reject.setCurrentText("none")
+    there = {path: path.read_bytes() for path in out.rglob("*.fits")}
+    for replaced in (False, True):
+        _select_night(window)
+        _run(form, qtbot)
+        assert ({path: path.read_bytes() for path in out.rglob("*.fits")} != there) == replaced
+    assert asked == [f"5 of the files exist in {out} and {out / 'masters'}. Replace them?"] * 2
+    assert _same(made, FitsArray.from_paths(night).reduce(tmp_path / "none", reject="none"))
+
+
+def test_reduce_with_masters_that_are_there(window: MainWindow, qtbot: Any, night: list[Path], tmp_path: Path) -> None:
+    form = _open(window, "Reduce", ReduceForm)
+    FitsArray.from_paths(night).reduce(tmp_path / "first")
+    masters = tmp_path / "first" / "masters"
+    form.zero.set_path(masters / "zero.fits")
+    form.dark.ui.image.setEditText("none")
+    form.flat.ui.image.setEditText(str(masters / "flat-*.fits"))
+    form.ui.folder.setText(str(tmp_path / "out"))
+    form.form.masters.setText(str(tmp_path / "mine"))
+    _run(form, qtbot)
+    expected = FitsArray.from_paths(night).reduce(
+        tmp_path / "expected", zero=masters / "zero.fits", dark=None, flat=masters / "flat-V.fits")
+    assert _same([tmp_path / "out" / f"object{number}.fits" for number in range(2)], expected)
+    assert not (tmp_path / "mine").exists()  # none was made
+    stored = {name: config.get(f"operations.reduce.{name}") for name in ("zero", "dark", "flat", "reject")}
+    assert stored == {"zero": "auto", "dark": "none", "flat": "auto", "reject": "auto"}  # files belong to these images
+    _select_night(window)
+    form.zero.ui.image.setEditText("auto")
+    form.flat.ui.image.setEditText("")  # as it was at first
+    form.ui.folder.setText(str(tmp_path / "again"))
+    _run(form, qtbot)
+    assert sorted(path.name for path in (tmp_path / "mine").iterdir()) == ["flat-V.fits", "zero.fits"]
+    form.zero.ui.image.setEditText("nothing.fits")
+    _run(form, qtbot)
+    assert "Reduce: no file nothing.fits" in _messages(window)
+
+
+def test_what_reduce_lacks_is_said_in_the_words_of_the_window(window: MainWindow, qtbot: Any, night: list[Path],
+                                                              tmp_path: Path) -> None:
+    form = _open(window, "Reduce", ReduceForm)
+    window.files.tree.setCurrentItem(window.files.groups()[1].child(6))  # one object alone
+    form.ui.folder.setText(str(tmp_path / "out"))
+    _run(form, qtbot)
+    assert ("Reduce failed: the object cannot be corrected: there is no zero (1 image); none in “Zero” goes on "
+            "without it" in _messages(window))
 
 
 # ----- CCDProc -----------------------------------------------------------------------------------
