@@ -4,7 +4,7 @@ Helpers
 .. currentmodule:: myraflib.utils
 
 .. autoclass:: Fixer()
-   :members: text_value, sky_level, error_text
+   :members: text_value, masters, sky_level, error_text
 
 .. autoclass:: Checker()
    :members: editable_keyword

@@ -4,6 +4,7 @@ import bz2
 import gzip
 import itertools
 import os
+import re
 import stat
 import sys
 import warnings
@@ -186,6 +187,8 @@ def test_a_file_that_was_cut_off_says_so(tmp_path: Path, size: int) -> None:
     with pytest.raises(FileFormatError) as caught:
         Fits.from_path(path).data()
     assert str(caught.value) == f"{path}: the file is incomplete: {size} of 23040 bytes"
+    with pytest.raises(FileFormatError, match=re.escape(str(caught.value))):  # without reading the pixels
+        _storage.check_complete(path, 0)
     packed = tmp_path / "cut.fits.gz"  # the file was cut off before it was compressed
     packed.write_bytes(gzip.compress(path.read_bytes()))
     with pytest.raises(FileFormatError, match=f"incomplete: {size} of 23040 bytes"):
@@ -207,9 +210,11 @@ def test_a_cut_off_or_damaged_fpack_file_says_so(tmp_path: Path, kind: str) -> N
     data = np.random.default_rng(1).integers(0, 1000, (100, 100)).astype(np.int16)
     fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data, compression_type=kind)]).writeto(path)
     raw = path.read_bytes()
+    _storage.check_complete(path, 1)
     path.write_bytes(raw[:-2880])
-    with pytest.raises(FileFormatError, match=f"incomplete: {len(raw) - 2880} of {len(raw)} bytes"):
-        _storage.load(path)
+    for read in (_storage.load, lambda path: _storage.check_complete(path, 1)):
+        with pytest.raises(FileFormatError, match=f"incomplete: {len(raw) - 2880} of {len(raw)} bytes"):
+            read(path)
     path.write_bytes(raw[:-9000] + bytes(range(100)) + raw[-8900:])  # complete, but not what was written
     with pytest.raises(FileFormatError, match=rf"{path.name}: cannot be read as FITS \(.+\)"):
         _storage.load(path)
@@ -281,6 +286,7 @@ def test_a_file_is_read_when_no_pixel_is_missing(tmp_path: Path) -> None:
     for size in (22880, len(raw) - 9000):  # only the zeros that fill the block are missing; a table after the image
         path.write_bytes(raw[:size])
         assert np.array_equal(_storage.load(path).data, pixels)
+        _storage.check_complete(path, 0)
 
 
 def test_too_little_memory_is_not_a_bad_file(small_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -48,6 +48,8 @@ def unevenness(image):
     return np.ptp(image.background(box_size=40).background)
 
 assert unevenness(raw[0]) > 50 and unevenness(calibrated["V"][0]) < 5
+assert len(reduced) == len(by_hand) == sum(len(images) for images in calibrated.values())
+assert all(np.array_equal(image.data(), by_hand[image.path.name].data()) for image in reduced)
 for old, new in zip(before, clean):
     changed = np.abs(new.data() - old.data()) > 1
     assert 25 <= changed.sum() <= 150  # 25 cosmic rays of 1 to 3 pixels, and pixels beside them

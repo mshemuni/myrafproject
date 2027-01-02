@@ -24,7 +24,7 @@ This guide goes by task:
 
 - :doc:`importing`: open files, sort them into groups, and make FITS files from pictures or a video
 - :doc:`viewing`: zoom, colours, several images as frames, two images side by side
-- :doc:`calibrating`: combine zeros, darks and flats, correct the images, remove cosmic rays
+- :doc:`calibrating`: zeros, darks and flats, for a whole night or step by step; cosmic rays, and the level of the sky
 - :doc:`aligning`: align, shift, rotate, crop and bin
 - :doc:`measuring`: statistics, finding stars, photometry, light curves, sky positions
 - :doc:`tables`: sort, filter, export and plot what was measured

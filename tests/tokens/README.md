@@ -13,8 +13,8 @@ python tests/tokens/measure.py    # the characters written and read, both ways
 
 `tests/test_tokens.py` fails when MYRaf's side costs too much, or when the two ways give different results. When you
 change a script, write what an LLM would write, and keep astropy's side as short as you can: a comparison with a long
-one says nothing. No script checks what it made. So the first one of MYRaf does not have the guide's
-`logging.basicConfig(level="INFO")`, which says what was done: astropy's side would need a script of its own for that.
+one says nothing. No script checks what it made. So the first one of MYRaf leaves out `logging.basicConfig(level="INFO")`,
+with which `reduce` says what it did: astropy's side would need a script of its own for that.
 
 ### The tasks
 

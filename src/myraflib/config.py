@@ -76,6 +76,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
             "bin": {"x": 2, "y": 2, "method": "average"},
         },
         "ccdproc": {"exposure": "auto", "force": False},
+        "reduce": {"zero": "auto", "dark": "auto", "flat": "auto", "reject": "auto"},  # the form's
         "fix_sky": {"zero": "mean"},  # the form's: mean, median, mode or none
         "convert": {"kind": "single", "fps": 10.0},  # the form's; kind: as save_as of FitsArray.save
         "light_curve": {"track": True},  # the form's; the rest is photometry's

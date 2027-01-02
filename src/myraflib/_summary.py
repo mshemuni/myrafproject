@@ -12,7 +12,6 @@ The numbers are for a look, not for more work with them: they come from some of 
 
 from __future__ import annotations
 
-import logging
 import math
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
@@ -43,7 +42,7 @@ Peaks = tuple[tuple[int, int], ...]  # x and y of stars
 
 def wanted() -> bool:
     """Return whether somebody listens: else there is nothing to measure."""
-    return logger.isEnabledFor(logging.INFO)
+    return _log.listening()
 
 
 # ----- measuring -------------------------------------------------------------------------------------

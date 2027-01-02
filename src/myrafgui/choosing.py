@@ -2,9 +2,10 @@
 
 :class:`ImageBox` takes one image: a file of the tree, listed with its group,
 or the path of any other file, typed or browsed for. :class:`SkyBox` takes the
-level of the sky, which an image can give, too. :class:`GroupList` lists the
-tree's groups. All follow the tree, and keep what was chosen when groups are
-renamed, merged or removed.
+level of the sky, which an image can give, too, and :class:`MasterBox` a master
+that is there, or none, or one to make. :class:`GroupList` lists the tree's
+groups. All follow the tree, and keep what was chosen when groups are renamed,
+merged or removed.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ class ImageBox(QtWidgets.QWidget):
         self.ui = Ui_ImageBox()
         self.ui.setupUi(self)
         self.listed: dict[str, Path] = {}
+        self.empty = placeholder
         offer(self.ui.image, self.words)
         cast(QtWidgets.QLineEdit, self.ui.image.lineEdit()).setPlaceholderText(placeholder)
         search_list(self.ui.image)
@@ -66,6 +68,14 @@ class ImageBox(QtWidgets.QWidget):
         offer(self.ui.image, [*self.words, *listed])
         if chosen is not None:
             self.set_path(chosen)
+
+    def text(self) -> str:
+        """Return what is in the field, or what it means when it is empty."""
+        return self.ui.image.currentText().strip() or self.empty
+
+    def setting(self, key: str) -> dict[str, str]:
+        """Return the setting ``key`` for Run to store: only a word, as the others belong to one set of images."""
+        return {key: self.text()} if self.text() in self.words else {}
 
     def set_path(self, path: Path) -> None:
         """Choose ``path``, from the list when it is in the tree."""
@@ -112,14 +122,30 @@ class SkyBox(ImageBox):
 
     def level(self) -> Any:
         """Return what ``fix_sky`` and ``combine`` take as ``zero``; raise ``ValueError`` when there is no file."""
-        text = self.ui.image.currentText().strip() or "none"
+        text = self.text()
         level = Fixer.sky_level(text)
         return level if text in self.words or not isinstance(level, str) else self.path()
 
-    def setting(self, key: str) -> dict[str, str]:
-        """Return the setting ``key`` for Run to store: only a word, as the others belong to one set of images."""
-        text = self.ui.image.currentText().strip() or "none"
-        return {key: text} if text in self.words else {}
+
+class MasterBox(ImageBox):
+    """A field for a master that ``reduce`` makes, or that is there already."""
+
+    words = ("auto", "none")
+
+    def __init__(self, form: BaseForm) -> None:
+        super().__init__(form, "auto")
+        self.ui.image.setToolTip("auto: made from the images; none: without this correction; or a master that you "
+                                 "have: a file of the tree, or the path of any other. For several give a pattern, "
+                                 "such as masters/flat-*.fits")
+
+    def masters(self) -> Any:
+        """Return what ``reduce`` takes for this kind; raise ``ValueError`` when there is no file."""
+        text = self.text()
+        if text in self.listed:
+            return self.path()
+        if text.lower() in self.words or any(sign in text for sign in "*?["):
+            return Fixer.masters([text])
+        return self.path()
 
 
 class GroupList(QtCore.QObject):

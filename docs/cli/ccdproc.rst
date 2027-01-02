@@ -19,8 +19,9 @@ myraf ccdproc
 Examples
 --------
 
-A whole calibration. First the master zero. The darks and the flats have the zero in them as well, so it is subtracted from
-them before they are combined:
+:doc:`reduce` does all of this for a whole night, with one command. These are its steps, for when you want to do one of them in
+another way. First the master zero. The darks and the flats have the zero in them as well, so it is subtracted from them before
+they are combined:
 
 .. code-block:: console
 
@@ -53,5 +54,6 @@ the masters.
 The corrections are made in this order, whatever the order of the options. The dark is scaled to the exposure of each image.
 An image that has had a correction is refused, so that none is made twice; ``--force`` makes it all the same.
 
-If you have flats in several filters, :doc:`group` lists which files belong together. In the window:
+If you have flats in several filters, :doc:`group` lists which files belong together, and :doc:`reduce` finds it by itself. In
+the window:
 :menuselection:`Calibrate --> CCDProc`.

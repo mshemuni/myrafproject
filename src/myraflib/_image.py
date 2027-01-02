@@ -131,6 +131,13 @@ class StoredImage:
                 return _storage.read_facts(self._path, self._hdu)
         return _storage.facts_of(self._loaded())
 
+    def _check_complete(self) -> None:
+        """Raise a ``FileFormatError`` if the image's file ends before its pixels do, which are not read for it."""
+        if self._path is not None:
+            number = self._number()
+            images = _extensions.contents(self._path).images
+            _storage.check_complete(self._path, number if number is not None else images[0].hdu if images else 0)
+
     def _images_in_file(self) -> int:
         """Return how many images the file has, 1 without a file."""
         if self._path is None:

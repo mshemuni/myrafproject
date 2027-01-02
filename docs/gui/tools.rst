@@ -79,7 +79,7 @@ Log
 ---
 
 :menuselection:`Tools --> Log` shows what MYRaf did, with the time, and every message and error. After combining, correcting and
-cleaning it has the numbers that one would look at first; :doc:`/cli/combine`, :doc:`/cli/ccdproc`, :doc:`/cli/clean` and
-:doc:`/cli/fix-sky` explain them. Filter it by words, or see only the errors. If something goes wrong, :guilabel:`Copy` takes
-it to your `problem report <https://github.com/myrafproject/myrafproject/issues>`_. *Log* in the settings says how much is
-written.
+cleaning it has the numbers that one would look at first; :doc:`/cli/reduce`, :doc:`/cli/combine`, :doc:`/cli/ccdproc`,
+:doc:`/cli/clean` and :doc:`/cli/fix-sky` explain them. Filter it by words, or see only the errors. If something goes wrong,
+:guilabel:`Copy` takes it to your `problem report <https://github.com/myrafproject/myrafproject/issues>`_. *Log* in the settings
+says how much is written.

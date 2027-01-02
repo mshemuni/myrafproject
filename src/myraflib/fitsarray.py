@@ -22,15 +22,16 @@ from astropy.table import QTable
 
 from myraflib import (
     _astrometry, _calibration, _convert, _extensions, _geometry, _header, _imcombine, _light_curve, _log, _photometry,
-    _plotting, _readers, _storage, _summary, _timing, _worker, _writing, temp,
+    _plotting, _readers, _reduce, _storage, _summary, _timing, _worker, _writing, temp,
 )
 from myraflib._batch import Batch, stack
 from myraflib._operation import Operators, makes_file, makes_images
-from myraflib._output import Name, Output, file_stem, picture_names, single_names
+from myraflib._output import Name, Output, check_names, file_stem, picture_names, single_names
 from myraflib.choices import (
-    COMBINE_PRESETS, FILE_KINDS, FITS_KINDS, MINREPLACE, MOVIE_KINDS, PICTURE_KINDS, STATISTICS, TIMING_KEYS,
-    AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, CombineMethod, CombineOptions, FileKind,
-    FsMode, Interpolant, Operator, PictureKind, PsfModel, Rejection, Scaling, SkyAlgorithm, SkyLevel,
+    COMBINE_PRESETS, FILE_KINDS, FITS_KINDS, MINREPLACE, MOVIE_KINDS, PICTURE_KINDS, REJECTIONS, STATISTICS,
+    TIMING_KEYS, AirmassType, AlignMethod, BinMethod, Boundary, CenterAlgorithm, CleanType, CombineMethod,
+    CombineOptions, FileKind, FsMode, Interpolant, Masters, Operator, PictureKind, PsfModel, Rejection, Scaling,
+    SkyAlgorithm, SkyLevel,
 )
 from myraflib.errors import (
     Advice, ArgumentError, HeaderKeyError, OverCorrectionError, ShapeMismatchError, UnitMismatchError,
@@ -656,6 +657,114 @@ class FitsArray(Batch, Operators):
                                constant, match_iraf)
 
     # ----- calibration --------------------------------------------------
+
+    @_log.one_batch
+    def reduce(self, save_to: str | Path, zero: Masters = "auto", dark: Masters = "auto", flat: Masters = "auto",
+               reject: Rejection | None = None, masters: str | Path | None = None,
+               overwrite: bool = False) -> FitsArray:
+        """Make the masters of a night, and correct its objects with those that fit; return the corrected objects.
+
+        Give it all images of one night and one camera: ``IMAGETYP`` (or ``OBSTYPE``) says which ones are
+        zeros (bias), darks, flats and objects. An object gets masters of its own size, and the flat of its
+        filter. It gets the dark of its exposure, or else the longest one, scaled. But no dark is multiplied
+        by more than 2, as its noise would be, too: then there is a warning, and the object goes without one.
+        Without any darks all objects do.
+
+        The objects go to the folder ``save_to`` under the names of their files, and the masters to the folder
+        ``masters``, which is ``masters`` in ``save_to`` unless you say another one. They are called
+        ``zero.fits``, ``dark-120s.fits`` or ``flat-V.fits``. The images themselves never change, and files
+        that are there are refused unless ``overwrite``.
+
+        - ``zero``, ``dark``, ``flat``: ``"auto"`` makes these masters from the images. Masters that you have
+          are used as they are: give a file, a pattern or a ``Fits``, or a list of these. ``None`` is without
+          this correction.
+        - ``reject``: what :meth:`combine` leaves out for all of the masters. Without it, this is as in
+          :meth:`zero_combine`, :meth:`dark_combine` and :meth:`flat_combine`.
+
+        What cannot be corrected is left out, and a warning names it: an image of another size than the
+        masters, or without a flat for its filter, one that was corrected before, or a broken file. It is an
+        error when no object is left. The pixels are the same as with the single steps, which are the three
+        methods above and :meth:`ccdproc`.
+
+        >>> night = FitsArray.from_pattern("night/*.fits")
+        >>> reduced = night.reduce("reduced")
+        >>> brighter = night.reduce("no-dark", dark=None)
+        >>> again = night.reduce("again", flat="master/flat.fits")
+        """
+        if reject is not None:
+            Checker.choice("reject", reject, REJECTIONS)
+        night = _reduce.Night([_reduce.read(image) for image in self._images], {
+            "zero": self._given(zero), "dark": self._given(dark), "flat": self._given(flat)})
+        night.check()
+        objects, folder = self._subset(night.objects), Path(save_to) / "masters" if masters is None else Path(masters)
+        self._check_results(night, objects, Path(save_to), folder, overwrite)
+        for line in night.warnings():
+            logger.warning("%s", line)
+        _summary.logger.info("%s", night.said())
+        with _log.quiet():
+            self._make_masters(night, folder, reject, overwrite)
+        if night.new:
+            _summary.logger.info("masters in %s: %s", folder, night.made())
+        each = night.options(night.objects)
+
+        def write(folder: str | Path) -> FitsArray:
+            return objects._copies_of("ccdproc", folder, each=each)
+
+        reduced = replace_files(save_to, write, objects) if overwrite else write(save_to)
+        labels = self.labels()
+        _log.say_groups((name, [labels[place] for place in places]) for name, places in night.groups())
+        return reduced
+
+    @staticmethod
+    def _given(masters: Masters) -> list[Fits] | Literal["auto"] | None:
+        """Return the masters that :meth:`reduce` was given, in any of the forms it takes."""
+        if masters is None:
+            return None
+        if isinstance(masters, str) and masters == "auto":
+            return "auto"
+        found: list[Fits] = []
+        for one in [masters] if isinstance(masters, str | Path | Fits) else masters:
+            if isinstance(one, Fits):
+                found.append(one)
+            else:
+                path = Path(one).expanduser()
+                found.extend(FitsArray.from_paths([path]) if path.is_file() else FitsArray.from_pattern(one))
+        return found
+
+    def _check_results(self, night: _reduce.Night, objects: FitsArray, save_to: Path, folder: Path,
+                       overwrite: bool) -> None:
+        """Refuse before the work what :meth:`reduce` cannot write; the images that it reads are never replaced."""
+        masters, results = ([folder / master.file for master in night.new],
+                            list(dict.fromkeys(save_to / name.file for name in objects._names)))
+        given = [master.image.path for step in night.masters.values() for master in step if master.image is not None]
+        read = {path.resolve() for path in (*self.files(), *given) if path is not None}
+        for path in (*masters, *results):
+            if path.resolve() in read:
+                raise ArgumentError(f"{path} is one of the images, and it would be replaced: choose another folder")
+        if same := {path.resolve() for path in masters} & {path.resolve() for path in results}:
+            raise ArgumentError(f"{same.pop()} would be a master and an object: choose another folder for the masters")
+        check_names(save_to, objects._names, overwrite)
+        Checker.overwrite(masters, overwrite)
+
+    def _make_masters(self, night: _reduce.Night, folder: Path, reject: Rejection | None, overwrite: bool) -> None:
+        """Make the new masters of a ``night`` in ``folder``: zeros, then darks, then flats, as they need each other."""
+        for kind in _reduce.STEPS:
+            new = [master for master in night.new if master.kind == kind]
+            some = [place for master in new for place in master.places if night.gets[place]]
+            images = dict(enumerate(self._images))
+            if some:
+                corrected = self._subset(some)._copies_of("ccdproc", None, each=night.options(some))
+                for place, image in zip(some, corrected, strict=True):
+                    image._label = images[place].label  # the history names the file, not the copy
+                    images[place] = image
+            for master in new:
+                options: CombineOptions = {} if reject is None else {"reject": reject}
+                if len(master.places) == 1:
+                    options["reject"] = "none"  # nothing can be left out of one image
+                if kind == "dark" and "EXPTIME" not in master.exposures:  # not in all of them
+                    options |= {"exposure": key} if (key := next(iter(master.exposures), "")) else {"scale": "none"}
+                combine = getattr(self._new([images[place] for place in master.places]), f"{kind}_combine")
+                master.image = combine(folder / master.file, overwrite=overwrite, **options)
 
     def _check_masters(self, save_to: str | Path | None, zero: Fits | None = None, dark: Fits | None = None,
                        flat: Fits | None = None, exposure: str | None = None, force: bool = False) -> None:

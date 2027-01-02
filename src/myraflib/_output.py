@@ -58,6 +58,14 @@ def single_names(images: FitsArray, kind: FileKind = "single") -> list[str]:
     return names if kind == "single" else [f"{file_stem(Path(name))}{FILE_KINDS[kind]}" for name in names]
 
 
+def check_names(folder: Path, names: Sequence[Name], overwrite: bool = False) -> None:
+    """Refuse a name that is there twice, and a file that is in ``folder`` already, unless ``overwrite``."""
+    Checker.unique("output file names", [str(name) for name in names])
+    files = [file for file, _ in dict.fromkeys((name.file, name.source) for name in names)]  # one for all its images
+    Checker.unique("output file names", files)
+    Checker.overwrite((folder / file for file in files), overwrite)
+
+
 class Name(NamedTuple):
     """The name of the file an image is written to, and which image of the file ``source`` it is, if of one of several.
 
@@ -183,10 +191,7 @@ class Output(Results):
         """
         output = cls(names, directory=Path(folder), overwrite=overwrite)
         assert output.directory is not None
-        Checker.unique("output file names", [str(name) for name in output.names])
-        files = [file for file, _ in dict.fromkeys((name.file, name.source) for name in output.names)]
-        Checker.unique("output file names", files)
-        Checker.overwrite((output.directory / file for file in files), overwrite)
+        check_names(output.directory, output.names, overwrite)
         output.directory.mkdir(parents=True, exist_ok=True)
         return output
 

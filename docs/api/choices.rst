@@ -33,6 +33,7 @@ Calibration
 .. autodata:: STATISTICS
 .. autodata:: Statistic
 .. autotype:: SkyLevel
+.. autotype:: Masters
 .. autodata:: SCALINGS
 .. autodata:: Scaling
 .. autodata:: COMBINE_OPTIONS

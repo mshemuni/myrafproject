@@ -1,4 +1,4 @@
-"""Calibration commands: ``clean``, ``ccdproc``, ``fix-sky``, ``combine``."""
+"""Calibration commands: ``clean``, ``reduce``, ``ccdproc``, ``fix-sky``, ``combine``."""
 
 from __future__ import annotations
 
@@ -12,8 +12,11 @@ from myraflib.choices import (
 )
 
 
+MASTERS = ("zero", "dark", "flat")
+
+
 def register(subparsers: Any) -> None:
-    """Add ``clean``, ``ccdproc``, ``fix-sky`` and ``combine``."""
+    """Add ``clean``, ``reduce``, ``ccdproc``, ``fix-sky`` and ``combine``."""
     parser = _common.add_command(subparsers, "clean", run_clean,
                                  "Remove cosmic rays with L.A.Cosmic (ccdproc cosmicray_lacosmic).",
                                  covers=("cosmic_clean",))
@@ -48,6 +51,25 @@ def register(subparsers: Any) -> None:
                              "their brightness; without it L.A.Cosmic alone (default: yes)")
     _common.add_output(parser)
     _common.add_examples(parser, 'myraf clean "reduced/*.fits" --gain 1.5 --readnoise 6 -o cleaned')
+
+    parser = _common.add_command(subparsers, "reduce", run_reduce,
+                                 "Make the masters of a night, and correct its objects with those that fit.",
+                                 covers=("reduce",))
+    _common.add_files(parser, "all images of a night: paths or patterns (*, ?, [...], **); IMAGETYP says what each is")
+    for kind in MASTERS:
+        parser.add_argument(f"--{kind}", nargs="+", action="extend", metavar="FILE",
+                            help=f"a master {kind} that you have, or several; none: without this correction (default: "
+                                 "auto, made from the images)")
+    parser.add_argument("--reject", choices=REJECTIONS,
+                        help="which pixels are left out of all masters (default: as 'myraf combine' for each --kind)")
+    parser.add_argument("--masters", metavar="DIR",
+                        help="folder for the new masters (default: masters in --output-dir)")
+    _common.add_output(parser, required=True)
+    _common.add_examples(
+        parser,
+        'myraf reduce "night/*.fits" -o reduced',
+        'myraf reduce "night/*.fits" --dark none --flat master/flat.fits -o no-dark',
+    )
 
     parser = _common.add_command(subparsers, "ccdproc", run_ccdproc,
                                  "Apply zero (bias), dark and flat corrections, like IRAF ccdproc.",
@@ -130,6 +152,16 @@ def run_clean(args: argparse.Namespace) -> int:
         "psfmodel", "psffwhm", "psfsize", "psfbeta", "gain_apply", "stars")}
     return _common.write_images(args, images, lambda images, save_to: images.cosmic_clean(
         **options, psfk=psfk, save_to=save_to))
+
+
+def run_reduce(args: argparse.Namespace) -> int:
+    from myraflib.utils import Fixer
+
+    masters = {kind: Fixer.masters(words) for kind in MASTERS if (words := getattr(args, kind))}
+    reduced = _common.load(args).reduce(args.output_dir, **masters, reject=args.reject, masters=args.masters,
+                                        overwrite=args.overwrite)
+    note = "\n".join([*_common.summary(args), f"wrote {len(reduced)} image(s) to {args.output_dir}"])
+    return _common.print_files(args, reduced.files(), note)
 
 
 def run_ccdproc(args: argparse.Namespace) -> int:

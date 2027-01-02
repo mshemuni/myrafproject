@@ -28,6 +28,7 @@ import io
 import math
 import os
 import re
+import warnings
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
@@ -676,8 +677,6 @@ def wcs_from_header(header: fits.Header, hdul: fits.HDUList | None = None, warn:
     came from. Without it (a header on its own) the WCS is built without them,
     with a warning unless ``warn`` is False.
     """
-    import warnings
-
     safe = two_axes(safe_wcs_header(header))
     if lookup_keywords(safe) and hdul is None:
         if warn:
@@ -710,6 +709,27 @@ def read_pixels(path: Path, hdu: Any, lines: slice | None = None) -> npt.NDArray
         if size < needed:
             raise FileFormatError(f"{path}: the file is incomplete: {size} of {needed} bytes") from exc
         raise
+
+
+def check_complete(path: Path, number: int) -> None:
+    """Raise what :func:`read_pixels` does when a file ends before the pixels of its HDU ``number``.
+
+    Only headers are read for it. A packed file that ends too early cannot even be opened.
+    """
+    with of_any_size(), opened(path, lazy_load_hdus=True, disable_image_compression=True) as hdul:
+        place, pixels = hdul[number].fileinfo(), hdul[number].size
+        size = path.stat().st_size
+        if place["file"].compression is None and size < place["datLoc"] + pixels:  # the last block need not be full
+            raise FileFormatError(
+                f"{path}: the file is incomplete: {size} of {place['datLoc'] + place['datSpan']} bytes")
+
+
+@contextmanager
+def of_any_size() -> Iterator[None]:
+    """Leave out astropy's warning about a file that is cut off: it does not name it, and reading the pixels raises."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "File may have been truncated")
+        yield
 
 
 def load(path: Path, hdu: int | str | None = None, lines: slice | None = None) -> CCDData:

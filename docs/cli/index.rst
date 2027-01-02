@@ -40,6 +40,7 @@ The others use images like the sample that comes with MYRaf. This makes it:
    align
    fix-sky
    combine
+   reduce
    ccdproc
    clean
    background
@@ -81,7 +82,7 @@ Changing images
 Calibrating
 -----------
 
-.. commands:: combine ccdproc clean fix-sky
+.. commands:: reduce combine ccdproc clean fix-sky
 
 Measuring
 ---------

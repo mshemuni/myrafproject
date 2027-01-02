@@ -68,6 +68,11 @@ STATISTICS: tuple[Statistic, ...] = get_args(Statistic)
 #: ``Fits`` for that of this image; or ``None``, which leaves the sky as it is. The three words are never files: one
 #: that is called just ``mean`` is ``"./mean"`` or ``Path("mean")``.
 type SkyLevel = Statistic | float | str | Path | myraflib.Fits | None
+#: Where ``reduce`` gets the masters of one kind from (``zero``, ``dark`` and ``flat``): ``"auto"`` makes them from the
+#: images. Or give those that you have: a file, a pattern or a ``Fits``, or several of these as a list or a
+#: ``FitsArray``. ``None`` leaves out this correction. The word is never a file: one that is called just ``auto`` is
+#: ``"./auto"`` or ``Path("auto")``.
+type Masters = Literal["auto"] | str | Path | myraflib.Fits | Iterable[str | Path | myraflib.Fits] | None
 #: One of :data:`SCALINGS`.
 Scaling = Literal["none", "mode", "median", "mean", "exposure"]
 #: What ``combine`` can scale the images with (``scale``).

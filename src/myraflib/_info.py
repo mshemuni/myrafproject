@@ -43,7 +43,7 @@ ROUNDS = 3  # the radius follows the width that was found
 
 def table(facts: _storage.Facts, label: str, in_file: int) -> QTable:
     """Return the row that needs no pixels."""
-    found = {name: _value(facts.header, keys, name in NUMBERS) for name, keys in KEYWORDS.items()}
+    found = {name: fact(facts.header, name) for name in KEYWORDS}
     combined = _storage.header_number(facts.header, "NCOMBINE", np.nan)
     ra, dec, scale, field = _place(facts.wcs, facts.shape)
     height, width = facts.shape
@@ -118,14 +118,14 @@ def _stars(sources: QTable, above: npt.NDArray[np.float64],
     return stars
 
 
-def _value(header: fits.Header, keys: tuple[str, ...], number: bool) -> tuple[str, Any]:
-    """Return the first of ``keys`` that has a value, and the value; ``("", None)`` without one."""
-    for key in keys:
+def fact(header: fits.Header, name: str) -> tuple[str, Any]:
+    """Return the first of the :data:`KEYWORDS` for ``name`` that has a value, and the value, or ``("", None)``."""
+    for key in KEYWORDS[name]:
         value = header.get(key)
         text = "" if value is None or isinstance(value, fits.card.Undefined) else str(value).strip()
-        if not number and text:
+        if name not in NUMBERS and text:
             return key, text
-        if number and text:
+        if name in NUMBERS and text:
             try:
                 return key, float(text)
             except ValueError:

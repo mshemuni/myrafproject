@@ -6,11 +6,8 @@ Also what else is there for LLMs: errors that say what took the place of MYRaf 3
 
 import argparse
 import importlib.util
-import os
 import re
 import shlex
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -83,7 +80,7 @@ def test_what_the_guide_names_exists() -> None:
     columns = {"id", "mag", "-mag", *wide_columns([3]), *light_curve_columns(check=True)}
     assert others & columns == {"id", "mag", "-mag", "mag_3", "flag_3", "flag", "bjd", "airmass", "dmag", "flux_star",
                                 "mag_comparison1"}
-    assert others - columns == {"&&", "#", "flat", "save_to"}  # signs, a value of --kind, and Python's -o
+    assert others - columns == {"&&", "#", "dark", "flat", "none"}  # signs, and values of --kind and --dark
 
 
 @pytest.fixture
@@ -131,12 +128,14 @@ def test_the_guide_from_top_to_bottom(night: Path, capsys: pytest.CaptureFixture
         text = next(text for line, text in shown.items() if line.startswith(command))
         return [row.split(",") for row in text.splitlines() if not row.startswith("#")][1:]
 
+    named = re.findall(r"\b[\w-]+\.fits\b", next(line for line in PROSE.splitlines() if "-120s.fits" in line))
+    assert sorted(named) == sorted(path.name for path in Path("master").iterdir())  # the names that the guide says
     done = FitsArray.from_pattern("done/*.fits")
-    for folder in ("one", "clean", "edited", "utc", "aligned", "cropped", "difference", "planes", "frames"):
+    for folder in ("one", "clean", "edited", "utc", "aligned", "cropped", "difference", "planes", "frames", "small"):
         assert len(list(Path(folder).iterdir())) == len(done) == 4, folder
     corrected = done[0].data()
     assert abs(np.median(corrected[:20]) - np.median(corrected[65:85])) < 5  # as bright at the edge as in the middle
-    assert np.array_equal(corrected, Fits.from_path("one/object-00.fits").data())  # the commands do what Python does
+    assert np.array_equal(corrected, Fits.from_path("one/object-00.fits").data())  # with masters that are there
     assert fits.getheader("utc/object-00.fits")["SITE"] == "TUG"
     local, utc = (Time(fits.getheader(f"{folder}/object-00.fits")["DATE-OBS"]) for folder in ("edited", "utc"))
     assert (local - utc).to_value("h") == pytest.approx(3)
@@ -150,18 +149,16 @@ def test_the_guide_from_top_to_bottom(night: Path, capsys: pytest.CaptureFixture
         assert any(np.array_equal(fits.getdata(path), image.data()) for image in done)
 
 
-def test_the_recipe_says_what_it_did(night: Path, tmp_path: Path) -> None:
-    """An LLM that runs it as it is sees the numbers that others measured with scripts of their own (issue #217)."""
-    recipe = next(re.finditer(r"(?:^    (?!myraf ).+\n)+", GUIDE, re.MULTILINE))[0].replace("\n    ", "\n").strip()
-    home = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}  # away from the user's settings
-    done = subprocess.run([sys.executable, "-c", recipe], env=os.environ | home, capture_output=True, text=True,
-                          encoding="utf-8")
-    assert not done.returncode and not done.stdout, done.stderr
-    said = [line.removeprefix("INFO:myraflib.summary:") for line in done.stderr.splitlines()]
-    assert [line.partition(":")[0] for line in said] == [
-        "master/zero.fits", *(f"dark-{number}.fits" for number in range(3)), "master/dark.fits",
-        *(f"flat-{number}.fits" for number in range(3)), "master/flat-V.fits", "4 images"]
-    assert said[-1].startswith("4 images: zero, 1 x dark, flat: median ") and len(done.stderr) < SHOWN
+def test_a_night_says_what_was_done(night: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """An LLM sees the numbers that others measured with scripts of their own (issue #217)."""
+    line = next(line for line in GUIDE.splitlines() if line.startswith("    myraf reduce "))
+    assert main(shlex.split(line)[1:]) == 0
+    text = capsys.readouterr().err
+    assert len(text) < 400
+    first, masters, objects, wrote = text.splitlines()
+    assert first == "13 images: 3 zero, 3 dark, 3 flat, 4 object"
+    assert masters == "masters in master: zero.fits (3 images), dark-120s.fits (3), flat-V.fits (3)"
+    assert objects.startswith("V, 4 images: zero, 1 x dark, flat: median ") and wrote == "wrote 4 image(s) to done"
 
 
 def test_the_light_curve_of_the_guide(night: Path, capsys: pytest.CaptureFixture[str]) -> None:

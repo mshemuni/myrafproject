@@ -106,4 +106,4 @@ zero and the dark before. ``--minreplace`` sets another value:
 Flats that you brought to a mean of 1 are left as they are, with a warning, as normal pixels are below 1 too. For them give a
 small value, such as ``--minreplace 0.001``.
 
-:doc:`ccdproc` shows a whole calibration. In the window: :menuselection:`Calibrate --> Combine`.
+:doc:`reduce` makes the masters of a night by itself, and :doc:`ccdproc` shows its steps. In the window: :menuselection:`Calibrate --> Combine`.

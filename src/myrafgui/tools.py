@@ -10,7 +10,7 @@ from myrafgui.forms.align import AlignForm
 from myrafgui.forms.analyze import StorageForm
 from myrafgui.forms.arithmetic import ArithmeticForm
 from myrafgui.forms.astrometry import AstrometryForm
-from myrafgui.forms.calibration import CCDProcForm, CombineForm, CosmicCleanForm, FixSkyForm
+from myrafgui.forms.calibration import CCDProcForm, CombineForm, CosmicCleanForm, FixSkyForm, ReduceForm
 from myrafgui.forms.converting import ConvertForm
 from myrafgui.forms.detection import DetectionForm
 from myrafgui.forms.geometry import BinForm, CropForm, RotateForm, ShiftForm
@@ -40,6 +40,8 @@ class Tool:
 
 GROUPS: dict[str, tuple[Tool, ...]] = {
     "Calibrate": (
+        Tool("Reduce", "A night in one step: makes the masters, and corrects the objects with zero (bias), dark, flat",
+             lambda window: window.open_once(ReduceForm, "Reduce", 500, 400)),
         Tool("CCDProc", "Zero, dark and flat correction",
              lambda window: window.open_once(CCDProcForm, "CCDProc", 500, 330)),
         Tool("Combine", "Combine images; zero, dark and flat combine",

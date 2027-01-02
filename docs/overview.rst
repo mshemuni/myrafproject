@@ -384,8 +384,8 @@ Things worth knowing that are not errors go to Python's :mod:`logging`, under th
 What was done
 -------------
 
-Combining, the corrections, ``cosmic_clean`` and ``fix_sky`` log what they did, in the numbers that one would look at first. A
-script shows it like this:
+``reduce``, combining, the corrections, ``cosmic_clean`` and ``fix_sky`` log what they did, in the numbers that one would look at
+first. A script shows it like this:
 
 .. code-block:: python
 
@@ -398,6 +398,6 @@ script shows it like this:
 
    INFO:myraflib.summary:4 images: zero, 5 x dark, flat: median 1500 -> 1251 to 1252 adu, corners/middle 1.000 -> 1.001 to 1.002
 
-The commands print the same lines without being asked, and :doc:`cli/combine`, :doc:`cli/ccdproc`, :doc:`cli/clean` and
-:doc:`cli/fix-sky` explain the numbers. Up to three images have a line each, and more have one for all. With the level
+The commands print the same lines without being asked, and :doc:`cli/reduce`, :doc:`cli/combine`, :doc:`cli/ccdproc`,
+:doc:`cli/clean` and :doc:`cli/fix-sky` explain them. Up to three images have a line each, and more have one for all. With the level
 ``DEBUG`` for the logger ``myraflib.summary`` each image has its own. If nobody asks for these lines, nothing is measured.
